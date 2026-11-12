@@ -904,17 +904,19 @@ if mode == "preflight":
     print("%d\t%d\t%s" % (len(plain), len(missing), " ".join(c[:9] for c in missing)))
     raise SystemExit
 gates = [e["gate"].get("sha") for e in events if e.get("kind") == "gate.end" and isinstance(e.get("gate"), dict)]
-over, run, worst = [], [], 0
+over, run, worst, tail = [], [], 0, 0
 for c, merge in commits + [(None, False)]:
     cut = c is None or any(same(c, g) for g in gates)
     if c is not None and not merge:
         run.append(c)
+    if c is None:
+        tail = len(run)
     if cut:
         worst = max(worst, len(run))
         if len(run) > nmax:
             over.append("%d commits %s..%s%s" % (len(run), run[0][:9], run[-1][:9], " (no gate.end since)" if c is None else ""))
         run = []
-print("%d\t%d\t%s" % (len(plain), worst, "; ".join(over)))
+print("%d\t%d\t%s\t%d" % (len(plain), worst, "; ".join(over) or "-", tail))
 ' "$EVENTS_LOG" "$1" "${2:-0}"
 }
 
@@ -948,7 +950,8 @@ check_trig11() {
   fi
   local res n worst over
   res=$(session_commit_check batch "$BATCH_MAX")
-  IFS=$'\t' read -r n worst over <<< "$res"
+  IFS=$'\t' read -r n worst over _tail <<< "$res"
+  [ "$over" != "-" ] || over=""
   if [ -z "$n" ]; then
     emit TRIG-11 FAIL "cannot read the session's commits or events"
     failed+=(TRIG-11)
@@ -961,6 +964,28 @@ check_trig11() {
   fi
   emit TRIG-11 PASS "commits=$n, largest batch between gates=$worst ≤ $BATCH_MAX"
 }
+
+# --commits: only what the commits got (TRIG-10, TRIG-11) and how many commits stand since the last gate.
+# adapter_run.sh prints it after every pre-flight and every gate, so a batch one commit too long or a commit
+# without its pre-flight record is seen at that commit, not at the close, when the first-parent line can no
+# longer take the missing record.
+if [ "${1:-}" = "--commits" ]; then
+  check_trig10
+  check_trig11
+  if [ "$BATCH_MAX" -gt 0 ]; then
+    res=$(session_commit_check batch "$BATCH_MAX")
+    open=$(printf '%s\n' "$res" | cut -f4)
+    if [ -n "$open" ]; then
+      if [ "$open" -ge "$BATCH_MAX" ]; then
+        emit BATCH FULL "open=$open/$BATCH_MAX — run the gate before the next commit"
+      else
+        emit BATCH OPEN "open=$open/$BATCH_MAX"
+      fi
+    fi
+  fi
+  [ "${#failed[@]}" -eq 0 ] || { echo "TRIG-FAILED: ${failed[*]}" >&2; exit 1; }
+  exit 0
+fi
 
 resolve_wall
 check_trig1
