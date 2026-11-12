@@ -894,9 +894,20 @@ try:
             pass
 except OSError:
     pass
+import subprocess
+trees = {}
+def tree(sha):
+    sha = str(sha or "")
+    if sha not in trees:
+        r = subprocess.run(["git", "-C", sys.argv[4], "rev-parse", "--verify", "--quiet", sha + "^{tree}"], capture_output=True, text=True)
+        trees[sha] = r.stdout.strip() if r.returncode == 0 else ""
+    return trees[sha]
 def same(a, b):
+    # a commit reworded after its check (same tree, new sha) keeps the check: what was checked is the tree
     a, b = str(a or ""), str(b or "")
-    return len(a) >= 7 and len(b) >= 7 and (a.startswith(b) or b.startswith(a))
+    if len(a) < 7 or len(b) < 7:
+        return False
+    return a.startswith(b) or b.startswith(a) or (tree(a) != "" and tree(a) == tree(b))
 plain = [c for c, merge in commits if not merge]
 if mode == "preflight":
     shas = [e["preflight"].get("sha") for e in events if e.get("kind") == "preflight.end" and isinstance(e.get("preflight"), dict)]
@@ -917,7 +928,7 @@ for c, merge in commits + [(None, False)]:
             over.append("%d commits %s..%s%s" % (len(run), run[0][:9], run[-1][:9], " (no gate.end since)" if c is None else ""))
         run = []
 print("%d\t%d\t%s\t%d" % (len(plain), worst, "; ".join(over) or "-", tail))
-' "$EVENTS_LOG" "$1" "${2:-0}"
+' "$EVENTS_LOG" "$1" "${2:-0}" "$PROJECT_DIR"
 }
 
 check_trig10() {

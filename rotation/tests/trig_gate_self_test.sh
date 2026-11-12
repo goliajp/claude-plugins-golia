@@ -855,6 +855,11 @@ if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'BATCH OPEN open=1/3'; then
 mk_events 900 gate.end "$(gt "${T[0]}")"
 out=$(CONF="$TMP/conf-t11.conf" run_gate bash "$GATE" --commits 2>&1); rc=$?
 if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'TRIG-11 FAIL'; then ok "88d --commits: a batch already over the limit exits 1"; else bad "88d --commits over" "rc=$rc $out"; fi
+# 88e: a check recorded on a reworded twin (same tree, another sha) counts for the commit on the branch
+TWIN=$(g commit-tree "${T[5]}^{tree}" -p "${T[4]}" -m "reworded twin")
+mk_events 700 gate.end "$(gt "${T[2]:0:9}")" 300 gate.end "$(gt "$TWIN")"
+out=$(CONF="$TMP/conf-t11.conf" run_gate bash "$GATE" --commits 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'BATCH OPEN open=0/3'; then ok "88e --commits: a gate on a same-tree twin closes the batch"; else bad "88e same-tree twin" "rc=$rc $out"; fi
 CONF="$TMP/conf-t11-bogus.conf" run_case "89 non-integer ROTATION_BATCH_MAX is a configuration error" 2 'ROTATION_BATCH_MAX must be a non-negative integer'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
