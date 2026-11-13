@@ -377,6 +377,18 @@ mk_stamps
 mk_conf "$TMP/conf-nostamps.conf" 'ROTATION_STAMPS='
 CONF="$TMP/conf-nostamps.conf" run_case "27 empty ROTATION_STAMPS fails" 1 'TRIG-6 FAIL.*ROTATION_STAMPS is empty'
 
+# 27b / 27c / 27d — a check switched off in the conf is planned by no close, so its stamp is not asked for:
+# an old one passes with the name listed, a red one that is not switched off still fails, and switching
+# every stamp off is a list with no evidence
+printf '{"tool":"determinism","headSha":"%s","verdict":"ok"}\n' "$OLD_SHA" > "$TMP/stamps/determinism-latest.json"
+mk_conf "$TMP/conf-off.conf" 'ROTATION_CLOSE_CHECKS_OFF=determinism'
+CONF="$TMP/conf-off.conf" run_case "27b an old stamp of a switched-off check is not asked for" 0 'TRIG-6 PASS.*switched off in the conf: determinism'
+printf '{"tool":"gmalloc_scan","headSha":"%s","verdict":"fail"}\n' "$REAL_SHA" > "$TMP/stamps/gmalloc-latest.json"
+CONF="$TMP/conf-off.conf" run_case "27c a red stamp beside a switched-off one still fails" 1 'TRIG-6 FAIL.*red: gmalloc'
+mk_stamps
+mk_conf "$TMP/conf-alloff.conf" 'ROTATION_CLOSE_CHECKS_OFF=sweep,determinism,gmalloc,file-size'
+CONF="$TMP/conf-alloff.conf" run_case "27d every stamp switched off fails" 1 'TRIG-6 FAIL.*every stamp of ROTATION_STAMPS is switched off'
+
 # 28 — a stamp with no verdict key: unknown is not green.
 printf '{"tool":"gmalloc_scan","headSha":"%s","harnessError":0}\n' "$REAL_SHA" \
   > "$TMP/stamps/gmalloc-latest.json"

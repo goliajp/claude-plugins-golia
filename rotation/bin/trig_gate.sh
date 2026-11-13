@@ -652,8 +652,13 @@ check_trig6() {
     return
   fi
   head=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null)
+  # a check switched off in the conf (ROTATION_CLOSE_CHECKS_OFF) is in no plan and no verdict, so the close
+  # neither runs it nor carries it: its stamp is not asked for here either. Every name switched off leaves
+  # a list with no evidence, which fails like an empty one
+  local off=" $(printf '%s' "${ROTATION_CLOSE_CHECKS_OFF:-}" | tr ',' ' ' | tr -s '[:space:]' ' ') " offnames=()
   local name file sha verdict carried
   for name in $names; do
+    case "$off" in *" $name "*) offnames+=("$name"); continue ;; esac
     file="$STAMP_DIR/$name-latest.json"
     if [ ! -f "$file" ]; then
       missing+=("$name")
@@ -690,7 +695,14 @@ check_trig6() {
     failed+=(TRIG-6)
     return
   fi
-  emit TRIG-6 PASS "${#fresh[@]}/${#fresh[@]} stamps from this session (${fresh[*]})"
+  if [ "${#fresh[@]}" -eq 0 ]; then
+    emit TRIG-6 FAIL "every stamp of ROTATION_STAMPS is switched off (ROTATION_CLOSE_CHECKS_OFF: ${offnames[*]}) — a close with no stamps has no evidence"
+    failed+=(TRIG-6)
+    return
+  fi
+  local offmsg=""
+  [ "${#offnames[@]}" -eq 0 ] || offmsg="; switched off in the conf: ${offnames[*]}"
+  emit TRIG-6 PASS "${#fresh[@]}/${#fresh[@]} stamps from this session (${fresh[*]})$offmsg"
 }
 
 # ── TRIG-7 — the handoff's sweep line matches the sweep ────────────────
