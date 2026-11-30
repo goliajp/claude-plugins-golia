@@ -45,7 +45,7 @@ try:
             e = json.loads(line)
         except ValueError:
             continue
-        a = e.get("agent") or {}
+        a = e.get("agent") if isinstance(e.get("agent"), dict) else {}
         if e.get("kind") == "agent.start" and a.get("name") == sys.argv[2]:
             role, model = a.get("role") or "", a.get("model") or ""
 except OSError:
@@ -67,6 +67,12 @@ case "$ROLE" in
 esac
 if [ "$ROLE" = rotation ] && [ "$PHASE" = start ] && [ -z "${ROTATION_AGENT_ID:-}" ]; then
   echo "agent_log.sh: a rotation executor must be registered with ROTATION_AGENT_ID=<the id the Agent call returned>" >&2
+  exit 2
+fi
+# its name is no id: the SubagentStop hook (agent.stop) and the watchdog (its transcript) find the executor only by
+# the id the Agent call returned
+if [ "$ROLE" = rotation ] && [ "$PHASE" = start ] && [ "${ROTATION_AGENT_ID:-}" = "$NAME" ]; then
+  echo "agent_log.sh: ROTATION_AGENT_ID is the executor's name '$NAME', not the id the Agent call returned" >&2
   exit 2
 fi
 

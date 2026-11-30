@@ -9,7 +9,8 @@ Two entry points, both read-only:
                                   MULTI-EXECUTOR (15) / WINDOW-OVERDUE (16). --wake is the one wait for both WAKEs on a silent executor:
                                   after a satisfied executor.waiting, and after a remote.end of this round with no
                                   executor event since (a manager.resume after it restarts that clock), the
-                                  latter only while no executor.waiting is in force and still unmet
+                                  latter only while no executor.waiting is in force and still unmet. --stopped (default
+                                  --wake) is the wait after the executor's reply ended with nothing of the round running
   windows [NAME] [--json]         the open windows (window.open / extend / close of every lane's log): `OPEN name=…
                                   host=… until=… overdue=yes|no` per open window, or `CLOSED`; exit 0 one is open, 1 none
 
@@ -228,7 +229,7 @@ def agents_of(events, round_ts):
         k = e.get('kind')
         if k not in ('agent.start', 'agent.end'):
             continue
-        a = e.get('agent') or {}
+        a = e.get('agent') if isinstance(e.get('agent'), dict) else {}
         name = a.get('name')
         if k == 'agent.start':
             if name in open_by_name:
@@ -414,6 +415,17 @@ def config_dirs():
     return [d for d in dirs if d] + sorted(glob.glob(os.path.join(home, '.claude-*')))
 
 
+def find_transcript(aid, session):
+    """the newest <config>/projects/*/<session>/subagents/agent-<aid>.jsonl under any config directory, else None"""
+    if not aid or not session:
+        return None
+    found = {}
+    for d in config_dirs():
+        for path in glob.glob(os.path.join(d, 'projects', '*', session, 'subagents', f'agent-{aid}.jsonl')):
+            found[os.path.realpath(path)] = path
+    return found[max(found, key=os.path.getmtime)] if found else None
+
+
 def transcript_state(agent, session, now):
     """how long ago the agent's transcript was last written: alive / dead? (ROTATION_WORKER_STALE or more) /
     unknown (no session or id on record, or no transcript under any config directory)"""
@@ -421,13 +433,9 @@ def transcript_state(agent, session, now):
     if not session or not aid:
         why = 'no session on record' if not session else 'no agent id on record'
         return {'state': 'unknown', 'why': why, 'path': None, 'mtime': None, 'age': None, 'session': session}
-    found = {}
-    for d in config_dirs():
-        for path in glob.glob(os.path.join(d, 'projects', '*', session, 'subagents', f'agent-{aid}.jsonl')):
-            found[os.path.realpath(path)] = path
-    if not found:
+    path = find_transcript(aid, session)
+    if not path:
         return {'state': 'unknown', 'why': 'no transcript found', 'path': None, 'mtime': None, 'age': None, 'session': session}
-    path = found[max(found, key=os.path.getmtime)]
     mtime = int(os.path.getmtime(path))
     age = now - mtime
     call = open_tool_call(path) if age >= WORKER_STALE else None
@@ -463,6 +471,84 @@ def open_tool_call(path):
         calls = [c for c in content if isinstance(c, dict) and c.get('type') == 'tool_use']
         return {'name': calls[-1].get('name') or 'tool', 'input': calls[-1].get('input')} if calls else None
     return None
+
+
+def last_turn(path):
+    """(type, open call) of the transcript's last user / assistant entry, skipping the other entry types
+    (attachments, request records): ('assistant', None) is a reply that ended, ('assistant', {name, input}) a
+    tool call nothing has answered yet, ('user', None) a reply under way (a tool result or a message it has not
+    answered); (None, None) when no such entry is in the last 256 KiB"""
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 262144))
+            tail = f.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return None, None
+    for line in reversed(tail):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        kind = entry.get('type') if isinstance(entry, dict) else None
+        if kind not in ('user', 'assistant'):
+            continue
+        if kind == 'user':
+            return 'user', None
+        content = (entry.get('message') or {}).get('content') or []
+        calls = [c for c in content if isinstance(c, dict) and c.get('type') == 'tool_use'] if isinstance(content, list) else []
+        return 'assistant', ({'name': calls[-1].get('name') or 'tool', 'input': calls[-1].get('input')} if calls else None)
+    return None, None
+
+
+def executor_turn(ex, events):
+    """whether the round's executor is inside a reply, and since when. from its transcript when one is found under
+    its id and managerSession: `busy` (its last entry is a tool call nothing has answered: a foreground wait),
+    `stopped` (anything else: a reply that ended, or one cut off mid-turn), at the transcript's last write; else
+    from the last agent.stop the SubagentStop hook recorded for it since its start (`stopped` at that event); else
+    `unknown` (registered without its real agent id, or no transcript under any config directory)"""
+    if not ex:
+        return None
+    path = find_transcript(ex.get('id'), ex.get('managerSession'))
+    if path:
+        kind, call = last_turn(path)
+        return {'how': 'transcript', 'state': 'busy' if call else 'stopped', 'ts': int(os.path.getmtime(path)),
+                'openTool': call['name'] if call else None, 'last': kind, 'path': path}
+    stops = [e for e in events if e.get('kind') == 'agent.stop' and (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('name') == ex['name']
+             and (e.get('ts') or 0) >= (ex.get('startedTs') or 0)]
+    if stops:
+        return {'how': 'agent.stop', 'state': 'stopped', 'ts': stops[-1].get('ts'), 'openTool': None, 'last': None, 'path': None}
+    return {'how': 'unknown', 'state': 'unknown', 'ts': None, 'openTool': None, 'last': None, 'path': None}
+
+
+def hook_ended_resumed(agents, events, now):
+    """agents of this round whose last end is one the SubagentStop hook wrote (it fires at every stop of a
+    subagent, also when the agent only ended a reply to wait on its own background job) and whose transcript was
+    written after it: the agent is at work again, as {agent, age, mtime, openTool}"""
+    ex = executor_of(agents)
+    fallback = (ex or {}).get('managerSession')
+    last_end = {}
+    for e in events:
+        if e.get('kind') == 'agent.end':
+            last_end[(e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('name')] = e
+    out = []
+    for a in agents:
+        e = last_end.get(a['name'])
+        if a['status'] == 'running' or not a['inRound'] or a['role'] in ('rotation', 'manager') or not e:
+            continue
+        if (e.get('hook') or {}).get('event') != 'SubagentStop':
+            continue
+        path = find_transcript(a.get('id'), a.get('managerSession') or fallback)
+        if not path:
+            hook = (e.get('hook') or {}).get('transcript')
+            path = hook if hook and os.path.isfile(hook) else None
+        if not path:
+            continue
+        mtime = int(os.path.getmtime(path))
+        # the hook runs a moment after the agent's last write; only a write clearly after the end is new work
+        if mtime > (e.get('ts') or 0) + 5:
+            out.append({'agent': a, 'mtime': mtime, 'age': now - mtime, 'openTool': (last_turn(path)[1] or {}).get('name')})
+    return out
 
 
 def window_states(now):
@@ -569,6 +655,8 @@ def waiting_state(events, probe=True):
     spec = w.get('waiting') or {}
     remote = w.get('remote') or spec.get('remote')
     workers = w.get('workers') or spec.get('workers')
+    # waiting.manager=true: the executor ended its reply to wait for the manager's answer; nothing else will answer it
+    manager = bool(spec.get('manager') or w.get('manager') is True)
     after = acts[i + 1:]
     window = spec.get('window') or (w.get('window') if isinstance(w.get('window'), str) else None)
     # a remote.end / gate.end is written by the job's own wait command, a window.* by the job holding the window,
@@ -576,13 +664,13 @@ def waiting_state(events, probe=True):
     # answer that declaration
     ended_job = lambda e: e.get('kind') in ('remote.end', 'gate.end') or (e.get('kind') or '').startswith('window.')
     state = {'at': iso(w.get('ts')), 'ts': w.get('ts'), 'remote': remote, 'workers': workers, 'window': window,
-             'refTs': w.get('ts')}
+             'manager': manager, 'refTs': w.get('ts')}
     if workers:
-        ended = lambda e: e.get('kind') == 'agent.end' and (e.get('agent') or {}).get('name') in workers
+        ended = lambda e: e.get('kind') == 'agent.end' and (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('name') in workers
         state['pending'] = all(ended(e) or ended_job(e) for e in after)
         latest = {}
         for e in acts:
-            if e.get('kind') in ('agent.start', 'agent.end') and (e.get('agent') or {}).get('name') in workers:
+            if e.get('kind') in ('agent.start', 'agent.end') and (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('name') in workers:
                 latest[e['agent']['name']] = e['kind']
         state['satisfied'] = all(latest.get(n) == 'agent.end' for n in workers)
         if after:
@@ -592,8 +680,8 @@ def waiting_state(events, probe=True):
         seen = marker_seen(remote.get('log'), remote.get('marker'), remote.get('host')) if (probe and state['pending']) else None
         state['satisfied'] = seen
     else:
-        state['pending'] = all(ended_job(e) for e in after) if window else not after
-        state['satisfied'] = None
+        state['pending'] = all(ended_job(e) for e in after) if (window or manager) else not after
+        state['satisfied'] = True if manager else None
     if window:
         ws = window_states(int(time.time())).get(window)
         state['windowOpen'] = bool(ws and ws['open'])
@@ -684,7 +772,7 @@ def foreign_commits(rnd, agents, events):
     head_ts = int(ct) if ct else 0
     ex = executor_of(agents)
     execs = [e for e in events if e.get('kind') in ('agent.start', 'agent.end')
-             and (e.get('agent') or {}).get('role') == 'rotation' and (e.get('ts') or 0) >= rnd.get('ts', 0)]
+             and (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('role') == 'rotation' and (e.get('ts') or 0) >= rnd.get('ts', 0)]
     last_exec_ts = execs[-1].get('ts') if execs else None
     ahead = lines(git('rev-list', '--first-parent', f'{prev}..{tip()}'))
     if ex is None:
@@ -919,7 +1007,50 @@ def print_scene(s):
     p(s['action'])
 
 
-def watch(stale, wake, dirty_age, floor):
+def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped):
+    """the executor's reply ended (or cannot be seen and it recorded nothing) and nothing of this round that could
+    still answer it is running: no registered agent writing its transcript within `stopped` seconds or sitting in an
+    unanswered tool call, none the hook ended that writes again, no remote job of the round whose local launcher is
+    alive or unrecorded, no window it waits for still open. returns None, or the WAKE facts once `stopped` seconds
+    passed since the later of the end of its reply and the round's last executor event"""
+    turn = executor_turn(ex, events)
+    # an executor whose reply cannot be seen keeps the older rules alone: a silence of its own proves nothing
+    if not turn or turn['state'] == 'unknown':
+        return None
+    if turn['state'] == 'busy':
+        # a foreground call: polling a job, or a session that died inside the call; the latter only shows by length
+        if now - turn['ts'] < WORKER_WAIT_STALE:
+            return None
+    running = []
+    for a in workers:
+        t = a['transcript']
+        if t['state'] == 'waiting' or (t['age'] is not None and t['age'] < stopped):
+            running.append(f"{a['name']}(transcript {t['age']} s)" if t['age'] is not None else a['name'])
+        elif t['path'] and t['age'] < WORKER_WAIT_STALE:
+            call = last_turn(t['path'])[1]
+            if call:
+                running.append(f"{a['name']}(open {call['name']} call)")
+    for r in hook_ended_resumed(agents, events, now):
+        if r['age'] < stopped or (r['openTool'] and r['age'] < WORKER_WAIT_STALE):
+            running.append(f"{r['agent']['name']}(written {r['age']} s ago after its hook end)")
+    for o in open_remotes([e for e in events if (e.get('ts') or 0) >= rnd['ts']], probe=False):
+        if o['local'] != 'gone':
+            running.append(f"remote {o['kind']}(launcher {o['local']})")
+    if w and w['pending'] and w.get('windowOpen'):
+        running.append(f"window {w['window']}")
+    if running:
+        return None
+    acts = [e for e in executor_events(events) if (e.get('ts') or 0) >= rnd['ts']]
+    last_ev = acts[-1].get('ts') if acts else rnd['ts']
+    ref = max(turn['ts'] or 0, last_ev or 0)
+    if now - ref < stopped:
+        return None
+    unknown = [a['name'] for a in workers if a['transcript']['state'] == 'unknown']
+    return {'turn': turn, 'ref': ref, 'lastEvent': acts[-1] if acts else None, 'unknownWorkers': unknown}
+
+
+def watch(stale, wake, dirty_age, floor, stopped=None):
+    stopped = wake if stopped is None else stopped
     now = int(time.time())
     events = read_jsonl(EVENTS)
     rnd = current_round(read_jsonl(ROTATIONS))
@@ -956,6 +1087,9 @@ def watch(stale, wake, dirty_age, floor):
         what = ' '.join(x for x in (f"workers={','.join(w['workers'])}" if w.get('workers') else '',
                                     f"remote={w['remote'].get('log')}" if w.get('remote') else '',
                                     f"window={w['window']}" if w.get('window') else '') if x)
+        if w.get('manager') and not what:
+            return 'WAKE', (f"WAKE the executor is waiting for the manager's answer since {w['at']}, silent {now - w['refTs']} s "
+                            f"· answer it (SendMessage) · agent={who}")
         return 'WAKE', f"WAKE {what} is done, executor silent {now - w['refTs']} s since {iso(w['refTs'])} · agent={who}"
 
     # the same without an executor.waiting on record: a remote job of this round ended and nothing followed.
@@ -983,6 +1117,19 @@ def watch(stale, wake, dirty_age, floor):
         names = ','.join(f"{a['name']}({a.get('id')},{a['transcript']['age']}s)" for a in dead)
         return 'WAKE', (f"WAKE dead? worker(s) {names}: transcript not written for ≥ {WORKER_STALE} s while still registered "
                         f"as running · continue or end and re-dispatch (recover.sh) · agent={who}")
+
+    # the executor's reply ended and nothing of the round that could answer it is running: only the manager can
+    # move it now. needs no executor.waiting, and no event after its reply counts as it having moved
+    st = stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped) if ex else None
+    if st:
+        t = st['turn']
+        last = st['lastEvent']
+        how = {'transcript': f"its transcript ends on {'an unanswered ' + t['openTool'] + ' call' if t['openTool'] else 'a finished reply' if t['last'] == 'assistant' else 'an unanswered message'} written {iso(t['ts'])}",
+               'agent.stop': f"agent.stop {iso(t['ts'])}"}[t['how']]
+        return 'WAKE', (f"WAKE executor stopped: {how}; no agent, remote job or window of this round is running; "
+                        f"last executor event {last.get('kind') + ' ' + iso(last.get('ts')) if last else 'none'}; silent {now - st['ref']} s"
+                        + (f" · registered workers with no transcript: {','.join(st['unknownWorkers'])}" if st['unknownWorkers'] else '')
+                        + f" · ask it or continue it (recover.sh) · agent={who}")
 
     fc = foreign_commits(rnd, agents, events)
     if fc and fc.get('count'):
@@ -1012,7 +1159,9 @@ def watch(stale, wake, dirty_age, floor):
     if ref and now - ref >= stale:
         what = what if last >= floor else 'watchdog start'
         return 'STALE', f"STALE no event and no commit for {now - ref} s (last: {what} at {iso(ref)}) · agent={who}"
-    return None, f"OK {iso(now)} last_activity={iso(last) if last else None}" + (f" live_workers={','.join(a['name'] for a in live)}" if live else '')
+    turn = executor_turn(ex, events) if ex else None
+    return None, (f"OK {iso(now)} last_activity={iso(last) if last else None}" + (f" live_workers={','.join(a['name'] for a in live)}" if live else '')
+                  + (f" executor_reply=unseen(id {ex.get('id')})" if turn and turn['state'] == 'unknown' else ''))
 
 
 def main(argv):
@@ -1025,7 +1174,8 @@ def main(argv):
         return 0
     if argv[:1] == ['watch']:
         opt = dict(zip(argv[1::2], argv[2::2]))
-        reason, line = watch(int(opt['--stale']), int(opt['--wake']), int(opt['--dirty']), int(opt.get('--floor', 0)))
+        reason, line = watch(int(opt['--stale']), int(opt['--wake']), int(opt['--dirty']), int(opt.get('--floor', 0)),
+                             int(opt['--stopped']) if '--stopped' in opt else None)
         print(line)
         return EXIT[reason] if reason else 0
     if argv[:1] == ['windows']:
@@ -1045,7 +1195,7 @@ def main(argv):
         else:
             print('\n'.join(window_line(s) for s in rows) if rows else 'CLOSED')
         return 0 if is_open else 1
-    print('usage: recover_lib.py recover [--json] [--no-probe] | watch --stale S --wake S --dirty S [--floor TS] | windows [NAME] [--json]', file=sys.stderr)
+    print('usage: recover_lib.py recover [--json] [--no-probe] | watch --stale S --wake S --dirty S [--floor TS] [--stopped S] | windows [NAME] [--json]', file=sys.stderr)
     return 2
 
 

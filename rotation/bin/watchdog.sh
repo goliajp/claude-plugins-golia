@@ -5,7 +5,7 @@
 # notification (the manager session starts this with run_in_background).
 # It changes nothing: no file, no process, no event.
 #
-# usage: watchdog.sh [--all] [--interval 60] [--stale 1800] [--wake 300] [--dirty 600] [--once]
+# usage: watchdog.sh [--all] [--interval 60] [--stale 1800] [--wake 300] [--stopped <wake>] [--dirty 600] [--once]
 #
 #   WAKE           (exit 10)  what the last executor.waiting waits for has happened (its remote
 #                             marker is in the log, or every listed worker has an agent.end),
@@ -25,6 +25,15 @@
 #                             be waiting on a remote job and is reported after 3 × that, as a WAKE that asks. A
 #                             manager.resume recorded after the worker went dead? silences it until its
 #                             transcript is written again and then stops for that long once more
+#                             — or the executor's reply has ended (its transcript ends on anything but an
+#                             unanswered tool call; without a transcript, the hook's agent.stop, else its last event)
+#                             and nothing of this round that could answer it is running: no registered agent whose
+#                             transcript was written within --stopped seconds or that sits in an unanswered tool call,
+#                             no agent written to again after the SubagentStop hook recorded its end, no remote job
+#                             of the round whose local launcher is alive or unrecorded, no window it waits for still
+#                             open; --stopped seconds (default --wake) after the later of the reply's end and the
+#                             round's last executor event. executor.waiting waiting.manager=true (ending a reply to
+#                             wait for the manager's answer) is a waiting that is satisfied at once
 #   STALE          (exit 11)  no sign of life for --stale seconds: the latest of the last event, the
 #                             main tree's HEAD commit, the newest commit in any worktree and the last
 #                             transcript write of a running agent of this round (and never earlier than
@@ -62,12 +71,12 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-INTERVAL=60; STALE=1800; WAKE=300; DIRTY=600; ONCE=0
-usage() { echo "usage: watchdog.sh [--all] [--interval 60] [--stale 1800] [--wake 300] [--dirty 600] [--once]" >&2; exit 2; }
+INTERVAL=60; STALE=1800; WAKE=300; DIRTY=600; ONCE=0; STOPPED=
+usage() { echo "usage: watchdog.sh [--all] [--interval 60] [--stale 1800] [--wake 300] [--stopped <wake>] [--dirty 600] [--once]" >&2; exit 2; }
 ALL=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --interval|--stale|--wake|--dirty)
+    --interval|--stale|--wake|--dirty|--stopped)
       [ "$#" -ge 2 ] || usage
       case "$2" in ''|*[!0-9]*) usage ;; esac
       case "$1" in
@@ -75,6 +84,7 @@ while [ "$#" -gt 0 ]; do
         --stale) STALE=$2 ;;
         --wake) WAKE=$2 ;;
         --dirty) DIRTY=$2 ;;
+        --stopped) STOPPED=$2 ;;
       esac
       shift 2 ;;
     --once) ONCE=1; shift ;;
@@ -82,6 +92,7 @@ while [ "$#" -gt 0 ]; do
     *) usage ;;
   esac
 done
+: "${STOPPED:=$WAKE}"
 
 if [ "$ALL" -eq 1 ]; then
   . "$SCRIPT_DIR/lane_lib.sh"
@@ -91,7 +102,7 @@ if [ "$ALL" -eq 1 ]; then
   export ROTATION_WATCH_FLOOR="$ALL_FLOOR"
   while :; do
     out=$(autorun_run_all "$SCRIPT_DIR/watchdog.sh" --once \
-      --stale "$STALE" --wake "$WAKE" --dirty "$DIRTY")
+      --stale "$STALE" --wake "$WAKE" --stopped "$STOPPED" --dirty "$DIRTY")
     rc=$?
     if [ "$ONCE" -eq 1 ]; then
       printf '%s\n' "$out"
@@ -117,7 +128,7 @@ FLOOR=$(date +%s)
 [ "$ONCE" -eq 1 ] && FLOOR="${ROTATION_WATCH_FLOOR:-0}"
 
 while :; do
-  line=$(python3 "$SCRIPT_DIR/recover_lib.py" watch --stale "$STALE" --wake "$WAKE" --dirty "$DIRTY" --floor "$FLOOR")
+  line=$(python3 "$SCRIPT_DIR/recover_lib.py" watch --stale "$STALE" --wake "$WAKE" --stopped "$STOPPED" --dirty "$DIRTY" --floor "$FLOOR")
   rc=$?
   if [ "$rc" -ne 0 ] || [ "$ONCE" -eq 1 ]; then
     printf '%s\n' "$line"

@@ -147,8 +147,8 @@ def rounds():
         rid = row.get("rotationId")
         ev = sorted(by_rid.get(rid, []), key=lambda e: e.get("ts") or 0)
         starts = [e["ts"] for e in ev if e.get("kind") == "rotation.start" and isinstance(e.get("ts"), int)]
-        execs = [e for e in ev if e.get("kind") == "agent.start" and (e.get("agent") or {}).get("role") == "rotation"]
-        exec_ids = {(e.get("agent") or {}).get("id") for e in execs} - {None}
+        execs = [e for e in ev if e.get("kind") == "agent.start" and (e.get("agent") if isinstance(e.get("agent"), dict) else {}).get("role") == "rotation"]
+        exec_ids = {(e.get("agent") if isinstance(e.get("agent"), dict) else {}).get("id") for e in execs} - {None}
         resumes = sum(1 for e in ev if e.get("kind") == "manager.resume"
                       and ((e.get("manager") or {}).get("agent") or {}).get("id") in exec_ids)
         rd = {"rid": rid, "at": row.get("at"), "ts": row["ts"], "prevHead": row.get("prevHead"), "axis": row.get("axis"),

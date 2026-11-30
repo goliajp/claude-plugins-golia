@@ -443,7 +443,9 @@ autorun_commits_since_last_self() {
 #
 #   activeWallSec   now − ts of the round's latest `rotation.start`; without
 #                   one, now − ts of the round's first `agent.start` whose
-#                   agent.role is `rotation`; without either, unknown. The
+#                   agent.role is `rotation`; without either, unknown. In a
+#                   round with an `executor.handover` it is the sum of the
+#                   executors' running intervals (see managerCommits). The
 #                   trigger-to-trigger wall counts the idle gap between the
 #                   handover and the executor actually starting; this does not.
 #   managerCommits  commits in <last self prevHead>..HEAD on the first-parent
@@ -491,7 +493,7 @@ for e in reversed(events):
         break
 if start_ts is None:
     for e in events:
-        if e.get("kind") == "agent.start" and (e.get("agent") or {}).get("role") == "rotation":
+        if e.get("kind") == "agent.start" and (e.get("agent") if isinstance(e.get("agent"), dict) else {}).get("role") == "rotation":
             start_ts = e["ts"]
             break
 active = str(now - start_ts) if start_ts is not None else ""
@@ -500,7 +502,7 @@ active = str(now - start_ts) if start_ts is not None else ""
 intervals, open_by_name = [], {}
 for e in events:
     k = e.get("kind")
-    a = e.get("agent") or {}
+    a = e.get("agent") if isinstance(e.get("agent"), dict) else {}
     if a.get("role") != "rotation":
         continue
     if k == "agent.start":
@@ -510,6 +512,10 @@ for e in events:
     elif k == "agent.end" and a.get("name") in open_by_name:
         intervals.append((open_by_name.pop(a["name"]), e["ts"]))
 intervals += [(s, now) for s in open_by_name.values()]
+# a round handed from one executor to the next (`executor.handover`) has one rotation.start per executor, and the
+# latest one would count the last executor alone: such a round's active wall is the time its executors were running
+if intervals and any(e.get("kind") == "executor.handover" for e in events):
+    active = str(sum(e - s for s, e in intervals))
 
 r = subprocess.run(["git", "-C", repo, "rev-list", "--first-parent", "--invert-grep", "-E", f"--grep={origin}",
                     "--format=%ct", f"{prev}..HEAD"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)

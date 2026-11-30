@@ -40,7 +40,7 @@ with open(sys.argv[1]) as f:
             e = json.loads(line)
         except json.JSONDecodeError:
             continue
-        a = e.get("agent") or {}
+        a = e.get("agent") if isinstance(e.get("agent"), dict) else {}
         if e.get("kind") == "agent.start" and a.get("id") == agent_id:
             start, ended = a, False
         elif e.get("kind") == "agent.end" and start and a.get("name") == start.get("name"):
