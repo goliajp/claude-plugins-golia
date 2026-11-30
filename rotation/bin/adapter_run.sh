@@ -69,4 +69,9 @@ if [ "${#missing[@]}" -gt 0 ]; then
   echo "adapter_run: $WHAT ($VAR) exited 0 without its record: ${missing[*]} — the kernel cannot credit this run" >&2
   exit 64
 fi
+# what the round's commits have got so far (TRIG-10 / TRIG-11), said at the commit and not at the close;
+# advisory here: the exit code stays the command's
+case "$WHAT" in
+  gate|preflight) bash "$SCRIPT_DIR/trig_gate.sh" --commits 2>&1 | sed 's/^/batch-check: /' >&2 ;;
+esac
 exit 0

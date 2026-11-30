@@ -85,6 +85,9 @@ for arg in args:
             fail(f"key '{key}' nests under a value")
     node[parts[-1]] = v
 remote = doc.get('remote') if isinstance(doc.get('remote'), dict) else {}
+for key in ('agent', 'note'):
+    if key in doc and not isinstance(doc[key], dict):
+        fail(f"{key}= must be an object (write {key}.name=... / {key}.text=...), not a bare value: readers of the log take it as one")
 if kind == 'remote.start' and not (remote.get('kind') and remote.get('log')):
     fail('remote.start needs remote.kind= and remote.log=')
 if kind == 'remote.end' and not (remote.get('log') or (remote.get('kind') and remote.get('sha'))):
@@ -93,8 +96,8 @@ waiting = doc.get('waiting') if isinstance(doc.get('waiting'), dict) else {}
 if kind == 'remote.end' and remote.get('status') == 'ok' and str(remote.get('rc')).strip() in ('75', '124'):
     print(f"event.sh: remote.end with remote.rc={remote['rc']} is a timeout, not ok; recorded as remote.status=timeout", file=sys.stderr)
     remote['status'] = 'timeout'
-if kind == 'executor.waiting' and not ((remote.get('log') and remote.get('marker')) or doc.get('workers') or waiting.get('window')):
-    fail('executor.waiting needs remote.log= and remote.marker=, or workers=list:<names>, or waiting.window=<name>')
+if kind == 'executor.waiting' and not ((remote.get('log') and remote.get('marker')) or doc.get('workers') or waiting.get('window') or waiting.get('manager')):
+    fail('executor.waiting needs remote.log= and remote.marker=, or workers=list:<names>, or waiting.window=<name>, or waiting.manager=true')
 if kind.startswith('window.'):
     win = doc.get('window') if isinstance(doc.get('window'), dict) else {}
     if kind not in ('window.open', 'window.extend', 'window.close'):

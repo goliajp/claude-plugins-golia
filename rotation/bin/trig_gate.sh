@@ -652,8 +652,13 @@ check_trig6() {
     return
   fi
   head=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null)
+  # a check switched off in the conf (ROTATION_CLOSE_CHECKS_OFF) is in no plan and no verdict, so the close
+  # neither runs it nor carries it: its stamp is not asked for here either. Every name switched off leaves
+  # a list with no evidence, which fails like an empty one
+  local off=" $(printf '%s' "${ROTATION_CLOSE_CHECKS_OFF:-}" | tr ',' ' ' | tr -s '[:space:]' ' ') " offnames=()
   local name file sha verdict carried
   for name in $names; do
+    case "$off" in *" $name "*) offnames+=("$name"); continue ;; esac
     file="$STAMP_DIR/$name-latest.json"
     if [ ! -f "$file" ]; then
       missing+=("$name")
@@ -690,7 +695,14 @@ check_trig6() {
     failed+=(TRIG-6)
     return
   fi
-  emit TRIG-6 PASS "${#fresh[@]}/${#fresh[@]} stamps from this session (${fresh[*]})"
+  if [ "${#fresh[@]}" -eq 0 ]; then
+    emit TRIG-6 FAIL "every stamp of ROTATION_STAMPS is switched off (ROTATION_CLOSE_CHECKS_OFF: ${offnames[*]}) — a close with no stamps has no evidence"
+    failed+=(TRIG-6)
+    return
+  fi
+  local offmsg=""
+  [ "${#offnames[@]}" -eq 0 ] || offmsg="; switched off in the conf: ${offnames[*]}"
+  emit TRIG-6 PASS "${#fresh[@]}/${#fresh[@]} stamps from this session (${fresh[*]})$offmsg"
 }
 
 # ── TRIG-7 — the handoff's sweep line matches the sweep ────────────────
@@ -894,9 +906,20 @@ try:
             pass
 except OSError:
     pass
+import subprocess
+trees = {}
+def tree(sha):
+    sha = str(sha or "")
+    if sha not in trees:
+        r = subprocess.run(["git", "-C", sys.argv[4], "rev-parse", "--verify", "--quiet", sha + "^{tree}"], capture_output=True, text=True)
+        trees[sha] = r.stdout.strip() if r.returncode == 0 else ""
+    return trees[sha]
 def same(a, b):
+    # a commit reworded after its check (same tree, new sha) keeps the check: what was checked is the tree
     a, b = str(a or ""), str(b or "")
-    return len(a) >= 7 and len(b) >= 7 and (a.startswith(b) or b.startswith(a))
+    if len(a) < 7 or len(b) < 7:
+        return False
+    return a.startswith(b) or b.startswith(a) or (tree(a) != "" and tree(a) == tree(b))
 plain = [c for c, merge in commits if not merge]
 if mode == "preflight":
     shas = [e["preflight"].get("sha") for e in events if e.get("kind") == "preflight.end" and isinstance(e.get("preflight"), dict)]
@@ -904,18 +927,20 @@ if mode == "preflight":
     print("%d\t%d\t%s" % (len(plain), len(missing), " ".join(c[:9] for c in missing)))
     raise SystemExit
 gates = [e["gate"].get("sha") for e in events if e.get("kind") == "gate.end" and isinstance(e.get("gate"), dict)]
-over, run, worst = [], [], 0
+over, run, worst, tail = [], [], 0, 0
 for c, merge in commits + [(None, False)]:
     cut = c is None or any(same(c, g) for g in gates)
     if c is not None and not merge:
         run.append(c)
+    if c is None:
+        tail = len(run)
     if cut:
         worst = max(worst, len(run))
         if len(run) > nmax:
             over.append("%d commits %s..%s%s" % (len(run), run[0][:9], run[-1][:9], " (no gate.end since)" if c is None else ""))
         run = []
-print("%d\t%d\t%s" % (len(plain), worst, "; ".join(over)))
-' "$EVENTS_LOG" "$1" "${2:-0}"
+print("%d\t%d\t%s\t%d" % (len(plain), worst, "; ".join(over) or "-", tail))
+' "$EVENTS_LOG" "$1" "${2:-0}" "$PROJECT_DIR"
 }
 
 check_trig10() {
@@ -948,7 +973,8 @@ check_trig11() {
   fi
   local res n worst over
   res=$(session_commit_check batch "$BATCH_MAX")
-  IFS=$'\t' read -r n worst over <<< "$res"
+  IFS=$'\t' read -r n worst over _tail <<< "$res"
+  [ "$over" != "-" ] || over=""
   if [ -z "$n" ]; then
     emit TRIG-11 FAIL "cannot read the session's commits or events"
     failed+=(TRIG-11)
@@ -961,6 +987,28 @@ check_trig11() {
   fi
   emit TRIG-11 PASS "commits=$n, largest batch between gates=$worst ≤ $BATCH_MAX"
 }
+
+# --commits: only what the commits got (TRIG-10, TRIG-11) and how many commits stand since the last gate.
+# adapter_run.sh prints it after every pre-flight and every gate, so a batch one commit too long or a commit
+# without its pre-flight record is seen at that commit, not at the close, when the first-parent line can no
+# longer take the missing record.
+if [ "${1:-}" = "--commits" ]; then
+  check_trig10
+  check_trig11
+  if [ "$BATCH_MAX" -gt 0 ]; then
+    res=$(session_commit_check batch "$BATCH_MAX")
+    open=$(printf '%s\n' "$res" | cut -f4)
+    if [ -n "$open" ]; then
+      if [ "$open" -ge "$BATCH_MAX" ]; then
+        emit BATCH FULL "open=$open/$BATCH_MAX — run the gate before the next commit"
+      else
+        emit BATCH OPEN "open=$open/$BATCH_MAX"
+      fi
+    fi
+  fi
+  [ "${#failed[@]}" -eq 0 ] || { echo "TRIG-FAILED: ${failed[*]}" >&2; exit 1; }
+  exit 0
+fi
 
 resolve_wall
 check_trig1

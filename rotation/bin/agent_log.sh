@@ -32,7 +32,30 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-[ "$#" -ge 4 ] || { echo "usage: agent_log.sh start|end <name> <role> <model> [task] [report]" >&2; exit 2; }
+# `end <name>` alone ends the agent that name was started as: role and model come from its last agent.start
+# (an executor that dropped the two arguments, and the error with them, left fifteen ended agents registered as
+# running, 2026-11-13)
+if [ "$#" -eq 2 ] && [ "$1" = end ]; then
+  found=$(python3 -c '
+import json, sys
+role = model = ""
+try:
+    for line in open(sys.argv[1]):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        a = e.get("agent") if isinstance(e.get("agent"), dict) else {}
+        if e.get("kind") == "agent.start" and a.get("name") == sys.argv[2]:
+            role, model = a.get("role") or "", a.get("model") or ""
+except OSError:
+    pass
+print(role + "\t" + model)' "$EVENTS_LOG" "$2")
+  f_role=${found%%$'\t'*}; f_model=${found#*$'\t'}
+  [ -n "$f_role" ] && [ -n "$f_model" ] || { echo "agent_log.sh: no agent.start on record for '$2'; say the role and model: agent_log.sh end <name> <role> <model>" >&2; exit 2; }
+  set -- end "$2" "$f_role" "$f_model"
+fi
+[ "$#" -ge 4 ] || { echo "usage: agent_log.sh start <name> <role> <model> [task] [report] | end <name> [<role> <model> [task] [report]]" >&2; exit 2; }
 PHASE=$1; NAME=$2; ROLE=$3; MODEL=$4; TASK="${5:-}"; REPORT="${6:-}"
 case "$PHASE" in
   start|end) ;;
@@ -44,6 +67,12 @@ case "$ROLE" in
 esac
 if [ "$ROLE" = rotation ] && [ "$PHASE" = start ] && [ -z "${ROTATION_AGENT_ID:-}" ]; then
   echo "agent_log.sh: a rotation executor must be registered with ROTATION_AGENT_ID=<the id the Agent call returned>" >&2
+  exit 2
+fi
+# its name is no id: the SubagentStop hook (agent.stop) and the watchdog (its transcript) find the executor only by
+# the id the Agent call returned
+if [ "$ROLE" = rotation ] && [ "$PHASE" = start ] && [ "${ROTATION_AGENT_ID:-}" = "$NAME" ]; then
+  echo "agent_log.sh: ROTATION_AGENT_ID is the executor's name '$NAME', not the id the Agent call returned" >&2
   exit 2
 fi
 

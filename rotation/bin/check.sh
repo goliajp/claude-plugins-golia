@@ -249,9 +249,9 @@ since = (rows[-2].get('ts') or 0) if len(rows) >= 2 else 0
 open_agents = {}
 for e in jsonl(events):
     k = e.get('kind')
-    name = (e.get('agent') or {}).get('name')
+    name = (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('name')
     if k == 'agent.start' and (e.get('ts') or 0) >= since:
-        open_agents[name] = (e.get('agent') or {}).get('worktree')
+        open_agents[name] = (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('worktree')
     elif k == 'agent.end':
         open_agents.pop(name, None)
 vcs = os.environ.get('ROTATION_VCS_KIND') or 'git'

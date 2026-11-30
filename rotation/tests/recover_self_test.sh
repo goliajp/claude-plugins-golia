@@ -1102,6 +1102,126 @@ blocked_round FAIL 900
 expect_not "resumable only from the session that registered it" "$(action)" "RESUME"
 SESSION=sess-A
 
+# ── the executor's reply ended and nothing of the round is running: WAKE (executor stopped) ──
+# (--stale 100000 where a case expects no WAKE: its events are old enough for a STALE)
+# the executor is a subagent like the workers: its transcript is <cfg>/projects/<p>/<managerSession>/subagents/
+# agent-<id>.jsonl. A reply that ended is a last assistant entry without a tool call; an unanswered call is a
+# foreground wait. Nothing but the manager can move an executor whose reply ended while nothing it started runs.
+tr_exec() {  # tr_exec <done|open|user> <seconds ago>: the executor's (ag-ex, sess-A) transcript
+  local f="$TMP/cfg-b/projects/-x-repo/sess-A/subagents/agent-ag-ex.jsonl"
+  mkdir -p "$(dirname "$f")"
+  case "$1" in
+    done) printf '%s\n' '{"type":"user","message":{"content":"go"}}' \
+            '{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"waiting for your answer"}]}}' \
+            '{"type":"attachment"}' > "$f" ;;
+    open) printf '%s\n' '{"type":"user","message":{"content":"go"}}' \
+            '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Monitor","input":{}}]}}' > "$f" ;;
+    user) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{}}]}}' \
+            '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"x"}]}}' > "$f" ;;
+  esac
+  touch -t "$(date -r "$((NOW - $2))" +%Y%m%d%H%M.%S)" "$f"
+}
+stop_round() {
+  rm -rf "$TMP/cfg-b"
+  reset
+  ev 3500 rotation.end '"trigger":"self"'
+  ev 3000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+}
+stop_round
+ev 2000 close.result '"result":{"red":0}'
+tr_exec done 400
+out=$(watch); expect_eq "stopped: reply ended 400 s ago, nothing running → WAKE" "$?" "10"
+expect_has "stopped: the line says why" "$out" "WAKE executor stopped: its transcript ends on a finished reply"
+watch --stale 100000 --stopped 500 >/dev/null; expect_eq "stopped: --stopped 500 holds the WAKE" "$?" "0"
+watch --stale 100000 --wake 500 >/dev/null; expect_eq "stopped: --stopped defaults to --wake" "$?" "0"
+tr_exec done 100
+watch --stale 100000 >/dev/null; expect_eq "stopped: reply ended 100 s ago → no WAKE yet" "$?" "0"
+tr_exec open 400
+watch --stale 100000 >/dev/null; expect_eq "stopped: an unanswered tool call is a foreground wait, no WAKE" "$?" "0"
+tr_exec open 3700
+watch >/dev/null; expect_eq "stopped: an unanswered call silent ≥ 3 × ROTATION_WORKER_STALE counts as stopped" "$?" "10"
+tr_exec user 400
+watch >/dev/null; expect_eq "stopped: a reply cut off after a tool result (session gone) is a stop" "$?" "10"
+# an event after the reply restarts the clock
+tr_exec done 400
+ev 100 process.end '"process":{"pid":1}'
+watch >/dev/null; expect_eq "stopped: an event 100 s ago restarts the clock" "$?" "0"
+watch --stopped 50 >/dev/null; expect_eq "stopped: … and --stopped 50 after it is a WAKE" "$?" "10"
+# a running worker that writes is what the executor waits on
+stop_round
+ev 2900 agent.start "$(agent w1 worker '"id":"ag-w1"')"
+tr_exec done 400
+tr_file "$TMP/cfg-b" sess-A ag-w1 30
+watch >/dev/null; expect_eq "stopped: a running worker wrote 30 s ago → no WAKE" "$?" "0"
+tr_file_open "$TMP/cfg-b" sess-A ag-w1 400
+watch >/dev/null; expect_eq "stopped: a running worker in an unanswered call → no WAKE" "$?" "0"
+tr_file "$TMP/cfg-b" sess-A ag-w1 400
+out=$(watch); expect_eq "stopped: the running worker's reply ended too, 400 s ago → WAKE" "$?" "10"
+expect_has "stopped: that is the stop rule" "$out" "WAKE executor stopped"
+# the SubagentStop hook records agent.end at every stop of a worker; a worker writing again after it is at work
+stop_round
+ev 2900 agent.start "$(agent w1 worker '"id":"ag-w1"')"
+ev 2850 executor.waiting '"workers":["w1"]'
+ev 2800 remote.start "\"remote\":{\"kind\":\"close.x\",\"log\":\"$TMP/cx.log\",\"marker\":\"DONE\"}"
+ev 2790 remote.end "\"remote\":{\"kind\":\"close.x\",\"log\":\"$TMP/cx.log\",\"status\":\"ok\"}"
+ev 2780 process.end '"process":{"pid":1}'
+ev 2770 close.result '"result":{"red":0}'
+ev 2700 agent.end "$(agent w1 worker '"id":"ag-w1","status":"ok"'),\"hook\":{\"event\":\"SubagentStop\"}"
+tr_exec done 2690
+tr_file "$TMP/cfg-b" sess-A ag-w1 100
+watch --stale 100000 >/dev/null; expect_eq "event A shape: the hook-ended worker wrote 100 s ago → no WAKE" "$?" "0"
+tr_file "$TMP/cfg-b" sess-A ag-w1 400
+out=$(watch); expect_eq "event A shape: it stopped writing 400 s ago → WAKE" "$?" "10"
+expect_has "event A shape: the stop rule, not the executor.waiting one" "$out" "WAKE executor stopped"
+tr_file "$TMP/cfg-b" sess-A ag-w1 2698
+watch >/dev/null; expect_eq "event A shape: a write within 5 s of the hook end is no new work → WAKE" "$?" "10"
+# event B shape: no executor.waiting this round, the last remote.end followed by preflight.end and the manager's
+# own process.start; the executor's reply ended
+reset
+rm -rf "$TMP/cfg-b"
+ev 5000 executor.waiting '"workers":["old-w"]'
+ev 4900 agent.end "$(agent old-w worker '"status":"ok"')"
+ev 3500 rotation.end '"trigger":"self"'
+ev 3000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+ev 2000 remote.end "\"remote\":{\"kind\":\"preflight\",\"log\":\"$TMP/pf.log\",\"status\":\"ok\"}"
+ev 1990 preflight.end '"preflight":{"result":"pass"}'
+ev 1700 process.start '"process":{"pid":1,"what":"watchdog"}'
+tr_exec done 1600
+out=$(watch --wake 1500); expect_eq "event B shape: reply ended 1600 s ago, only the manager's event since → WAKE" "$?" "10"
+expect_has "event B shape: the stop rule" "$out" "WAKE executor stopped"
+# remote jobs of the round: a live local launcher is a background task that will answer the executor
+stop_round
+tr_exec done 400
+ev 500 remote.start "\"remote\":{\"kind\":\"gate\",\"log\":\"$TMP/g2.log\",\"marker\":\"DONE\",\"launcher\":$$}"
+watch >/dev/null; expect_eq "stopped: an open remote job with a live launcher → no WAKE" "$?" "0"
+sleep 0 & gone=$!; wait "$gone"
+stop_round
+tr_exec done 400
+ev 500 remote.start "\"remote\":{\"kind\":\"gate\",\"log\":\"$TMP/g2.log\",\"marker\":\"DONE\",\"launcher\":$gone}"
+watch >/dev/null; expect_eq "stopped: an open remote job whose launcher is gone → WAKE" "$?" "10"
+# without a transcript: the hook's agent.stop is the end of the reply; with neither, the older rules alone
+stop_round
+ev 400 agent.stop "$(agent rotation-1 rotation '"id":"ag-ex"')"
+out=$(watch); expect_eq "no transcript, agent.stop 400 s ago → WAKE" "$?" "10"
+expect_has "the line names agent.stop" "$out" "WAKE executor stopped: agent.stop"
+stop_round
+ev 400 close.result '"result":{"red":0}'
+out=$(watch); expect_eq "no transcript and no agent.stop: no stop WAKE" "$?" "0"
+expect_has "the OK line says the reply is unseen" "$out" "executor_reply=unseen(id ag-ex)"
+# waiting.manager: the executor ended its reply to wait for the manager's answer
+stop_round
+ev 400 executor.waiting '"waiting":{"manager":true}'
+out=$(watch); expect_eq "waiting.manager 400 s ago, nothing since → WAKE" "$?" "10"
+expect_has "waiting.manager: the line asks for the answer" "$out" "WAKE the executor is waiting for the manager's answer"
+ev 100 manager.resume '"managerSession":"sess-A","manager":{"agent":{"id":"ag-ex"},"reason":"answered"}'
+watch >/dev/null; expect_eq "waiting.manager: a manager.resume after it ends it" "$?" "0"
+# agent_log.sh: an executor's name is not its id
+out=$(run env ROTATION_AGENT_ID=rot-z "$BIN/agent_log.sh" start rot-z rotation m "task" 2>&1); rc=$?
+expect_eq "agent_log: ROTATION_AGENT_ID equal to the executor's name is refused" "$rc" "2"
+expect_has "agent_log: and says why" "$out" "not the id the Agent call returned"
+rm -rf "$TMP/cfg-b"
+
+
 echo
 echo "recover_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

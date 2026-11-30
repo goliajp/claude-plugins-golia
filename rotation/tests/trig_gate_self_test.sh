@@ -377,6 +377,18 @@ mk_stamps
 mk_conf "$TMP/conf-nostamps.conf" 'ROTATION_STAMPS='
 CONF="$TMP/conf-nostamps.conf" run_case "27 empty ROTATION_STAMPS fails" 1 'TRIG-6 FAIL.*ROTATION_STAMPS is empty'
 
+# 27b / 27c / 27d — a check switched off in the conf is planned by no close, so its stamp is not asked for:
+# an old one passes with the name listed, a red one that is not switched off still fails, and switching
+# every stamp off is a list with no evidence
+printf '{"tool":"determinism","headSha":"%s","verdict":"ok"}\n' "$OLD_SHA" > "$TMP/stamps/determinism-latest.json"
+mk_conf "$TMP/conf-off.conf" 'ROTATION_CLOSE_CHECKS_OFF=determinism'
+CONF="$TMP/conf-off.conf" run_case "27b an old stamp of a switched-off check is not asked for" 0 'TRIG-6 PASS.*switched off in the conf: determinism'
+printf '{"tool":"gmalloc_scan","headSha":"%s","verdict":"fail"}\n' "$REAL_SHA" > "$TMP/stamps/gmalloc-latest.json"
+CONF="$TMP/conf-off.conf" run_case "27c a red stamp beside a switched-off one still fails" 1 'TRIG-6 FAIL.*red: gmalloc'
+mk_stamps
+mk_conf "$TMP/conf-alloff.conf" 'ROTATION_CLOSE_CHECKS_OFF=sweep,determinism,gmalloc,file-size'
+CONF="$TMP/conf-alloff.conf" run_case "27d every stamp switched off fails" 1 'TRIG-6 FAIL.*every stamp of ROTATION_STAMPS is switched off'
+
 # 28 — a stamp with no verdict key: unknown is not green.
 printf '{"tool":"gmalloc_scan","headSha":"%s","harnessError":0}\n' "$REAL_SHA" \
   > "$TMP/stamps/gmalloc-latest.json"
@@ -845,6 +857,21 @@ CONF="$TMP/conf-t11.conf" run_case "87 TRIG-11 N=3: five commits since the last 
   "TRIG-11 FAIL batch over ROTATION_BATCH_MAX=3 without a gate.end: 5 commits ${T[1]:0:9}\\.\\.${T[5]:0:9} \\(no gate.end since\\)"
 mk_events
 CONF="$TMP/conf-t11.conf" run_case "88 TRIG-11 N=3: no gate.end at all" 1 "TRIG-11 FAIL batch over ROTATION_BATCH_MAX=3 without a gate.end: 6 commits ${T[0]:0:9}\\.\\.${T[5]:0:9}"
+# 88b-88d: --commits says the same two rules and the open batch, and nothing else
+mk_events 700 gate.end "$(gt "${T[2]:0:9}")"
+out=$(CONF="$TMP/conf-t11.conf" run_gate bash "$GATE" --commits 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'BATCH FULL open=3/3' && ! printf '%s\n' "$out" | grep -q 'TRIG-1 '; then ok "88b --commits: three commits since the gate is a full batch, exit 0, no other rule"; else bad "88b --commits full batch" "rc=$rc $out"; fi
+mk_events 700 gate.end "$(gt "${T[2]:0:9}")" 300 gate.end "$(gt "${T[4]:0:9}")"
+out=$(CONF="$TMP/conf-t11.conf" run_gate bash "$GATE" --commits 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'BATCH OPEN open=1/3'; then ok "88c --commits: one commit since the last gate"; else bad "88c --commits open batch" "rc=$rc $out"; fi
+mk_events 900 gate.end "$(gt "${T[0]}")"
+out=$(CONF="$TMP/conf-t11.conf" run_gate bash "$GATE" --commits 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'TRIG-11 FAIL'; then ok "88d --commits: a batch already over the limit exits 1"; else bad "88d --commits over" "rc=$rc $out"; fi
+# 88e: a check recorded on a reworded twin (same tree, another sha) counts for the commit on the branch
+TWIN=$(g commit-tree "${T[5]}^{tree}" -p "${T[4]}" -m "reworded twin")
+mk_events 700 gate.end "$(gt "${T[2]:0:9}")" 300 gate.end "$(gt "$TWIN")"
+out=$(CONF="$TMP/conf-t11.conf" run_gate bash "$GATE" --commits 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'BATCH OPEN open=0/3'; then ok "88e --commits: a gate on a same-tree twin closes the batch"; else bad "88e same-tree twin" "rc=$rc $out"; fi
 CONF="$TMP/conf-t11-bogus.conf" run_case "89 non-integer ROTATION_BATCH_MAX is a configuration error" 2 'ROTATION_BATCH_MAX must be a non-negative integer'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
