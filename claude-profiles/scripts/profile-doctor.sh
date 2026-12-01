@@ -15,7 +15,7 @@ note() { printf '    %-5s %s\n' "$1" "$2"; [ "$1" = "FAIL" ] && fail=1; return 0
 PROFILES=""
 while IFS= read -r d; do PROFILES="$PROFILES$d
 "; done <<EOF
-$(find "$HOME" -maxdepth 1 -type d -name '.claude-profile-*' | sort -V)
+$(find "$HOME" -maxdepth 1 -type d -name '.claude-profile-*' | grep -E '/\.claude-profile-[0-9]+$' | sort -V)
 EOF
 PROFILES=$(printf '%s' "$PROFILES" | sed '/^$/d')
 count=$(printf '%s\n' "$PROFILES" | sed '/^$/d' | wc -l | tr -d ' ')
@@ -40,19 +40,34 @@ ALL_LINKS=$(printf '%s\n' "$PROFILES" | while IFS= read -r p; do
 done | sort -u)
 link_total=$(printf '%s\n' "$ALL_LINKS" | sed '/^$/d' | wc -l | tr -d ' ')
 
+# the machine's history mode: the kind most profiles have
+HISTORY_MODE=$(printf '%s\n' "$PROFILES" | while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  if [ -L "$p/history.jsonl" ]; then echo shared; elif [ -f "$p/history.jsonl" ]; then echo own; fi
+done | sort | uniq -c | sort -rn | head -1 | awk '{print $2}')
+echo "history.jsonl: ${HISTORY_MODE:-<none yet>} in most profiles"
+echo
+
 while IFS= read -r p; do
   [ -n "$p" ] || continue
   n=$(basename "$p"); echo "  $n"
 
-  # 1. history.jsonl must be a real per-profile file. It is the only thing that
-  #    maps a session id back to an account; symlinking it into the shared root
-  #    silently collapses every account into one.
-  if [ -L "$p/history.jsonl" ]; then
-    note FAIL "history.jsonl is a symlink — session attribution is destroyed"
-  elif [ -f "$p/history.jsonl" ]; then
-    note ok "history.jsonl is a per-profile file ($(wc -l < "$p/history.jsonl" | tr -d ' ') entries)"
-  else
+  # 1. history.jsonl is the same kind in every profile. A machine either keeps
+  #    one per profile (it then maps a session back to its account) or shares
+  #    one through the shared root, with attribution taken from elsewhere. A
+  #    profile that differs from the rest is the drift: a shared one among
+  #    per-profile files silently merges two accounts' history.
+  if [ -L "$p/history.jsonl" ]; then kind=shared
+  elif [ -f "$p/history.jsonl" ]; then kind=own
+  else kind=none; fi
+  if [ "$kind" = none ]; then
     note "-" "history.jsonl absent (never used yet)"
+  elif [ -n "$HISTORY_MODE" ] && [ "$kind" != "$HISTORY_MODE" ]; then
+    note FAIL "history.jsonl is $kind here but $HISTORY_MODE in the other profiles"
+  elif [ "$kind" = shared ]; then
+    note ok "history.jsonl shared, like the other profiles"
+  else
+    note ok "history.jsonl is a per-profile file ($(wc -l < "$p/history.jsonl" | tr -d ' ') entries)"
   fi
 
   # 2. symlink set matches the other profiles

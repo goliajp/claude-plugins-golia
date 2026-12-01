@@ -17,9 +17,16 @@ case "${SHELL##*/}" in
   *)    echo "unsupported login shell ${SHELL##*/}; add the block by hand" >&2; exit 1 ;;
 esac
 
+UPGRADE=0
 if [ -f "$RC" ] && grep -qF "$SENTINEL" "$RC"; then
-  echo "already installed in $RC — profiles added later get their alias with no further edit"
-  exit 0
+  # a block from before 0.2.0 also matched the .claude-profile-N.lock
+  # directories Claude Code creates and defined claudeN.lock aliases
+  if sed -n "/$SENTINEL/,/$END/p" "$RC" | grep -qE 'profile-\*\(N\)|profile-\*; do'; then
+    UPGRADE=1
+  else
+    echo "already installed in $RC — profiles added later get their alias with no further edit"
+    exit 0
+  fi
 fi
 
 if [ "$FLAVOUR" = zsh ]; then
@@ -29,16 +36,18 @@ if [ "$FLAVOUR" = zsh ]; then
 # claudeN is derived from the profiles that exist, so creating
 # ~/.claude-profile-N gives you claudeN in the next shell, and removing the
 # directory takes its alias with it. Nothing here to edit per profile.
-for _cc_dir in \"\$HOME\"/.claude-profile-*(N); do
+for _cc_dir in \"\$HOME\"/.claude-profile-<->(N); do
   alias \"claude\${_cc_dir##*-}=CLAUDE_CONFIG_DIR='\$_cc_dir' claude\"
 done
 unset _cc_dir
 $END"
 else
   BLOCK="$SENTINEL
-# claudeN is derived from the profiles that exist. The [ -d ] guard is what
-# keeps an unmatched glob from creating an alias to a literal '*'.
+# claudeN is derived from the profiles that exist. The case guard keeps an
+# unmatched glob and the Claude Code lock directories (.claude-profile-N.lock)
+# from becoming aliases.
 for _cc_dir in \"\$HOME\"/.claude-profile-*; do
+  case \"\${_cc_dir##*-}\" in ''|*[!0-9]*) continue ;; esac
   [ -d \"\$_cc_dir\" ] || continue
   alias \"claude\${_cc_dir##*-}=CLAUDE_CONFIG_DIR='\$_cc_dir' claude\"
 done
@@ -64,6 +73,12 @@ cp "$RC" "$BACKUP" 2>/dev/null || touch "$RC"
 
 if [ -n "$EXISTING" ]; then
   tmp=$(mktemp); grep -v "^alias claude[0-9]" "$RC" > "$tmp"; mv "$tmp" "$RC"
+fi
+if [ "$UPGRADE" = 1 ]; then
+  tmp=$(mktemp)
+  awk -v s="$SENTINEL" -v e="$END" '$0 == s {skip=1} !skip {print} $0 == e {skip=0}' "$RC" > "$tmp"
+  mv "$tmp" "$RC"
+  echo "replacing the older block, which also aliased the .claude-profile-N.lock directories"
 fi
 printf '\n%s\n' "$BLOCK" >> "$RC"
 echo "installed into $RC — open a new shell, or: source $RC"

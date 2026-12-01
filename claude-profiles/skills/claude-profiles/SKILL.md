@@ -12,7 +12,7 @@ Several Claude Code accounts on one machine, each with its own
 ~/.claude-profile-1   ← account A     projects/  ─┐
 ~/.claude-profile-2   ← account B     sessions/  ─┼─→ ~/.claude-shared/
 ~/.claude-profile-3   ← account C     skills/    ─┘
-                                      history.jsonl  ← NOT shared, one per profile
+                                      history.jsonl  ← shared or per profile, the same in every profile
 ```
 
 ## The alias is derived, not maintained
@@ -21,7 +21,7 @@ Several Claude Code accounts on one machine, each with its own
 profile directories that exist and defines an alias for each:
 
 ```zsh
-for _cc_dir in "$HOME"/.claude-profile-*(N); do
+for _cc_dir in "$HOME"/.claude-profile-<->(N); do
   alias "claude${_cc_dir##*-}=CLAUDE_CONFIG_DIR='$_cc_dir' claude"
 done
 ```
@@ -33,7 +33,10 @@ no way for the two to drift apart.
 `scripts/ensure-alias-block.sh` installs it — idempotent, keyed on a sentinel
 comment, backs the rc up, and strips any hand-written `alias claudeN=` lines it
 replaces. `new-profile.sh` calls it for you. The zsh `(N)` qualifier matters:
-without it a machine with no profiles errors on every shell start.
+without it a machine with no profiles errors on every shell start. `<->`
+matches digits only: Claude Code keeps a `.claude-profile-N.lock` directory
+beside each profile, and a plain `*` turned each into a `claudeN.lock` alias.
+Re-running `ensure-alias-block.sh` replaces a block written before 0.2.0.
 
 ## Add a profile
 
@@ -44,8 +47,17 @@ scripts/new-profile.sh 5     # symlink set mirrored + alias block ensured
 Then:
 
 1. **Open a new shell** (or `source` the rc) so `claude5` resolves.
-2. **Log in** — `claude5`, then `/login`. Interactive; cannot be scripted.
+2. **Log in** — `claude5`, then `/login`, in a shell opened after step 1.
+   Interactive; cannot be scripted. A `/login` in a plain `claude` (no
+   profile) lands in the default directory `~/.claude` instead, under the
+   unsuffixed keychain name, and the new profile stays logged out.
 3. **Verify** — `scripts/profile-doctor.sh` must end in `all clear`.
+
+`new-profile.sh` copies the template's installed plugins with the profile
+path rewritten, so the new account starts with the same plugins. Without a
+template number it takes the highest-numbered profile, never a
+`.claude-profile-N.lock` directory (before 0.2.0 it took the lock directory,
+found no symlinks and stopped).
 
 `new-profile.sh` aborts rather than leaving a half-built profile if it mirrors
 zero symlinks — which it once did, silently, by prefixing a path that `find`
@@ -70,11 +82,14 @@ nothing.
 
 ## The four things that fail silently
 
-**`history.jsonl` must stay a per-profile regular file.** It is what maps a
-session id back to an account. Symlinking it into the shared root — easy to do
-when mirroring symlinks by hand — collapses every account into one and the only
-symptom is attribution quietly going wrong. `new-profile.sh` mirrors *only*
-symlinks for this reason, and the doctor checks it first.
+**`history.jsonl` must be the same kind in every profile.** A machine either
+keeps one per profile, which is what maps a session id back to an account, or
+shares one through the shared root and takes attribution from elsewhere (golia
+does this: every profile links it). What breaks silently is a mix, a shared
+file among per-profile ones, which merges two accounts' history. The doctor
+takes the kind most profiles have as the machine's mode and fails any profile
+that differs; `new-profile.sh` mirrors the template's symlinks, so a new
+profile follows the template either way.
 
 **The keychain service name is derived, not configured.** It is
 `Claude Code-credentials-<first 4 bytes of sha256(absolute profile path)>`

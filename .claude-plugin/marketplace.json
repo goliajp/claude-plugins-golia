@@ -10,7 +10,7 @@
       "name": "port-registry",
       "description": "Soft, globally shared port allocator (DHCP-style) with implicit PreToolUse trigger for server-starting commands.",
       "source": "./port-registry",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "category": "developer-tools",
       "tags": [
         "ports",
@@ -93,7 +93,7 @@
       "name": "claude-profiles",
       "description": "Add, remove and audit multiple Claude Code accounts on one machine. Creates the CLAUDE_CONFIG_DIR profile with the right symlink set, derives the keychain service name, wires the shell alias, and ships a doctor that checks the invariants a broken profile silently violates.",
       "source": "./claude-profiles",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "category": "developer-tools",
       "tags": [
         "claude-code",
@@ -101,6 +101,21 @@
         "accounts",
         "multi-account",
         "keychain"
+      ]
+    },
+    {
+      "name": "rotation",
+      "description": "Machine-governed session rotation for long autonomous runs: a trigger gate that releases a handover only on measured work, a turn-end invariant gate, a rules-table close planner with verdicts, interruption recovery and a watchdog over append-only jsonl state. Project-agnostic kernel; /rotation:init wires a project through project.sh, rotation.conf and four adapter commands.",
+      "source": "./rotation",
+      "version": "2.3.0",
+      "category": "developer-tools",
+      "tags": [
+        "autorun",
+        "rotation",
+        "handoff",
+        "session",
+        "governance",
+        "watchdog"
       ]
     }
   ]
