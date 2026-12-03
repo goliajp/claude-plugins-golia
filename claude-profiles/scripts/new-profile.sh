@@ -59,7 +59,8 @@ if [ -d "$TEMPLATE/plugins" ] && [ ! -L "$TEMPLATE/plugins" ] && [ ! -e "$DEST/p
   grep -rlF "$from" "$DEST/plugins" --include='*.json' 2>/dev/null | while IFS= read -r f; do
     sed -i.bak "s#${from//./\\.}#${to}#g" "$f" && rm -f "$f.bak"
   done
-  left=$(grep -rlF "$from" "$DEST/plugins" --include='*.json' 2>/dev/null | wc -l | tr -d ' ')
+  # grep exits 1 when it finds nothing, which is the good case here
+  left=$({ grep -rlF "$from" "$DEST/plugins" --include='*.json' 2>/dev/null || true; } | wc -l | tr -d ' ')
   [ "$left" = 0 ] || { echo "plugins copied but $left file(s) still point at $(basename "$TEMPLATE")" >&2; exit 1; }
   echo "plugins copied from $(basename "$TEMPLATE")"
 fi
