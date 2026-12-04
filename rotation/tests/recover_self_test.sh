@@ -1044,6 +1044,18 @@ out=$(watch); rc=$?
 expect_eq "window closed 350 s ago and the executor silent: WAKE" "$rc" "10"
 expect_has "that WAKE is the waiting's" "$out" "WAKE window=bench is done"
 expect_has "recover: the waiting is satisfied" "$(run "$BIN/recover.sh" --no-probe)" "for window bench (closed) · still waiting=yes · satisfied=yes"
+# the executor records its waiting and then ends its reply: the hook's agent.stop for the executor
+# itself does not answer the waiting, with workers or without
+for spec in '"workers":["w5"],"waiting":{"window":"bench"}' '"waiting":{"window":"bench"}'; do
+  win_round
+  ev 2900 agent.start "$(agent w5 worker '"id":"ag-w5"')"
+  ev 2800 window.open "\"window\":{\"name\":\"bench\",\"host\":\"mini\",\"until\":$((NOW + 3600)),\"untilAt\":\"x\"}"
+  ev 2700 executor.waiting "$spec"
+  ev 2695 agent.stop "$(agent rotation-1 rotation '"id":"ag-ex"')"
+  out=$(watch); rc=$?
+  expect_eq "waiting {$spec}, then the executor's own agent.stop, window open: no WAKE" "$rc" "0"
+  expect_has "recover: that waiting is still in force" "$(run "$BIN/recover.sh" --no-probe)" "still waiting=yes · satisfied=no"
+done
 # another lane's window: read for the waiting, never reported overdue here
 win_round
 mkdir -p "$REPO/.claude/rotation-state"

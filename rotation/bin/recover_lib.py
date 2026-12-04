@@ -660,7 +660,9 @@ def waiting_state(events, probe=True):
     workers = w.get('workers') or spec.get('workers')
     # waiting.manager=true: the executor ended its reply to wait for the manager's answer; nothing else will answer it
     manager = bool(spec.get('manager') or w.get('manager') is True)
-    after = acts[i + 1:]
+    # the SubagentStop hook's agent.stop is the executor ending the reply in which it declared the waiting,
+    # not an answer to it
+    after = [e for e in acts[i + 1:] if e.get('kind') != 'agent.stop']
     window = spec.get('window') or (w.get('window') if isinstance(w.get('window'), str) else None)
     # a remote.end / gate.end is written by the job's own wait command, a window.* by the job holding the window,
     # not by the executor deciding anything: such a record after the executor declared what it waits for does not
