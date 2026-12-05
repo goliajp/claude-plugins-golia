@@ -428,7 +428,10 @@ def find_transcript(aid, session):
         if not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', aid):
             return None
         home = os.environ.get('CODEX_HOME') or os.path.expanduser('~/.codex')
-        paths = glob.glob(os.path.join(home, 'sessions', '*', '*', '*', f'rollout-*-{aid}.jsonl'))
+        # A helper can run under a different local account from its manager.
+        roots = [home, os.path.expanduser('~/.codex'), *glob.glob(os.path.expanduser('~/.codex-profile-[0-9]*'))]
+        paths = [path for root in {os.path.realpath(d) for d in roots}
+                 for path in glob.glob(os.path.join(root, 'sessions', '*', '*', '*', f'rollout-*-{aid}.jsonl'))]
         return max(paths, key=os.path.getmtime, default=None)
     found = {}
     for d in config_dirs():

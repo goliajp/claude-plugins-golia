@@ -92,8 +92,9 @@ expect_eq "an executor registered without an id cannot be resumed: RESPAWN" "$(a
   ROTATION_AGENT_ID="$aid" run "$BIN/agent_log.sh" start codex-ex rotation gpt-6.2-astra > /dev/null || exit 1
   [ "$(action)" = "RESUME $aid" ] || exit 1
   case "$(CODEX_THREAD_ID=manager-b action)" in RESPAWN*) ;; *) exit 1 ;; esac
-  mkdir -p "$CODEX_HOME/sessions/2026/12/05"
-  rollout="$CODEX_HOME/sessions/2026/12/05/rollout-now-$aid.jsonl"
+  export HOME="$TMP/home"
+  rollout="$HOME/.codex-profile-2/sessions/2026/12/05/rollout-now-$aid.jsonl"
+  mkdir -p "$(dirname "$rollout")"
   echo '{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{}"}}' > "$rollout"
   ROTATION_REPO="$REPO" ROTATION_EVENTS_LOG="$EV" ROTATION_ROTATIONS_LOG="$ROT" python3 -B - "$BIN" "$aid" "$rollout" <<'PYTEST' || exit 1
 import json, sys
