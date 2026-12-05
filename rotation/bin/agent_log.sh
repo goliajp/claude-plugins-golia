@@ -13,7 +13,7 @@
 #     end    : ROTATION_AGENT_STATUS=ok|fail|abandoned (default ok)
 #   `start … rotation` also records a `rotation.start` event (mode=subagent,
 #   rotationAgent=<name>, agent={name,id}): the round's active start. Both
-#   events carry managerSession = CLAUDE_CODE_SESSION_ID of the caller (null
+#   events carry managerSession = session id of the caller (null
 #   when unset): the executor can be continued by SendMessage only from that
 #   session, so recover.sh offers RESUME only when the ids are equal.
 #   written into the event when set (what a restarted session needs to
@@ -29,6 +29,7 @@
 # exit: 0 recorded · 2 usage (including a rotation start without ROTATION_AGENT_ID)
 
 set -u
+session_id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:+codex:$CODEX_THREAD_ID}}
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
@@ -90,7 +91,7 @@ if [ "$ROLE" = rotation ]; then
       printf '%s\n' "$cold_rid" > "$STATE_DIR/rotation.current"
       echo "agent_log: cold start — round id $cold_rid ($STATE_DIR/rotation.current)"
     fi
-    printf 'rotation=%s executor=%s id=%s since=%s session=%s\n' "$(autorun_current_rotation_id 2>/dev/null || echo -)" "$NAME" "$ROTATION_AGENT_ID" "$(date -u +%FT%TZ)" "${CLAUDE_CODE_SESSION_ID:-null}" > "$MANAGER_ACTIVE_FILE"
+    printf 'rotation=%s executor=%s id=%s since=%s session=%s\n' "$(autorun_current_rotation_id 2>/dev/null || echo -)" "$NAME" "$ROTATION_AGENT_ID" "$(date -u +%FT%TZ)" "${session_id:-null}" > "$MANAGER_ACTIVE_FILE"
   elif [ "${ROTATION_MANAGER_IDLE:-0}" = 1 ]; then
     rm -f "$MANAGER_ACTIVE_FILE"
   fi
@@ -111,7 +112,7 @@ PY
 )
 if [ "$ROLE" = rotation ] && [ "$PHASE" = start ]; then
   # the session registering the executor: the only one whose SendMessage reaches it (null when not in a session)
-  session_json=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "${CLAUDE_CODE_SESSION_ID:-}")
+  session_json=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "$session_id")
   autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" "managerSession=raw:$session_json"
   # a rotation executor starting is the round's active start: the wall the
   # active measure counts from (lib.sh autorun_round_measures) begins here,

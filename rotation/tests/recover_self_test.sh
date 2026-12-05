@@ -81,6 +81,39 @@ reset
 ev 3000 agent.start "$(agent rotation-1 rotation)"
 expect_eq "an executor registered without an id cannot be resumed: RESPAWN" "$(action)" "RESPAWN executor leftover=executor:rotation-1(no-id)"
 
+# Codex sessions use the same lifecycle and a per-thread rollout.
+(
+  TMP="$TMP/codex-fixture"
+  mkdir -p "$TMP"
+  EV="$TMP/events.jsonl"
+  export SESSION='' CODEX_THREAD_ID=manager-a CODEX_HOME="$TMP/codex"
+  aid=01234567-1234-4567-abcd-0123456789ab
+  run "$BIN/manager_log.sh" start >/dev/null || exit 1
+  ROTATION_AGENT_ID="$aid" run "$BIN/agent_log.sh" start codex-ex rotation gpt-6.2-astra > /dev/null || exit 1
+  [ "$(action)" = "RESUME $aid" ] || exit 1
+  case "$(CODEX_THREAD_ID=manager-b action)" in RESPAWN*) ;; *) exit 1 ;; esac
+  mkdir -p "$CODEX_HOME/sessions/2026/12/05"
+  rollout="$CODEX_HOME/sessions/2026/12/05/rollout-now-$aid.jsonl"
+  echo '{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{}"}}' > "$rollout"
+  ROTATION_REPO="$REPO" ROTATION_EVENTS_LOG="$EV" ROTATION_ROTATIONS_LOG="$ROT" python3 -B - "$BIN" "$aid" "$rollout" <<'PYTEST' || exit 1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import recover_lib as recovery
+
+events = recovery.read_jsonl(recovery.EVENTS)
+for kind in ('manager.start', 'agent.start', 'rotation.start'):
+    assert next(e for e in events if e['kind'] == kind)['managerSession'] == 'codex:manager-a'
+aid, path = sys.argv[2:]
+executor = {'name': 'codex-ex', 'id': aid, 'managerSession': recovery.CURRENT_SESSION}
+assert recovery.executor_turn(executor, events)['openTool'] == 'exec_command'
+with open(path, 'a') as out:
+    print(json.dumps({'type': 'event_msg', 'payload': {'type': 'task_complete'}}), file=out)
+assert recovery.executor_turn(executor, events)['state'] == 'stopped'
+PYTEST
+  run "$BIN/agent_log.sh" end codex-ex >/dev/null || exit 1
+  [ "$(action)" = IDLE ]
+) && ok "Codex start, attached rollout, same-thread resume, foreign respawn and end" || bad "Codex lifecycle"
+
 # ── recover: RESUME only from the session that registered the executor ──
 # an agent.start without the managerSession field predates it: taken as this session, and the page says so
 reset

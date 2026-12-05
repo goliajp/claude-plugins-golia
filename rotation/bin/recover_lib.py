@@ -91,7 +91,8 @@ ORIGIN = os.environ.get('ROTATION_AGENT_ORIGIN_PATTERN') or os.environ.get('HARD
 # the manager marker: while it exists a rotation is being managed, and every commit on the main tree must come
 # from a registered, running executor (FOREIGN-COMMIT checks only then)
 MANAGER_ACTIVE = os.environ.get('ROTATION_MANAGER_ACTIVE', '')
-CURRENT_SESSION = os.environ.get('CLAUDE_CODE_SESSION_ID') or None
+CODEX_THREAD = os.environ.get('CODEX_THREAD_ID')
+CURRENT_SESSION = os.environ.get('CLAUDE_CODE_SESSION_ID') or (f'codex:{CODEX_THREAD}' if CODEX_THREAD else None)
 WINDOW_LOGS = [p for p in (os.environ.get('ROTATION_WINDOW_LOGS') or '').split(':') if p]
 EXIT = {'WAKE': 10, 'STALE': 11, 'QUOTA': 12, 'DIRTY': 13, 'FOREIGN-COMMIT': 14, 'MULTI-EXECUTOR': 15, 'WINDOW-OVERDUE': 16}
 
@@ -422,6 +423,13 @@ def find_transcript(aid, session):
     """the newest <config>/projects/*/<session>/subagents/agent-<aid>.jsonl under any config directory, else None"""
     if not aid or not session:
         return None
+    if session.startswith('codex:'):
+        # A Codex child has its own rollout named after its thread UUID.
+        if not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', aid):
+            return None
+        home = os.environ.get('CODEX_HOME') or os.path.expanduser('~/.codex')
+        paths = glob.glob(os.path.join(home, 'sessions', '*', '*', '*', f'rollout-*-{aid}.jsonl'))
+        return max(paths, key=os.path.getmtime, default=None)
     found = {}
     for d in config_dirs():
         for path in glob.glob(os.path.join(d, 'projects', '*', session, 'subagents', f'agent-{aid}.jsonl')):
@@ -453,6 +461,8 @@ def open_tool_call(path):
     a worker blocked in one long foreground call (polling a remote job, say) writes nothing until it returns, so its
     transcript ends on that call; a worker whose session died mid-turn looks the same, which is why this only
     softens a dead? and never clears it"""
+    if os.path.basename(path).startswith('rollout-'):
+        return last_turn(path)[1]
     try:
         with open(path, 'rb') as f:
             f.seek(0, os.SEEK_END)
@@ -494,6 +504,22 @@ def last_turn(path):
         except ValueError:
             continue
         kind = entry.get('type') if isinstance(entry, dict) else None
+        payload = entry.get('payload', {}) if isinstance(entry, dict) else {}
+        if kind == 'event_msg' and payload.get('type') in ('task_complete', 'turn_aborted'):
+            return 'assistant', None
+        if kind == 'response_item':
+            item = payload.get('type')
+            if item in ('function_call', 'custom_tool_call'):
+                try:
+                    args = json.loads(payload.get('arguments', ''))
+                except (TypeError, ValueError):
+                    args = {}
+                cmd = args.get('cmd') if isinstance(args, dict) else None
+                return 'assistant', {'name': payload.get('name'), 'input': {'command': cmd or payload.get('input')}}
+            if item in ('function_call_output', 'custom_tool_call_output'):
+                return 'user', None
+            if item == 'message' and payload.get('role') in ('assistant', 'user'):
+                return payload['role'], None
         if kind not in ('user', 'assistant'):
             continue
         if kind == 'user':

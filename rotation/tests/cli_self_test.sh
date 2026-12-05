@@ -38,6 +38,7 @@ claim add crates/a --reason x|$BIN/claim.sh add crates/a --reason x
 claim drop crates/a|$BIN/claim.sh drop crates/a
 claim list|$BIN/claim.sh list
 event add foo k=v|$BIN/event.sh foo k=v
+agent codex-model fable|$BIN/codex_model.sh fable
 agent start w worker opus task|$BIN/agent_log.sh start w worker opus task
 agent end w worker opus|$BIN/agent_log.sh end w worker opus
 manager start|$BIN/manager_log.sh start
@@ -74,7 +75,12 @@ self path|(built-in) self path
 self install|(built-in) self install
 self uninstall|(built-in) self uninstall
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "53"
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "54"
+
+ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.2-astra","reasoning_effort":"medium"}'
+ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol"}'
+"$H" agent codex-model unknown >/dev/null 2>&1
+ok "unknown model role refused" "$?" 2
 
 # ── 2. global options ───────────────────────────────────────────────────
 out=$(dry lane close --lane plat)
@@ -155,7 +161,7 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "53"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "54"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
 ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge lanereturn "

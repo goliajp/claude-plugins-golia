@@ -27,6 +27,7 @@ claim	add	claim.sh	add	no	env	conf	claim.sh	GLOB [--reason R]	claim a path glob 
 claim	drop	claim.sh	drop	no	env	conf	-	[GLOB] [--rid RID] [--reason R]	drop a claim, or every claim of this lane's round (claim.drop)
 claim	list	claim.sh	list	yes	env	conf	-	[GLOB]	the claims in force of every lane
 event	add	event.sh	-	no	env	conf	event.sh	KIND [key=value]...	append one event to events.jsonl
+agent	codex-model	codex_model.sh	-	no	env	cwd	-	fable|opus	Codex spawn parameters for a project model role (JSON)
 agent	start	agent_log.sh	start	no	env	conf	agent_log.sh	NAME ROLE MODEL [TASK] [REPORT]	record an agent's start
 agent	end	agent_log.sh	end	no	env	conf	-	NAME ROLE MODEL [TASK] [REPORT]	record an agent's end
 manager	start	manager_log.sh	start	no	env	conf	manager_log.sh		manager.start

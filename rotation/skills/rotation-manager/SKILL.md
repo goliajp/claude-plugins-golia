@@ -7,6 +7,15 @@ description: MANDATORY when a session is asked to manage rotation rounds ("manag
 
 Four things in a loop: **verify → compose the executor prompt → start one executor → wait for its report**; then verify the report and start the next round. Full text: `docs/roles.md` and `docs/recovery.md` in the plugin directory (`cat .claude/rotation/kernel.path`); the project's filled playbook is its copy of `templates/manager-start.md`.
 
+
+## Running in Codex
+
+Use the same project shims, lane, gate and close report. When a project assigns a Fable or Opus role, read its exact `spawn_agent` model parameters with `hardev agent codex-model fable` or `hardev agent codex-model opus`. Pass every returned field through to the launcher.
+
+Use `fork_turns="none"` for a model override. Include the project path, lane, role and full task in the prompt. For a worktree worker create its worktree first and give the child that path. Register the child's thread UUID as `ROTATION_AGENT_ID` and its actual model in `agent_log.sh start`. If the launcher returns a task path, obtain the child's `CODEX_THREAD_ID` from the child and keep its task path for messaging. Use `send_message` for an active child and `followup_task` for an idle one. Record the end explicitly. The Codex thread ID in the shell identifies the manager to recovery. At session startup run recovery explicitly. Run the watchdog in a shell tool session, retaining its session ID for polling.
+
+At report verification confirm the executor consumed the intent through the kernel's Stop hook. On recovery of a pending intent, finish the invariant check for the existing round before opening the next one.
+
 ## Red lines
 
 - No commits, no source changes, no builds, no gate / sweep / bench / close segment by hand, no diff review, no workers of your own, no `trigger.sh self`. `trigger.sh manual` only when the operator says so, and only the operator's terminal can run it.
