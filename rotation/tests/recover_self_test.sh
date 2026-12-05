@@ -597,8 +597,9 @@ echo "other=\$(alive \$other) watchdog=\$(alive \$wd)"
 down() { local c; for c in \$(pgrep -P "\$1"); do down "\$c"; done; kill "\$1" 2>/dev/null; }
 down "\$mine"; down "\$other"; down "\$wd"
 EOF
-tree2=$("$RT/claude-sim" "$RT/tree2.sh" 2>/dev/null)
-expect_eq "reaper: manager mode — the registered shell dies, the other agent's shell and the watchdog live" \
+ln -s /bin/bash "$RT/codex"
+tree2=$("$RT/codex" "$RT/tree2.sh" 2>/dev/null)
+expect_eq "reaper: Codex manager mode — the registered shell dies, the other agent's shell and the watchdog live" \
   "$tree2" "$(printf 'mine=dead other=alive watchdog=alive\nother=alive watchdog=alive')"
 expect_has "reaper: manager mode skips the remote reap and says so" "$(cat "$RT/reaper2.out")" "SKIP remote reap: manager mode"
 expect_eq "reaper: manager mode did not run the remote reap command" "$([ -e "$RT/remote-reaped" ] && echo ran || echo no)" "no"
