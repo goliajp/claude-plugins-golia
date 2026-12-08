@@ -1211,6 +1211,25 @@ stop_round
 tr_exec done 400
 ev 500 remote.start "\"remote\":{\"kind\":\"gate\",\"log\":\"$TMP/g2.log\",\"marker\":\"DONE\",\"launcher\":$gone}"
 watch >/dev/null; expect_eq "stopped: an open remote job whose launcher is gone → WAKE" "$?" "10"
+# a registered local shell (a bounded CI poll) is what the executor waits on while its waiting is not seen to hold:
+# smix 2026-12-08, executor.waiting on a GitHub CI run, process.start of the poller, then the executor's agent.stop
+sleep 600 & poller=$!
+proc_round() {  # proc_round <pid> <registration seconds ago>
+  stop_round
+  ev 500 executor.waiting "\"remote\":{\"log\":\"$TMP/ci-wait.log\",\"marker\":\"^CI-WAIT\"}"
+  ev "$2" process.start "\"process\":{\"pid\":$1,\"what\":\"ci-wait\"}"
+  ev 400 agent.stop "$(agent rotation-1 rotation '"id":"ag-ex"')"
+}
+proc_round "$poller" "$((NOW - $(date +%s)))"
+out=$(watch --stale 100000); expect_eq "stopped: a live registered poller while the waiting is unmet → no WAKE" "$?" "0"
+ev 300 process.end "\"process\":{\"pid\":$poller}"
+watch >/dev/null; expect_eq "stopped: the poller registered as ended → WAKE" "$?" "10"
+proc_round "$poller" 3000
+watch >/dev/null; expect_eq "stopped: a live pid that started after its registration (reused) → WAKE" "$?" "10"
+kill "$poller"; wait "$poller" 2>/dev/null
+proc_round "$poller" "$((NOW - $(date +%s)))"
+out=$(watch); expect_eq "stopped: the registered poller is dead → WAKE" "$?" "10"
+expect_has "stopped: dead poller, the stop rule" "$out" "WAKE executor stopped: agent.stop"
 # without a transcript: the hook's agent.stop is the end of the reply; with neither, the older rules alone
 stop_round
 ev 400 agent.stop "$(agent rotation-1 rotation '"id":"ag-ex"')"

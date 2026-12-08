@@ -31,7 +31,8 @@
 #                             transcript was written within --stopped seconds or that sits in an unanswered tool call,
 #                             no agent written to again after the SubagentStop hook recorded its end, no remote job
 #                             of the round whose local launcher is alive or unrecorded, no window it waits for still
-#                             open; --stopped seconds (default --wake) after the later of the reply's end and the
+#                             open, no shell registered with process.start still alive as that process while the last
+#                             executor.waiting is not seen to hold; --stopped seconds (default --wake) after the later of the reply's end and the
 #                             round's last executor event. executor.waiting waiting.manager=true (ending a reply to
 #                             wait for the manager's answer) is a waiting that is satisfied at once
 #   STALE          (exit 11)  no sign of life for --stale seconds: the latest of the last event, the
