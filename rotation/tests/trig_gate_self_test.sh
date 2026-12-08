@@ -740,6 +740,18 @@ mk_conf "$TMP/conf-bl2.conf" 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_
 CONF="$TMP/conf-bl2.conf" run_case "64b two project additions: 9 patterns" 0 'TRIG-4 PASS 0 blacklist phrase hits \(9 patterns\)'
 mk_handoff "$GOOD_AXIS" "closed: $REAL_SHA merged topic2" "$GOOD_GATE" "the ROI is low"
 CONF="$TMP/conf-bl2.conf" run_case "64c a kernel phrase still hits with additions present" 1 'TRIG-4 FAIL blacklist hit: ROI'
+# an all-ASCII entry matches whole words only; a CJK entry still matches inside a CJK sentence
+mk_handoff "$GOOD_AXIS" "closed: $REAL_SHA merged topic2" "$GOOD_GATE" "Android emulator lane covered; heroic steroid Detroit"
+CONF="$TMP/conf-low3.conf" run_case "64d ROI inside a word (Android) does not hit" 0 'TRIG-4 PASS'
+mk_handoff "$GOOD_AXIS" "closed: $REAL_SHA merged topic2" "$GOOD_GATE" "roi"
+CONF="$TMP/conf-low3.conf" run_case "64e roi alone, lower case, still hits" 1 'TRIG-4 FAIL blacklist hit: ROI'
+mk_handoff "$GOOD_AXIS" "closed: $REAL_SHA merged topic2" "$GOOD_GATE" "这一轮ROI太低"
+CONF="$TMP/conf-low3.conf" run_case "64f ROI right next to CJK text still hits" 1 'TRIG-4 FAIL blacklist hit: ROI'
+mk_handoff "$GOOD_AXIS" "closed: $REAL_SHA merged topic2" "$GOOD_GATE" "complexity-driven split, sub-milestone 2"
+CONF="$TMP/conf-low3.conf" run_case "64g hyphen is a word boundary" 1 'TRIG-4 FAIL blacklist hit: complexity sub-milestone'
+mk_conf "$TMP/conf-cjk.conf" 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_CLOSED=1' 'ROTATION_BLACKLIST_EXTRA=留到下一轮'
+mk_handoff "$GOOD_AXIS" "closed: $REAL_SHA merged topic2" "$GOOD_GATE" "剩下的部分留到下一轮再做"
+CONF="$TMP/conf-cjk.conf" run_case "64h a CJK entry hits inside a CJK sentence" 1 'TRIG-4 FAIL blacklist hit: 留到下一轮'
 
 # ── stats.sh --effect / --suggest ──────────────────────────────────────
 # Three self rows: r-s1 (old row, closed by r-s2 which has no activeWallSec), r-s2 (closed by r-s3 with
