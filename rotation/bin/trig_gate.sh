@@ -196,9 +196,10 @@ AXIS_STAMP="${ROTATION_AXIS_STAMP:-}"
 SWEEP_STAMP="${ROTATION_SWEEP_STAMP:-}"
 
 # Blacklist phrases (case-insensitive). Each entry = one extended regex;
-# if any matches anywhere inside the handoff's trigger section, TRIG-4
-# FAILs. The kernel carries the language-neutral core (curated from
-# cases#rotate-as-procrastination); a project adds its own through
+# if any matches inside the handoff's trigger section, TRIG-4 FAILs. An
+# all-ASCII entry matches whole words only (trig4_hit). The kernel carries
+# the language-neutral core (curated from cases#rotate-as-procrastination);
+# a project adds its own through
 # ROTATION_BLACKLIST_EXTRA (`;`-separated) in rotation.conf.
 TRIG4_BLACKLIST=(
   'prep work done'
@@ -443,6 +444,18 @@ check_trig3() {
 }
 
 # ── TRIG-4 — blacklist phrase guard ────────────────────────────────────
+# An all-ASCII entry matches whole words only ("ROI" must not hit "Android"):
+# it is wrapped in non-word guards and matched bytewise, so CJK text right
+# next to it still counts as a boundary. An entry with any non-ASCII byte
+# (a CJK phrase has no word boundaries) still matches anywhere.
+trig4_hit() {  # trig4_hit <pattern> <text>
+  if printf '%s' "$1" | LC_ALL=C grep -q '[^ -~]'; then
+    printf '%s\n' "$2" | grep -iqE -- "$1"
+  else
+    printf '%s\n' "$2" | LC_ALL=C grep -iqE -- "(^|[^A-Za-z0-9_])($1)([^A-Za-z0-9_]|\$)"
+  fi
+}
+
 check_trig4() {
   if [ ! -f "$HANDOFF_FILE" ]; then
     emit TRIG-4 FAIL "handoff missing at $HANDOFF_FILE"
@@ -457,7 +470,7 @@ check_trig4() {
   fi
   local p
   for p in "${TRIG4_BLACKLIST[@]}"; do
-    if printf '%s\n' "$body" | grep -iqE "$p"; then
+    if trig4_hit "$p" "$body"; then
       hits+=("$p")
     fi
   done

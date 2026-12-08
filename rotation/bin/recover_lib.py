@@ -348,6 +348,39 @@ def launcher_state(pid):
     return 'alive'
 
 
+def process_started(pid):
+    """the epoch second a local process started, or None when it is gone or not ours to see"""
+    r = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True,
+                       env={**os.environ, 'LC_ALL': 'C'})
+    text = ' '.join(r.stdout.split())
+    if r.returncode != 0 or not text:
+        return None
+    return int(time.mktime(time.strptime(text, '%a %b %d %H:%M:%S %Y')))
+
+
+def live_processes(events):
+    """registered shells (process.start without a later process.end) that are still the process registered: alive,
+    and started no later than their registration, so a pid the system has since handed to another process does not
+    count. The manager's own watchdog registers itself too and is never the executor's"""
+    reg = {}
+    for e in events:
+        proc = e.get('process') if isinstance(e.get('process'), dict) else {}
+        pid = proc.get('pid')
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
+            continue
+        if e.get('kind') == 'process.start' and not (proc.get('what') or '').startswith('watchdog'):
+            reg[pid] = {'pid': pid, 'what': proc.get('what') or '', 'ts': e.get('ts') or 0}
+        elif e.get('kind') == 'process.end':
+            reg.pop(pid, None)
+    out = []
+    for p in reg.values():
+        started = process_started(p['pid'])
+        # the shell registers itself after it starts; a second of slack for the clock's rounding
+        if started is not None and started <= p['ts'] + 1:
+            out.append(p)
+    return out
+
+
 def cleanup_hint(job):
     """(command, None) ending an orphaned job by the pid it registered, or (None, why there is none). Never a
     command-line pattern: on a shared runner a pattern also matches other sessions' jobs and their launchers"""
@@ -690,8 +723,17 @@ def waiting_state(events, probe=True):
     # waiting.manager=true: the executor ended its reply to wait for the manager's answer; nothing else will answer it
     manager = bool(spec.get('manager') or w.get('manager') is True)
     # the SubagentStop hook's agent.stop is the executor ending the reply in which it declared the waiting,
-    # not an answer to it
-    after = [e for e in acts[i + 1:] if e.get('kind') != 'agent.stop']
+    # not an answer to it. a shell the executor starts after the declaration is how it waits; its process.start
+    # does not end the waiting and its process.end does. a process.end of a shell started before the declaration
+    # belongs to an earlier wait (an older gate finishing), not to this one
+    after, own = [], set()
+    for e in acts[i + 1:]:
+        k = e.get('kind')
+        pid = (e.get('process') if isinstance(e.get('process'), dict) else {}).get('pid')
+        if k == 'process.start':
+            own.add(pid)
+        elif k != 'agent.stop' and (k != 'process.end' or pid in own):
+            after.append(e)
     window = spec.get('window') or (w.get('window') if isinstance(w.get('window'), str) else None)
     # a remote.end / gate.end is written by the job's own wait command, a window.* by the job holding the window,
     # not by the executor deciding anything: such a record after the executor declared what it waits for does not
@@ -1045,7 +1087,8 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped):
     """the executor's reply ended (or cannot be seen and it recorded nothing) and nothing of this round that could
     still answer it is running: no registered agent writing its transcript within `stopped` seconds or sitting in an
     unanswered tool call, none the hook ended that writes again, no remote job of the round whose local launcher is
-    alive or unrecorded, no window it waits for still open. returns None, or the WAKE facts once `stopped` seconds
+    alive or unrecorded, no window it waits for still open, and, while the last executor.waiting is not seen to hold,
+    no shell it registered with process.start still running as that process. returns None, or the WAKE facts once `stopped` seconds
     passed since the later of the end of its reply and the round's last executor event"""
     turn = executor_turn(ex, events)
     # an executor whose reply cannot be seen keeps the older rules alone: a silence of its own proves nothing
@@ -1072,6 +1115,11 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped):
             running.append(f"remote {o['kind']}(launcher {o['local']})")
     if w and w['pending'] and w.get('windowOpen'):
         running.append(f"window {w['window']}")
+    # a registered shell still running while the waiting it serves is not seen to hold: the executor's bounded
+    # local poll (a CI wait), whose end will notify it
+    if w and w.get('satisfied') is not True:
+        for p in live_processes([e for e in events if (e.get('ts') or 0) >= rnd['ts']]):
+            running.append(f"process {p['pid']}({p['what']})")
     if running:
         return None
     acts = [e for e in executor_events(events) if (e.get('ts') or 0) >= rnd['ts']]

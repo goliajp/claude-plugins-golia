@@ -24,7 +24,7 @@ Two files the project owns, written once by `init.sh` from the templates and nev
 | `ROTATION_COLD_START_WINDOW` | no | 25 | commits TRIG-3 looks back on a cold start |
 | `ROTATION_AXES` | yes | — | the axis names, comma-separated |
 | `ROTATION_TRIGGER_SECTION` | no | `rotate-trigger` | extended regex matched against the text after `## ` |
-| `ROTATION_BLACKLIST_EXTRA` | no | — | TRIG-4 additions, `;`-separated extended regexes |
+| `ROTATION_BLACKLIST_EXTRA` | no | — | TRIG-4 additions, `;`-separated extended regexes (an all-ASCII one matches whole words only) |
 | `ROTATION_STAMPS` | yes | — | the stamps TRIG-6 requires fresh, space-separated; empty = FAIL |
 | `ROTATION_SWEEP_STAMP` | yes | — | the stamp TRIG-7 re-derives the sweep line from |
 | `ROTATION_AXIS_STAMP` | no | — | the stamp the axis reading is rendered from (TRIG-5) |

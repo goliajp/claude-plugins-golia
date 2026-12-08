@@ -14,7 +14,8 @@
 #                             no commit for --wake seconds (a manager.resume restarts that clock), unless
 #                             an executor.waiting is in force and its condition is not seen to hold: the
 #                             executor said what it waits for, and a remote job ending is not that
-#                             (a remote.end / gate.end after an executor.waiting leaves it in force)
+#                             (a remote.end / gate.end after an executor.waiting leaves it in force, and so does a
+#                             process.start, or the process.end of a shell registered before the declaration)
 #                             — neither of these two while a worker / reviewer / research agent of this
 #                             round still registered as running wrote its transcript within --wake
 #                             seconds: the executor is polling it in a foreground call and records nothing
@@ -31,7 +32,8 @@
 #                             transcript was written within --stopped seconds or that sits in an unanswered tool call,
 #                             no agent written to again after the SubagentStop hook recorded its end, no remote job
 #                             of the round whose local launcher is alive or unrecorded, no window it waits for still
-#                             open; --stopped seconds (default --wake) after the later of the reply's end and the
+#                             open, no shell registered with process.start still alive as that process while the last
+#                             executor.waiting is not seen to hold; --stopped seconds (default --wake) after the later of the reply's end and the
 #                             round's last executor event. executor.waiting waiting.manager=true (ending a reply to
 #                             wait for the manager's answer) is a waiting that is satisfied at once
 #   STALE          (exit 11)  no sign of life for --stale seconds: the latest of the last event, the
