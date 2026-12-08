@@ -694,8 +694,17 @@ def waiting_state(events, probe=True):
     # waiting.manager=true: the executor ended its reply to wait for the manager's answer; nothing else will answer it
     manager = bool(spec.get('manager') or w.get('manager') is True)
     # the SubagentStop hook's agent.stop is the executor ending the reply in which it declared the waiting,
-    # not an answer to it
-    after = [e for e in acts[i + 1:] if e.get('kind') != 'agent.stop']
+    # not an answer to it. a shell the executor starts after the declaration is how it waits; its process.start
+    # does not end the waiting and its process.end does. a process.end of a shell started before the declaration
+    # belongs to an earlier wait (an older gate finishing), not to this one
+    after, own = [], set()
+    for e in acts[i + 1:]:
+        k = e.get('kind')
+        pid = (e.get('process') if isinstance(e.get('process'), dict) else {}).get('pid')
+        if k == 'process.start':
+            own.add(pid)
+        elif k != 'agent.stop' and (k != 'process.end' or pid in own):
+            after.append(e)
     window = spec.get('window') or (w.get('window') if isinstance(w.get('window'), str) else None)
     # a remote.end / gate.end is written by the job's own wait command, a window.* by the job holding the window,
     # not by the executor deciding anything: such a record after the executor declared what it waits for does not

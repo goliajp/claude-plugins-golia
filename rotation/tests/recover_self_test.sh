@@ -1230,6 +1230,37 @@ kill "$poller"; wait "$poller" 2>/dev/null
 proc_round "$poller" "$((NOW - $(date +%s)))"
 out=$(watch); expect_eq "stopped: the registered poller is dead → WAKE" "$?" "10"
 expect_has "stopped: dead poller, the stop rule" "$out" "WAKE executor stopped: agent.stop"
+# only an event of the current wait ends it. smix 2026-12-08 11:29–11:34 UTC, in this order: the pair job and a
+# gate start, the executor waits on the gate, the gate ends, a second gate starts, the executor waits on the pair
+# log and a research agent, then the second gate (started before that declaration) ends
+reset
+ev 3500 rotation.end '"trigger":"self"'
+ev 3000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+ev 2000 process.start '"process":{"pid":38799,"what":"c9-pair-f425ad0f7"}'
+ev 1998 process.start '"process":{"pid":39107,"what":"gate-f425ad0f7"}'
+ev 1998 remote.start "\"remote\":{\"kind\":\"gate\",\"log\":\"$TMP/gate-f4.log\",\"marker\":\"pass\"}"
+ev 1968 executor.waiting "\"remote\":{\"log\":\"$TMP/gate-f4.log\",\"marker\":\"tests passed\"}"
+ev 1940 remote.start "\"remote\":{\"kind\":\"c9.pair\",\"log\":\"$TMP/pair-f4.log\",\"marker\":\"^PAIR-EXIT rc=\"}"
+ev 1881 gate.end '"gate":{"pass":1,"fail":1}'
+ev 1881 remote.end "\"remote\":{\"kind\":\"gate\",\"log\":\"$TMP/gate-f4.log\",\"status\":\"fail\",\"rc\":1}"
+ev 1881 process.end '"process":{"pid":39107,"what":"gate-f425ad0f7"}'
+ev 1852 preflight.end '"preflight":{"result":"pass"}'
+ev 1837 process.start '"process":{"pid":51591,"what":"gate-9b8f9b152"}'
+ev 1836 remote.start "\"remote\":{\"kind\":\"gate\",\"log\":\"$TMP/gate-9b.log\",\"marker\":\"pass\"}"
+ev 1810 agent.start "$(agent r-c9-backfill research '"id":"ag-rb"')"
+ev 1810 executor.waiting "\"remote\":{\"log\":\"$TMP/pair-f4.log\",\"marker\":\"^PAIR-EXIT rc=\"},\"workers\":[\"r-c9-backfill\"]"
+ev 1800 agent.stop "$(agent rotation-1 rotation '"id":"ag-ex"')"
+ev 1696 gate.end '"gate":{"pass":1,"fail":0}'
+ev 1696 remote.end "\"remote\":{\"kind\":\"gate\",\"log\":\"$TMP/gate-9b.log\",\"status\":\"ok\",\"rc\":0}"
+ev 1695 process.end '"process":{"pid":51591,"what":"gate-9b8f9b152"}'
+expect_has "smix order: an older gate's process.end after the declaration leaves it in force" \
+  "$(run "$BIN/recover.sh" --no-probe)" "still waiting=yes"
+# a shell started after the declaration is the wait's own: its start leaves the waiting in force, its end ends it
+ev 1600 executor.waiting '"remote":{"log":"github:ci 94e230fd4","marker":"^CI-WAIT"}'
+ev 1590 process.start '"process":{"pid":19121,"what":"ci-wait-run"}'
+expect_has "the wait's own poller starting leaves it in force" "$(run "$BIN/recover.sh" --no-probe)" "still waiting=yes"
+ev 1500 process.end '"process":{"pid":19121,"what":"ci-wait-run"}'
+expect_has "the wait's own poller ending ends it" "$(run "$BIN/recover.sh" --no-probe)" "still waiting=no"
 # without a transcript: the hook's agent.stop is the end of the reply; with neither, the older rules alone
 stop_round
 ev 400 agent.stop "$(agent rotation-1 rotation '"id":"ag-ex"')"
