@@ -29,6 +29,7 @@ REPO="$TMP/repo"
 mkdir -p "$REPO/.claude" "$TMP/state"
 g() { git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 g init -q -b develop
+printf '/.claude/\n' >> "$REPO/.git/info/exclude"
 echo a > "$REPO/a.txt"; g add a.txt; g commit -q -m "feat: first"
 SHA=$(g rev-parse --short HEAD)
 HANDOFF="$REPO/.claude/handoff.md"
