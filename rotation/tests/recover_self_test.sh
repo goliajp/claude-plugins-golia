@@ -186,6 +186,31 @@ ev 400 remote.end "\"remote\":{\"kind\":\"close.checks\",\"sha\":\"abc\",\"log\"
 ev 350 preflight.end '"preflight":{"result":"PASS"}'
 watch >/dev/null; expect_eq "no WAKE once the executor recorded an event after the remote.end" "$?" "0"
 expect_has "recover shows what moved" "$(run "$BIN/recover.sh")" "executor moved since=yes (event preflight.end)"
+# a job split into sub-jobs (one per platform): the executor waits for all of them, so one sub-job's end with
+# another of this round still open is no WAKE; the last end is
+sub() { printf '"remote":{"kind":"%s","sha":"abc","log":"%s/%s.log"%s}' "$1" "$TMP" "$2" "${3:+,$3}"; }
+reset
+ev 900 remote.start "$(sub gate gate-mac)"
+ev 890 remote.start "$(sub gate gate-linux)"
+ev 400 remote.end "$(sub gate gate-mac '"status":"ok"')"
+out=$(watch); rc=$?
+expect_eq "sub-jobs: one ended, the other still open, silent past --wake → no WAKE" "$rc:$(printf '%s' "$out" | grep -c 'WAKE remote.end')" "0:0"
+expect_has "recover: the last remote.end says how many sub-jobs still run" "$(run "$BIN/recover.sh" --no-probe)" " · executor moved since=no · 1 other job of this round still running"
+ev 380 remote.end "$(sub gate gate-linux '"status":"ok"')"
+out=$(watch); expect_eq "sub-jobs: both ended, silent past --wake → WAKE" "$?" "10"
+expect_has "sub-jobs: the WAKE names the last end" "$out" "WAKE remote.end kind=gate sha=abc log=$TMP/gate-linux.log is on record"
+expect_not "recover: no running count once every sub-job ended" "$(run "$BIN/recover.sh" --no-probe)" "still running"
+reset
+ev 900 remote.start "$(sub gate gate-mac)"
+ev 890 remote.start "$(sub gate gate-linux)"
+ev 400 gate.end '"gate":{"kind":"gate","sha":"abc","log":"'"$TMP"'/gate-linux.log"}'
+ev 380 remote.end "$(sub gate gate-mac '"status":"ok"')"
+watch >/dev/null; expect_eq "sub-jobs: a gate.end closes a sub-job as a remote.end does → WAKE" "$?" "10"
+reset
+ev 4000 remote.start "$(sub gate gate-old)"
+ev 900 remote.start "$(sub gate gate-mac)"
+ev 400 remote.end "$(sub gate gate-mac '"status":"ok"')"
+watch >/dev/null; expect_eq "sub-jobs: an open job from before this round does not hold the WAKE" "$?" "10"
 reset
 ev 400 remote.end "\"remote\":{\"kind\":\"close.checks\",\"sha\":\"abc\",\"log\":\"$TMP/seg.log\",\"status\":\"ok\"}"
 ev 350 manager.start '"managerSession":"sess-A"'
