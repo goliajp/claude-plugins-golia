@@ -65,6 +65,44 @@ if [ "$TRIGGER" = "self" ]; then
     "trig=raw:$(python3 -c 'import json,sys; print(json.dumps({"result": sys.argv[1], "failed": [x for x in sys.argv[2].split(",") if x], "observed": [x for x in sys.argv[3].split(",") if x], "conf": json.loads(sys.argv[4])}))' \
       "$([ "$gate_rc" -eq 0 ] && echo PASS || echo FAIL)" "$gate_failed" "$gate_observed" "$(autorun_conf_json)")"
   if [ "$gate_rc" -ne 0 ]; then
+    # the executor recorded its agent.end before this trigger, and a block means it keeps shipping: register it as
+    # running again, or every commit it makes from here is reported as foreign
+    reopen_json=$(python3 - "$EVENTS_LOG" "$(autorun_current_rotation_id)" <<'PY'
+import json, sys
+path, rid = sys.argv[1:3]
+last, starts = None, {}
+try:
+    with open(path) as f:
+        for l in f:
+            try:
+                e = json.loads(l)
+            except ValueError:
+                continue
+            a = e.get('agent') if isinstance(e.get('agent'), dict) else {}
+            if e.get('kind') not in ('agent.start', 'agent.end') or a.get('role') != 'rotation' or e.get('rotationId') != rid:
+                continue
+            last = e
+            if e['kind'] == 'agent.start':
+                starts[a.get('name')] = e
+except FileNotFoundError:
+    pass
+if last and last['kind'] == 'agent.end':
+    start = starts.get(last['agent'].get('name'))
+    if start and start['agent'].get('id'):
+        doc = {k: v for k, v in start['agent'].items() if k != 'reopened'}
+        doc['reopened'] = 'trigger.result FAIL'
+        # line 1 the agent, line 2 the session that registered it (absent on a start older than that field)
+        print(json.dumps(doc, ensure_ascii=False))
+        if 'managerSession' in start:
+            print(json.dumps(start['managerSession']))
+PY
+)
+    if [ -n "$reopen_json" ]; then
+      reopen_session=$(printf '%s\n' "$reopen_json" | sed -n 2p)
+      autorun_record_event agent.start "agent=raw:$(printf '%s\n' "$reopen_json" | sed -n 1p)" \
+        ${reopen_session:+"managerSession=raw:$reopen_session"}
+      echo "trigger.sh: executor registered as running again (agent.start reopened) — the round stays open, keep shipping" >&2
+    fi
     echo "trigger.sh: self trigger BLOCKED by TRIG gate (see lines above)" >&2
     echo "  · ship more first, or wait wall time, or fix the handoff's trigger section." >&2
     echo "  · operator override (terminal only): $SCRIPT_DIR/trigger.sh manual" >&2

@@ -57,6 +57,7 @@ Record: `bash .claude/rotation/manager_log.sh verify 1=pass … 9=fail`. File: `
 ## Interruptions
 
 - Rate limit on the executor (`resets <time>` in the notification): `bash .claude/rotation/event.sh quota.hit quota.resets=<time> quota.agent=<id>`; the watchdog's QUOTA says when
+- A `<task-notification>` for an agent you did not start (a worker, reviewer or research agent the executor started in the background, against its protocol): Claude Code delivers it to you, and the executor never sees it. `SendMessage` it verbatim to the running executor (the id you registered it with; `recover.sh` lists it under `running rotation executors`), prefixed "A notification for your agent <task-id>, delivered to the manager:", then `bash .claude/rotation/manager_log.sh resume <executor id> wake <name>`. Do not act on its content yourself
 - `ROTATION-OPEN reason=…`: verbatim to the operator; `runner-down` is not restarted automatically; otherwise a new round from `leftover:`
 - A failed notification or a first line that is not `ROTATION-*`: `SendMessage` "report status"; no answer → checks 1 / 6 / 7 → new round
 - Operator interjections: about the current work → forward verbatim by `SendMessage`; about later → append to `.claude/autorun-inbox.md`; "stop" → forward, wait for `ROTATION-OPEN reason=operator-stop`

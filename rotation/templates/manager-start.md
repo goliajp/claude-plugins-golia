@@ -22,6 +22,8 @@ Then re-arm the watchdog: `bash .claude/rotation/watchdog.sh` with `run_in_backg
 4. `Agent` (`subagent_type: general-purpose`, the project's model, no isolation) with that prompt; the moment it returns an id: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"` (records `agent.start` + `rotation.start`, writes `manager.active`) and `bash .claude/rotation/manager_log.sh spawn <id> <name>`
 5. Wait for the notification. Nothing else runs meanwhile.
 
+A `<task-notification>` for an agent you did not start is a worker the executor started in the background: Claude Code delivers its end to you, not to the executor. `SendMessage` it verbatim to the running executor (`recover.sh` lists it under `running rotation executors`), prefixed "A notification for your agent <task-id>, delivered to the manager:", then `bash .claude/rotation/manager_log.sh resume <executor id> wake <name>`. Do not act on its content yourself.
+
 ## On the report
 
 Verify, in this order, each with a command (never from the report alone):
