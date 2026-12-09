@@ -285,6 +285,44 @@ echo 'export ROTATION_BASE_BRANCH=nope' >> "$R/project.sh"
 out=$(doctor); rc=$?
 expect_has "14 a base branch that does not exist" "$out" '^FAIL git.base branch does not exist: nope'
 
+# ── 16. agent types: generated definitions and the project's overrides ─
+setup agents
+out=$(doctor); rc=$?
+expect_not "16 matching agents/: no agents line" "$out" '^(PASS|FAIL|WARN) agents? '
+expect_not "16 no override set: no agent.override line" "$out" 'agent\.override'
+# a kernel copy whose tiers.tsv changed one row without regenerating
+K2="$TMP/kernel2"
+cp -R "$KBIN/.." "$K2"
+python3 - "$K2/tiers.tsv" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().split("\n")
+i = next(n for n, l in enumerate(lines) if l.startswith("t3\t"))
+lines[i] = lines[i].replace("\tmedium\t", "\thigh\t", 1)
+open(p, "w").write("\n".join(lines))
+PY
+out=$(env ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="$R/rotation.conf" ROTATION_PROJECT_SH="$R/project.sh" ROTATION_STATE_DIR="$STATE" bash "$K2/bin/doctor.sh" 2>&1); rc=$?
+expect_eq "16 tiers.tsv changed, not regenerated: exit 1" "$rc" 1
+expect_has "16 agents named with the stale files" "$out" '^FAIL agents .*STALE agents/executor\.md'
+expect_has "16 every main-tier type is stale" "$out" 'STALE agents/research\.md'
+expect_not "16 a best-tier type is not" "$out" 'STALE agents/debug\.md'
+bash "$K2/bin/gen_agents.sh" >/dev/null
+out=$(env ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="$R/rotation.conf" ROTATION_PROJECT_SH="$R/project.sh" ROTATION_STATE_DIR="$STATE" bash "$K2/bin/doctor.sh" 2>&1); rc=$?
+expect_eq "16 regenerated: exit 0" "$rc" 0
+expect_has "16 regenerated definition carries the new effort" "$(cat "$K2/agents/executor.md")" '^effort: high$'
+set_key _ ROTATION_AGENT_TYPE_WORKER_MECH mech
+out=$(doctor); rc=$?
+expect_has "16 override without a project definition: WARN" "$out" '^WARN agent\.override worker-mech → mech: no '
+mkdir -p "$REPO/.claude/agents" && printf -- '---\nname: mech\n---\n' > "$REPO/.claude/agents/mech.md"
+out=$(doctor); rc=$?
+expect_has "16 override with a project definition: PASS" "$out" '^PASS agent\.override worker-mech → mech$'
+expect_eq "16 agent_type.sh resolves the override" "$(env ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="$R/rotation.conf" ROTATION_PROJECT_SH="$R/project.sh" ROTATION_STATE_DIR="$STATE" bash "$KBIN/agent_type.sh" worker-mech)" mech
+expect_eq "16 agent_type.sh: a type without override" "$(env ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="$R/rotation.conf" ROTATION_PROJECT_SH="$R/project.sh" ROTATION_STATE_DIR="$STATE" bash "$KBIN/agent_type.sh" debug)" rotation:debug
+expect_eq "16 an override from the environment is ignored" "$(env ROTATION_AGENT_TYPE_DEBUG=x ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="$R/rotation.conf" ROTATION_PROJECT_SH="$R/project.sh" ROTATION_STATE_DIR="$STATE" bash "$KBIN/agent_type.sh" debug)" rotation:debug
+set_key _ ROTATION_AGENT_TYPE_NOPE x
+out=$(doctor); rc=$?
+expect_has "16 an override for a type roles.tsv lacks: FAIL" "$out" '^FAIL agent\.override ROTATION_AGENT_TYPE_NOPE: no type nope'
+
 # ── 15. usage ───────────────────────────────────────────────────────────
 setup usage
 out=$(doctor --bogus); rc=$?

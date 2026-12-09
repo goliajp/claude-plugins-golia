@@ -73,6 +73,23 @@ Then report to the operator — the `ROTATION-CLOSED` line, the gate / sweep / a
 
 A project with a lane ([lanes.md](lanes.md)) has one more executor to manage, through the lane's shims (`.claude/rotation-lanes/<lane>/manager_log.sh`, `doctor.sh`, `recover.sh`, `watchdog.sh`, `report_save.sh`): one watchdog per lane, the restart procedure once per lane. The lane's executor works in a worktree, so it is never continued by `SendMessage`; a restart or a stall replaces it from the lane's branch, like a worker. The main lane's close leaves the lane's worktree alone; the main lane's report check that counts worktrees excludes it.
 
+## Agent types
+
+The plugin ships one agent definition per kernel role and kind of work, dispatched as `rotation:<type>`. They are generated: `roles.tsv` names each type's kernel role (the `agent_log.sh` role it is registered under), tier, tools and whether the project's CLAUDE.md is loaded; `tiers.tsv` maps each tier (best, main, lean) to a model and effort, one row per change with the row it replaced; `roles/<type>.md` is the prompt body. `bin/gen_agents.sh` writes `agents/<type>.md` from the three (`--list` shows the mapping in force, `--check` compares), and `doctor.sh` FAILs `agents` when the written files no longer match the tables.
+
+| type | kernel role | for |
+|---|---|---|
+| `executor` | rotation | the round's executor |
+| `worker` | worker | ordinary and hard implementation |
+| `worker-mech` | worker | mechanical changes: renames, formatting, edits by a list, tests of an existing shape |
+| `collector` | worker | remote results, the gate and close segments through the adapter commands, the report, clean-up (no project CLAUDE.md) |
+| `reviewer` | reviewer | the diff of one commit or change (read-only, no project CLAUDE.md) |
+| `reviewer-plan` | reviewer | a plan, an execution plan, a whole round before its close (read-only, no project CLAUDE.md) |
+| `research` | research | read-only lookup (no project CLAUDE.md) |
+| `debug` | worker | the same step failed twice: reproduction, root cause, back to design when the plan is wrong |
+
+The model and effort a dispatch passes override the definition's, so a dispatch names the type and passes neither. A project that needs its own definition for a type writes it under its own name and names it in `rotation.conf` (`ROTATION_AGENT_TYPE_<TYPE>`, [configuration.md](configuration.md)); `agent_type.sh <type>` prints the type to dispatch.
+
 ## The executor
 
 The round's rotation agent, on the main tree, branch `ROTATION_BASE_BRANCH`. It does exactly what a careful interactive session would: read the handoff in full → ship the items under the next-item heading in order → pre-flight every commit, gate at the end of every batch → close by the plan ([close.md](close.md)) → write the handoff → `bash .claude/rotation/trigger.sh self` → the final report. Every project rule applies to it; where a rule says "the main session", it means the executor.
