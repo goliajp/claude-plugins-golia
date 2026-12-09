@@ -6,8 +6,21 @@
 
 # shellcheck shell=bash
 
-# the inbox lane_close.sh and lane_merge.sh write their rows into
+# The main tree of the project: the first tree `worktree list` / `workspace list` names. In a lane's worktree
+# PROJECT_DIR is the worktree; empty outside a repository.
+autorun_main_tree() {
+  rotation_vcs_trees -C "$PROJECT_DIR" 2>/dev/null | sed -n '1s/^worktree //p'
+}
+
+# the inbox lane_close.sh and lane_merge.sh write their rows into. It is the main tree's: a path under the
+# worktree (the default, or a conf value relative to the project root) is moved to the same place in the main
+# tree, so a row written from a lane's worktree lands where the operator reads it, created there when missing
 INBOX_FILE="${ROTATION_INBOX_FILE:-$CLAUDE_DIR/autorun-inbox.md}"
+_main_tree=$(autorun_main_tree)
+if [ -n "$_main_tree" ] && [ "$_main_tree" != "$PROJECT_DIR" ]; then
+  case "$INBOX_FILE" in "$PROJECT_DIR"/*) INBOX_FILE="$_main_tree/${INBOX_FILE#"$PROJECT_DIR"/}" ;; esac
+fi
+unset _main_tree
 
 # Every lane of the project, one per line: `<ROTATION_LANE value>|<name>`. The first lane comes first
 # when it is wired (its value is empty; its name is ROTATION_LANE_NAME of its conf, else `main`), then
@@ -75,13 +88,14 @@ autorun_run_all() {
 }
 
 # Insert one row into the inbox at ROTATION_INBOX_INSERT_LINE (default 65: the line the row lands on;
-# past the end of the file it is appended). The file is created when missing, and written in place, so
-# the link a lane's worktree has to the main tree's inbox writes the main tree's file. Prints the line number.
+# past the end of the file it is appended). The file and its directory are created when missing, and the file
+# is written in place, so a link to it is kept. Prints the line number.
 autorun_inbox_insert() {
   python3 - "$INBOX_FILE" "${ROTATION_INBOX_INSERT_LINE:-65}" "$1" <<'PY'
 import os, sys
 path, at, row = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 lines = open(path, encoding="utf-8").read().split("\n") if os.path.exists(path) else []
+os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
 if lines and lines[-1] == "":
     lines.pop()
 i = min(max(at, 1), len(lines) + 1) - 1
