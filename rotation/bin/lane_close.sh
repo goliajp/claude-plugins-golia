@@ -28,10 +28,13 @@
 #                                         path claim of this lane in force from round <rid> is dropped
 #                                         (claim.sh drop --rid <rid>, reason lane-close)
 #   5. the inbox row                     at ROTATION_INBOX_INSERT_LINE (default 65) of ROTATION_INBOX_FILE (default
-#                                         .claude/autorun-inbox.md):
+#                                         .claude/autorun-inbox.md) in the main tree, created there when missing:
 #                                         | <date> | lane/<lane>/<rid> ready · <N> commit · gate <N>/<F>/<S> | <handoff> |
-#                                         N = commitsInSession of the row the trigger wrote; the gate triple = the
-#                                         round's last gate.end; `?` where unknown
+#                                         N = commitsInSession of the row the trigger wrote; when that row has none
+#                                         (the lane's first round: no earlier self row to count from), N is the
+#                                         lane's own commits instead: <merge-base>..HEAD of step 0, first-parent,
+#                                         without an Agent-Origin trailer (the TRIG-1 count's rule); the gate
+#                                         triple = the round's last gate.end; `?` where unknown
 #   6. event lane.ready                  tag=<tag> ready={rid, head, commits, gate: {pass, fail, skip} | null,
 #                                         mergedFrom, inboxLine, handoff}
 #
@@ -75,6 +78,8 @@ mb=$(g merge-base "$base" HEAD) || { echo "lane_close: no merge base of $base an
 # word boundaries: "regenerated with the tool" is not a trace (devline-09 rewrote 7 commits over it, 2026-11-09)
 trace="${ROTATION_TRACE_PATTERN:-Co-Authored-By|\\b[Gg]enerated with|🤖|\\b[Cc]laude\\b}"
 echo "lane_close: 0 trace check ${mb:0:9}..HEAD, handoff sections"
+# the lane's own commits, for a first round's inbox row (the trigger has nothing to count from yet)
+own=$(autorun_main_session_revs "$mb..HEAD" | grep -c .)
 found=0
 for sha in $(g rev-list "$mb..HEAD"); do
   hits=$(g log -1 --format=%B "$sha" | grep -nE -e "$AGENT_ORIGIN_PATTERN" -e "$trace")
@@ -146,9 +151,9 @@ echo "lane_close: 4 tag $tag → $head"
 bash "$SCRIPT_DIR/claim.sh" drop --rid "$rid" --reason lane-close | sed 's/^/lane_close: 4 /'
 
 # the round's numbers: the row the trigger just wrote, the round's last gate.end
-nums=$(python3 - "$ROTATIONS_LOG" "$EVENTS_LOG" "$rid" <<'PY'
+nums=$(python3 - "$ROTATIONS_LOG" "$EVENTS_LOG" "$rid" "$own" <<'PY'
 import json, sys
-rows, events, rid = sys.argv[1:4]
+rows, events, rid, own = sys.argv[1:5]
 def lines(path):
     try:
         with open(path) as f:
@@ -164,6 +169,8 @@ def lines(path):
 commits = None
 for r in lines(rows):
     commits = r.get("commitsInSession")
+if commits is None and own.isdigit():
+    commits = int(own)
 gate = None
 for e in lines(events):
     if e.get("kind") == "gate.end" and e.get("rotationId") == rid and isinstance(e.get("gate"), dict):
