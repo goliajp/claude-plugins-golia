@@ -16,10 +16,17 @@
 #   .claude/autorun-intent never linked: the main lane's intent stays the main lane's
 # and links the directories named in the lane's rotation.conf
 # ROTATION_LANE_SHARED_DIRS (space-separated top-level names, e.g. `.dev`)
-# or given with --share. Shims called through these links resolve the
-# project root to the worktree (a shim's root is where it lives, through
-# the link's logical path), so the lane's events, commit counts and HEAD are
-# the worktree's, while conf, state and rules are the shared files.
+# or given with --share. Each linked directory is added as `/<dir>` to the
+# repository's exclude file (git: <common dir>/info/exclude; alt:
+# .alt/git-import/info/exclude): a symbolic link is not a directory, so an
+# ignore rule written `.dev/` does not cover it, and git and alt alike would
+# list the link as untracked and fail a clean-tree check. The exclude file is
+# the repository's, shared by every tree; the main tree's directory of that
+# name is ignored already or is the shared one itself.
+# Shims called through these links resolve the project root to the worktree
+# (a shim's root is where it lives, through the link's logical path), so the
+# lane's events, commit counts and HEAD are the worktree's, while conf, state
+# and rules are the shared files.
 #
 # Idempotent: existing entries are left alone; a `.claude` that is itself a
 # symbolic link is refused (the worktrees directory must be the lane's own).
@@ -75,6 +82,11 @@ if [ ! -e "$WT/.claude/handoff.md" ] && [ ! -L "$WT/.claude/handoff.md" ]; then
 fi
 
 # the shared top-level directories: the lane's conf, then --share
+case "$ROTATION_VCS_KIND" in
+  alt) EXCLUDE="$COMMON/git-import/info/exclude" ;;
+  *) EXCLUDE="$COMMON/info/exclude" ;;
+esac
+excluded=0
 conf_dirs=""
 if [ -f "$LANE_DIR/rotation.conf" ]; then
   conf_dirs=$(sed -n 's/^[[:space:]]*ROTATION_LANE_SHARED_DIRS[[:space:]]*=[[:space:]]*//p' "$LANE_DIR/rotation.conf" | tail -1)
@@ -86,8 +98,15 @@ for d in $conf_dirs ${SHARE[@]+"${SHARE[@]}"}; do
     ln -s "$MAIN/$d" "$WT/$d"
     linked=$((linked + 1))
   fi
+  if [ -L "$WT/$d" ] && ! grep -qxF "/$d" "$EXCLUDE" 2>/dev/null; then
+    mkdir -p "$(dirname "$EXCLUDE")"
+    [ -s "$EXCLUDE" ] && [ -n "$(tail -c 1 "$EXCLUDE")" ] && echo >> "$EXCLUDE"
+    printf '/%s\n' "$d" >> "$EXCLUDE"
+    excluded=$((excluded + 1))
+  fi
 done
 
 echo "lane_enter: lane $LANE · worktree $WT · main $MAIN · $linked link(s) made"
+[ "$excluded" -eq 0 ] || echo "lane_enter: $excluded shared dir(s) added to $EXCLUDE"
 echo "lane_enter: shims: $WT/.claude/rotation-lanes/$LANE/<script> (project root resolves to this worktree)"
 exit 0

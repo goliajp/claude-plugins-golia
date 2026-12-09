@@ -14,7 +14,7 @@
 #   lane_enter.sh      inside a worktree: .claude/ is a directory of links (own worktrees/, handoff
 #                      → the lane's), the shared directory is linked, a shim through the links resolves
 #                      the project root to the worktree (the event's head is the worktree's HEAD);
-#                      refused on the main tree
+#                      the linked directory is in the exclude file, so the worktree is clean; refused on the main tree
 #   init.sh --from     copies a lane's three files with that lane's name replaced in every spelling that
 #                      names it, prints the count; an unknown source lane is exit 1, --from without --lane exit 2
 #   lanes.sh           one line per lane (first lane first, named), branch / rid / executors; --json an array
@@ -24,7 +24,8 @@
 #   lane_close.sh      in the lane's worktree: merge the base, the hook, the trigger (stubbed), the tag, the inbox
 #                      row, lane.ready; refused off the lane's branch; a failing ROTATION_LANE_CLOSE_PRECHECK stops it
 #                      before the merge (exit 1, its last 20 lines); a blocked trigger tags nothing; a conflict
-#                      exits 3 naming the file
+#                      exits 3 naming the file; on a lane's first round (no commit count from the trigger, no inbox
+#                      in the main tree) the row counts the lane's own commits and the inbox is made in the main tree
 #   lane_merge.sh      merge.start / merge.end around a --no-ff merge of the tag; a conflict exits 3 and records
 #                      status conflict; --returned records lane.returned and writes the inbox row
 #
@@ -131,6 +132,13 @@ expect_eq "lane_enter: handoff.md links to the lane's handoff" "$(readlink "$WT/
 expect_eq "lane_enter: the shared directory from the conf is linked" "$(readlink "$WT/.dev")" "$REPO/.dev"
 out=$(cd "$WT" && bash "$KBIN/lane_enter.sh" b 2>&1); rc=$?
 expect_has "lane_enter: idempotent (0 links the second time)" "$out" ' 0 link\(s\) made'
+# an ignore rule `.dev/` matches directories only, and the shared directory is a link: the exclude file covers it
+expect_eq "lane_enter: the linked shared directory is not untracked in the worktree" "$(git -C "$WT" status --porcelain)" ""
+expect_eq "lane_enter: /.dev is in the repository's exclude file once, after two runs" \
+  "$(grep -cxF /.dev "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)/info/exclude")" 1
+echo later > "$REPO/.dev/later.txt"
+expect_eq "lane_enter: what the main tree's .dev gains later is seen in the worktree" "$(cat "$WT/.dev/later.txt" 2>/dev/null)" later
+expect_eq "lane_enter: the main tree's status is unchanged by the exclude" "$(git -C "$REPO" status --porcelain)" ""
 (cd "$WT" && bash .claude/rotation-lanes/b/event.sh harness.note note.kind=from-wt >/dev/null 2>&1)
 expect_eq "a shim through the links: the event's head is the worktree's HEAD, in the lane's log" \
   "$(grep 'from-wt' "$LEV" | grep -c "\"head\":\"$WSHA\"")" 1
@@ -314,7 +322,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 next=r-2000000000-abcd
 autorun_record_event rotation.end trigger=self "next=$next"
 printf '%s\n' "$next" > "$INTENT_FILE"
-printf '{"rotationId":"%s","trigger":"self","project":"p","commitsInSession":3}\n' "$next" >> "$ROTATIONS_LOG"
+printf '{"rotationId":"%s","trigger":"self","project":"p","commitsInSession":%s}\n' "$next" "${STUB_COMMITS:-3}" >> "$ROTATIONS_LOG"
 echo "rotation $next triggered (self, stub)"
 EOF
 P="$TMP/proj"; mkdir -p "$P"
@@ -444,6 +452,33 @@ expect_eq "lane_merge --returned: the inbox row at line 3" "$(sed -n 3p "$P/.cla
   "| $(date +%F) | $TAGP returned · build regressed · revert $REV | .claude/rotation-lanes/p/handoff.md |"
 out=$(cd "$P" && bash .claude/rotation/lane_merge.sh --returned "$TAGP" "x" deadbeef0 2>&1); rc=$?
 expect_eq "lane_merge --returned: an unknown revert commit is exit 1" "$rc" 1
+
+# ── lane_close on a lane's first round, the main tree without an inbox ──
+# the trigger records no commit count (no earlier self row), and lane_enter had no inbox to link
+Q="$TMP/projq"; mkdir -p "$Q"
+gq() { git -C "$Q" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+gq init -q -b develop
+printf '.claude/\n' > "$Q/.gitignore"; echo x > "$Q/x.txt"; gq add -A; gq commit -q -m "feat: first"
+(cd "$Q" && CLAUDE_PLUGIN_ROOT="$KP" bash "$KP/bin/init.sh" >/dev/null 2>&1)
+(cd "$Q" && CLAUDE_PLUGIN_ROOT="$KP" bash "$KP/bin/init.sh" --lane q >/dev/null 2>&1)
+printf 'export ROTATION_BASE_BRANCH=lane/q\n' >> "$Q/.claude/rotation-lanes/q/project.sh"
+printf 'r-1999999999-0002\n' > "$Q/.claude/rotation-state/lanes/q/rotation.current"
+QW="$TMP/qwt"
+gq worktree add -q -b lane/q "$QW" develop
+gqw() { git -C "$QW" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+echo 1 > "$QW/q1.txt"; gqw add -A; gqw commit -q -m "feat: lane q one"
+echo 2 > "$QW/q2.txt"; gqw add -A; gqw commit -q -m "feat: lane q two"
+(cd "$QW" && bash "$KP/bin/lane_enter.sh" q >/dev/null 2>&1)
+echo d > "$Q/d.txt"; gq add -A; gq commit -q -m "feat: develop moves on"
+out=$(cd "$QW" && STUB_COMMITS=null bash .claude/rotation-lanes/q/lane_close.sh 2>&1); rc=$?
+TAGQ=lane/q/r-1999999999-0002
+expect_eq "first round: lane_close exit 0" "$rc" 0
+expect_eq "first round: the inbox is created in the main tree, not in the worktree" \
+  "$([ -f "$Q/.claude/autorun-inbox.md" ] && echo main):$([ -e "$QW/.claude/autorun-inbox.md" ] && echo wt)" "main:"
+expect_eq "first round: the row counts the lane's own commits, not the merge of develop" \
+  "$(sed -n 1p "$Q/.claude/autorun-inbox.md" 2>/dev/null)" "| $(date +%F) | $TAGQ ready · 2 commit · gate ?/?/? | .claude/rotation-lanes/q/handoff.md |"
+expect_eq "first round: lane.ready carries the same count" \
+  "$(grep '"kind":"lane.ready"' "$Q/.claude/rotation-state/lanes/q/events.jsonl" | python3 -c 'import json,sys; print(json.loads(sys.stdin.readline())["ready"]["commits"])')" 2
 
 # ── --all: each lane from the caller's environment, not the previous lane's ──
 # project.sh in the template's style (`${ROTATION_STAMP_DIR:-…}`) keeps an inherited value, so a lane run after
