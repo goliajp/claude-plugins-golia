@@ -91,7 +91,7 @@ if [ "$conf_parsed" -eq 1 ]; then
     eval "v=\${$k:-}"
     is_int "$v" || { fail "conf.$k" "must be an integer, got '$v'"; keys_bad=1; }
   done
-  for k in ROTATION_COLD_START_WINDOW ROTATION_BOOTSTRAP_ROUNDS ROTATION_WORKER_STALE; do
+  for k in ROTATION_COLD_START_WINDOW ROTATION_BOOTSTRAP_ROUNDS ROTATION_WORKER_STALE ROTATION_OPEN_WORKER_STALE; do
     eval "v=\${$k:-}"
     [ -z "$v" ] || is_int "$v" || { fail "conf.$k" "must be an integer when set, got '$v'"; keys_bad=1; }
   done

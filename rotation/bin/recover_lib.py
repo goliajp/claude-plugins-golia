@@ -48,6 +48,11 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
                              subagents/agent-<id>.jsonl, <session> being the managerSession on the agent's start event,
                              else on the round's executor's (agents are nested under the session that started the
                              executor); with no session or id on record, or no such file, the state is unknown.
+  ROTATION_OPEN_WORKER_STALE seconds (rotation.conf, default 7200): while a worker, reviewer or research agent of this
+                             round has an agent.start and no agent.end, the executor is taken as busy in a foreground
+                             Agent call (which records no event and returns the agent's id only when it ends); the
+                             watchdog's STALE waits until the oldest such agent has been open this long, and then
+                             names it
   ROTATION_WAIT_COMMANDS     Python regexp (rotation.conf, default `bench-lock (bench|heavy)|mini_slot\\.sh wait|
                              mini_heavy\\.sh|firefly_slot\\.sh wait`; empty = none): a worker past ROTATION_WORKER_STALE whose
                              transcript ends on an unanswered call whose command matches is `waiting` (the page shows the
@@ -83,6 +88,7 @@ WORKER_STALE = int(os.environ.get('ROTATION_WORKER_STALE') or 1200)
 # a dead? worker that may only be waiting (its last tool call is still open, or the executor recorded it is waiting
 # on it) makes the watchdog WAKE only after this long, and the WAKE asks rather than prescribes a re-dispatch
 WORKER_WAIT_STALE = 3 * WORKER_STALE
+OPEN_WORKER_STALE = int(os.environ.get('ROTATION_OPEN_WORKER_STALE') or 7200)
 # a worker whose open call is one of these (a queue for a shared host) is waiting, not dead?, until WORKER_WAIT_STALE.
 # set but empty in the conf = no command counts
 _wait = os.environ.get('ROTATION_WAIT_COMMANDS')
@@ -1246,6 +1252,17 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
     what, last = max(marks, key=lambda m: m[1])
     ref = max(last, floor)
     if ref and now - ref >= stale:
+        # an agent of this round started and not ended: the executor is waiting on it in a foreground call, silent by
+        # design; quiet up to OPEN_WORKER_STALE after the oldest one's start, then that one is the line
+        opened = sorted((a for a in workers if a.get('startedTs')), key=lambda a: a['startedTs'])
+        if opened:
+            a = opened[0]
+            if now - a['startedTs'] < OPEN_WORKER_STALE:
+                return None, (f"OK {iso(now)} last_activity={iso(last) if last else None} "
+                              f"open_workers={','.join(x['name'] for x in opened)} (oldest {a['name']} open {now - a['startedTs']} s)")
+            return 'STALE', (f"STALE {a['role']} {a['name']} open for {now - a['startedTs']} s (over {OPEN_WORKER_STALE} s) since "
+                             f"{iso(a['startedTs'])} with no agent.end; no event and no commit for {now - ref} s "
+                             f"(last: {what if last >= floor else 'watchdog start'} at {iso(ref)}) · agent={who}")
         what = what if last >= floor else 'watchdog start'
         return 'STALE', f"STALE no event and no commit for {now - ref} s (last: {what} at {iso(ref)}) · agent={who}"
     turn = executor_turn(ex, events) if ex else None

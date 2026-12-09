@@ -1024,11 +1024,38 @@ watch >/dev/null; expect_eq "an ended worker's fresh transcript does not hold of
 live_round w5 worker
 tr_file "$TMP/cfg-b" sess-A ag-w5 60
 out=$(watch); expect_eq "events 2900 s old, the worker wrote 60 s ago: no STALE" "$?" "0"
+# the open worker holds STALE off for ROTATION_OPEN_WORKER_STALE (default 7200); 1 here, so the older rule shows
+printf 'ROTATION_CONF_KERNEL=1\nROTATION_OPEN_WORKER_STALE=1\n' > "$TMP/open1.conf"
 tr_file "$TMP/cfg-b" sess-A ag-w5 1100
-out=$(watch --stale 1000); expect_eq "the worker's transcript is 1100 s old: STALE under --stale 1000" "$?" "11"
+out=$(CONF="$TMP/open1.conf" watch --stale 1000); expect_eq "the worker's transcript is 1100 s old: STALE under --stale 1000" "$?" "11"
 expect_has "the STALE line names the transcript as the last sign of life" "$out" "(last: transcript of w5 at "
 rm -rf "$TMP/cfg-b"
-watch >/dev/null; expect_eq "no transcript found and every event 2900 s old: STALE" "$?" "11"
+CONF="$TMP/open1.conf" watch >/dev/null; expect_eq "no transcript found and every event 2900 s old: STALE" "$?" "11"
+
+# ── an open worker: the executor waits on it in a foreground Agent call, which records nothing ──
+# no transcript is found (a foreground worker has no id until it ends); every event and commit is old
+ROT_SAVED=$(cat "$ROT")
+open_round() {  # open_round <seconds the worker has been open>: the round opened just before the worker
+  reset
+  printf '{"rotationId":"r-test","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$((NOW - $1 - 300))" "$C0" > "$ROT"
+  ev $(( $1 + 200 )) rotation.end '"trigger":"self"'
+  ev $(( $1 + 100 )) agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+  ev "$1" agent.start "$(agent w-open worker)"
+}
+open_round 2400
+out=$(watch); expect_eq "a worker open 40 min, nothing else for 40 min: no STALE" "$?" "0"
+expect_has "the OK line names the open worker" "$out" "open_workers=w-open (oldest w-open open 24"
+open_round 7300
+out=$(watch); expect_eq "a worker open over 2 h: STALE" "$?" "11"
+expect_has "the STALE line names the worker and how long it has been open" "$out" "STALE worker w-open open for 73"
+expect_has "and says over 7200 s" "$out" " s (over 7200 s) since "
+ev 100 agent.end "$(agent w-open worker '"id":"ag-wo","status":"ok"')"
+watch >/dev/null; expect_eq "the worker ended 100 s ago: no STALE" "$?" "0"
+printf 'ROTATION_CONF_KERNEL=1\nROTATION_OPEN_WORKER_STALE=1800\n' > "$TMP/open1800.conf"
+open_round 2400
+out=$(CONF="$TMP/open1800.conf" watch); expect_eq "ROTATION_OPEN_WORKER_STALE=1800 in the conf: 40 min open is STALE" "$?" "11"
+expect_has "and the line says over 1800 s" "$out" " s (over 1800 s) since "
+printf '%s\n' "$ROT_SAVED" > "$ROT"
 
 # ── windows: window.sh records them, status derives them from the events, the watchdog reads them ──
 win_round() {
