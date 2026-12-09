@@ -57,6 +57,8 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
                              mini_heavy\\.sh|firefly_slot\\.sh wait`; empty = none): a worker past ROTATION_WORKER_STALE whose
                              transcript ends on an unanswered call whose command matches is `waiting` (the page shows the
                              matched part), no WAKE; from 3 × ROTATION_WORKER_STALE it is `dead?` again
+  ROTATION_NOW               epoch seconds taken as the current time instead of the clock (the self-tests pin it, so
+                             an age is the same however slowly the test runs); unset in normal use
   ROTATION_CLAUDE_CONFIG_DIRS
                              `:`-separated Claude Code config directories searched for that transcript; default
                              $CLAUDE_CONFIG_DIR, ~/.claude and every ~/.claude-* directory (several accounts may run
@@ -85,6 +87,11 @@ PROBE_CMD = os.environ.get('ROTATION_REMOTE_PROBE_CMD', '')
 GREP_CMD = os.environ.get('ROTATION_REMOTE_GREP_CMD', '')
 COLLECT_CMD = os.environ.get('ROTATION_REMOTE_COLLECT_CMD', '')
 WORKER_STALE = int(os.environ.get('ROTATION_WORKER_STALE') or 1200)
+
+
+def clock():
+    return int(os.environ.get('ROTATION_NOW') or time.time())
+
 # a dead? worker that may only be waiting (its last tool call is still open, or the executor recorded it is waiting
 # on it) makes the watchdog WAKE only after this long, and the WAKE asks rather than prescribes a re-dispatch
 WORKER_WAIT_STALE = 3 * WORKER_STALE
@@ -434,7 +441,7 @@ def parse_resets(value, event_ts):
         return int(v)
     m = re.fullmatch(r'(\d{1,2}):(\d{2})', v)
     if m:
-        base = datetime.datetime.fromtimestamp(event_ts or time.time())
+        base = datetime.datetime.fromtimestamp(event_ts or clock())
         t = base.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
         if t < base:
             t += datetime.timedelta(days=1)
@@ -769,7 +776,7 @@ def waiting_state(events, probe=True):
         state['pending'] = all(ended_job(e) for e in after) if (window or manager) else not after
         state['satisfied'] = True if manager else None
     if window:
-        ws = window_states(int(time.time())).get(window)
+        ws = window_states(clock()).get(window)
         state['windowOpen'] = bool(ws and ws['open'])
         if state['windowOpen']:
             state['satisfied'] = False
@@ -921,7 +928,7 @@ def decide(scene):
 
 
 def build_scene(probe):
-    now = int(time.time())
+    now = clock()
     events = read_jsonl(EVENTS)
     rnd = current_round(read_jsonl(ROTATIONS))
     base = base_branch()
@@ -960,7 +967,7 @@ def ago(ts, now):
 
 
 def print_scene(s):
-    now = int(time.time())
+    now = clock()
     p = print
     p(f"== rotation recover · {os.path.basename(os.path.realpath(s['repo']))} · {s['now']} ==")
     p(f"head: {s['head']}  (branch {s['branch']})")
@@ -1144,7 +1151,7 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped):
 
 def watch(stale, wake, dirty_age, floor, stopped=None):
     stopped = wake if stopped is None else stopped
-    now = int(time.time())
+    now = clock()
     events = read_jsonl(EVENTS)
     rnd = current_round(read_jsonl(ROTATIONS))
     agents = agents_of(events, rnd['ts'])
@@ -1289,7 +1296,7 @@ def main(argv):
         if len(rest) > 1:
             print('usage: recover_lib.py windows [NAME] [--json]', file=sys.stderr)
             return 2
-        st = window_states(int(time.time()))
+        st = window_states(clock())
         if rest:
             s = st.get(rest[0]) or {'name': rest[0], 'open': False}
             rows, is_open = [s], s['open']
