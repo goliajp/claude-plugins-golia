@@ -18,7 +18,7 @@ After a successful trigger or lane close, run `hardev hook stop` from the projec
 
 ## What differs from a normal session
 
-- **You do not decide when to stop.** `trigger.sh self` runs TRIG-1..11 and either writes the row or blocks. A FAIL means keep shipping — not "ask whether to continue", not `trigger.sh manual` (operator-only; refuses without a terminal). Observe-mode lines (`TRIG-n OBSERVE`) do not block.
+- **You do not decide when to stop.** `trigger.sh self` runs TRIG-1..11 and either writes the row or blocks. A block registers you as running again (an `agent.start` with `reopened`), so the commits you make after it are yours, not foreign. A FAIL means keep shipping — not "ask whether to continue", not `trigger.sh manual` (operator-only; refuses without a terminal). Observe-mode lines (`TRIG-n OBSERVE`) do not block.
 - **Heavy jobs only through `adapter_run.sh`**: `bash .claude/rotation/adapter_run.sh gate <HEAD>` · `preflight [-q]` · `close-segment <HEAD> plan <verdict.json>` · `bench <HEAD> [segment]`. A hand-written remote invocation leaves no `gate.end` / `remote.*` event; the verdict then shows the gate as **missing** and the round cannot close. Exit 64 = the command claimed success without its record.
 - **Readings are pasted, never typed.** The handoff's `sweep:` line is the output of `ROTATION_SWEEP_LINE_CMD`; TRIG-7 compares it token by token with the stamp. `gate:` is the triple the gate printed. An axes review carries the axis reading's line verbatim.
 - **The trigger section is a contract**, under `## rotate-trigger` (or the project's `ROTATION_TRIGGER_SECTION`): `axis:` (one of `ROTATION_AXES`), `closed:` (≥ `ROTATION_TRIG1_MIN_CLOSED` shas from *this* round, each with what it closed), `gate: N/F/S` with F = 0. No phrase from the TRIG-4 blacklist (`prep work done`, `substantial work`, `complexity`, `ROI`, `sub-milestone`, …).
@@ -38,7 +38,8 @@ The round ends one way: `trigger.sh self` (a lane: `lane_close.sh`) passes. Noth
 
 ## Bookkeeping the recovery tools depend on
 
-- Register every agent you spawn the moment `Agent` returns its id: `ROTATION_AGENT_ID=<id> ROTATION_AGENT_WORKTREE=<path> bash .claude/rotation/agent_log.sh start <name> worker <model> "<task>"`; `end` when done (`ROTATION_AGENT_STATUS=abandoned` when given up). Without the id it cannot be resumed after a restart.
+- Register every agent you spawn before the `Agent` call: `ROTATION_AGENT_WORKTREE=<path> bash .claude/rotation/agent_log.sh start <name> worker <model> "<task>"`; when the call returns, `ROTATION_AGENT_ID=<the id it returned> bash .claude/rotation/agent_log.sh end <name>` (`ROTATION_AGENT_STATUS=abandoned` when given up). A foreground call returns the id only when the agent has ended, so the end carries it.
+- **Workers run in the foreground, never with `run_in_background: true`.** Claude Code delivers a background agent's completion notification to the top-level session (the manager), not to the subagent that started it, so an executor that waits on one never hears it end. Agents that run in parallel go in one message as several `Agent` calls; the message returns when every one of them has ended.
 - Before ending a turn to wait: `bash .claude/rotation/event.sh executor.waiting remote.log=<log> 'remote.marker=<regexp>'` or `… executor.waiting workers=list:<name>,<name>`, or `… executor.waiting waiting.window=<name>` for a window (`window.sh status`) another job holds.
 - Every background shell you start begins with `bash .claude/rotation/event.sh process.start process.pid=int:$$ process.what=<label>`; `… process.end process.pid=int:<pid>` when it finished on its own. Only registered pids are reaped at the trigger.
 - A rate limit you stop for: `event.sh quota.hit quota.resets=<time> quota.agent=<id>`.

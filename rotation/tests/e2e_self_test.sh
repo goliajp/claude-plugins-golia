@@ -295,7 +295,40 @@ round() {
     expect_has "$tag TRIG-FAILED is TRIG-8 alone" "$out" '^TRIG-FAILED: TRIG-8$'
     expect_eq "$tag rotations.jsonl did not grow" "$(grep -c . "$STATE/rotations.jsonl")" 1
     expect_has "$tag trigger.result FAIL on record with TRIG-8" "$(grep '"kind":"trigger.result"' "$EV" | tail -1)" '"failed": ?\["TRIG-8"\]'
+    blocked_keeps_running "$tag"
   fi
+}
+
+# a blocked trigger keeps the round open and its executor at work, as in madpdf round 76: the executor recorded
+# its agent.end for the close, the trigger blocked, and it went on — workers, waits, SubagentStop stops, then
+# commits on the main tree. Those commits are the executor's, not foreign; after the manager ends the executor,
+# a commit is foreign again
+blocked_keeps_running() {
+  local tag=$1 out rc fc
+  fc() { kenv "$KERNEL/recover.sh" --json | python3 -c 'import json,sys; f=json.load(sys.stdin)["foreign"]; print(f["count"] if f else None)'; }
+  expect_has "$tag the block registers the executor as running again" "$(kinds "$EV")" 'agent.end trigger.result agent.start$'
+  expect_has "$tag the reopened start carries the executor's id and session and says why" "$(tail -1 "$EV")" '"id": ?"ag-e2e".*"reopened": ?"trigger.result FAIL"'
+  expect_eq "$tag the reopened start is the same session's" "$(tail -1 "$EV" | python3 -c 'import json,sys; e=json.load(sys.stdin); print("managerSession" in e)')" "True"
+  expect_not "$tag no second rotation.start: the round's active wall keeps its start" "$(kinds "$EV" | sed 's/.*trigger.result//')" 'rotation.start'
+  ROTATION_AGENT_ID=ag-w4 kenv "$KERNEL/agent_log.sh" start w4 worker m "a task" >/dev/null
+  kenv "$KERNEL/event.sh" executor.waiting workers=list:w4 >/dev/null
+  kenv "$KERNEL/event.sh" agent.stop "agent=raw:{\"name\":\"rot-e2e\",\"role\":\"rotation\",\"id\":\"ag-e2e\"}" 'hook=raw:{"event":"SubagentStop"}' >/dev/null
+  kenv "$KERNEL/agent_log.sh" end w4 worker m "a task" >/dev/null
+  kenv "$KERNEL/manager_log.sh" resume ag-e2e wake rot-e2e >/dev/null 2>&1
+  sleep 1
+  echo 5 >> "$REPO/crates/x/src/lib.rs"
+  g add -A && g commit -q -m 'feat: the executor ships after the block'
+  expect_eq "$tag the executor's commit after the block is not foreign" "$(fc)" 0
+  out=$(kenv "$KERNEL/watchdog.sh" --once 2>&1); rc=$?
+  expect_not "$tag watchdog: no FOREIGN-COMMIT" "$out" 'FOREIGN-COMMIT'
+  # the manager closes the round: from here a commit is foreign again
+  kenv "$KERNEL/agent_log.sh" end rot-e2e rotation m >/dev/null
+  sleep 1
+  echo 6 >> "$REPO/crates/x/src/lib.rs"
+  g add -A && g commit -q -m 'chore: a commit after the executor ended'
+  expect_eq "$tag a commit after the executor really ended is foreign" "$(fc)" 5
+  out=$(kenv "$KERNEL/watchdog.sh" --once 2>&1); rc=$?
+  expect_eq "$tag watchdog: FOREIGN-COMMIT (14)" "$rc" 14
 }
 
 
