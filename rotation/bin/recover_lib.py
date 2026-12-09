@@ -9,7 +9,8 @@ Two entry points, both read-only:
                                   MULTI-EXECUTOR (15) / WINDOW-OVERDUE (16). --wake is the one wait for both WAKEs on a silent executor:
                                   after a satisfied executor.waiting, and after a remote.end of this round with no
                                   executor event since (a manager.resume after it restarts that clock), the
-                                  latter only while no executor.waiting is in force and still unmet. --stopped (default
+                                  latter only while no executor.waiting is in force and still unmet and no other
+                                  remote job of this round is still open. --stopped (default
                                   --wake) is the wait after the executor's reply ended with nothing of the round running
   windows [NAME] [--json]         the open windows (window.open / extend / close of every lane's log): `OPEN name=…
                                   host=… until=… overdue=yes|no` per open window, or `CLOSED`; exit 0 one is open, 1 none
@@ -393,7 +394,9 @@ def cleanup_hint(job):
 def remote_end_state(events, round_ts):
     """the round's last remote.end and whether the executor moved after it. any executor event after it answers it;
     a manager.resume after it restarts the clock (the executor was continued then); the manager's own events do not
-    count either way. None when the round has no remote.end"""
+    count either way. `open` counts the round's other remote jobs still without an end (open_remotes): a job split
+    into sub-jobs is waited for as a whole, so one sub-job's end is not yet what the executor waits for.
+    None when the round has no remote.end"""
     acts = [e for e in executor_events(events) if (e.get('ts') or 0) >= round_ts]
     i = last_index(acts, 'remote.end')
     if i is None:
@@ -410,7 +413,8 @@ def remote_end_state(events, round_ts):
         moved_by = 'commit on the main tree'
     r = end.get('remote') or {}
     return {'at': iso(end.get('ts')), 'ts': end.get('ts'), 'kind': r.get('kind'), 'sha': r.get('sha'), 'log': r.get('log'),
-            'pending': moved_by is None, 'movedBy': moved_by, 'resumed': bool(resumes), 'refTs': ref}
+            'pending': moved_by is None, 'movedBy': moved_by, 'resumed': bool(resumes), 'refTs': ref,
+            'open': sum(1 for o in open_remotes(events, False) if (o['startedTs'] or 0) >= round_ts)}
 
 
 def parse_resets(value, event_ts):
@@ -1047,7 +1051,8 @@ def print_scene(s):
     re_ = s.get('remoteEnd')
     if re_:
         p(f"last remote.end: {re_['at']} kind={re_['kind']} sha={re_['sha']} · executor moved since={'no' if re_['pending'] else 'yes (' + re_['movedBy'] + ')'}"
-          + (f" · clock restarted by manager.resume {iso(re_['refTs'])}" if re_['resumed'] else ''))
+          + (f" · clock restarted by manager.resume {iso(re_['refTs'])}" if re_['resumed'] else '')
+          + (f" · {re_['open']} other job{'s' if re_['open'] > 1 else ''} of this round still running" if re_.get('open') else ''))
     else:
         p('last remote.end: none this round')
     w = s['waiting']
@@ -1176,10 +1181,12 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
 
     # the same without an executor.waiting on record: a remote job of this round ended and nothing followed.
     # an executor.waiting still in force whose condition has not been seen to hold (False, or None when it cannot
-    # be checked) says what the executor waits for, and a remote.end of some other job is not it
+    # be checked) says what the executor waits for, and a remote.end of some other job is not it. another remote
+    # job of this round still open (the other sub-jobs of a split gate or sweep) is still being waited for; if it is
+    # lost, the open remote / orphan readings deal with it, not this one
     held = bool(w and w['pending'] and w.get('satisfied') is not True)
     re_ = remote_end_state(events, rnd['ts'])
-    if re_ and re_['pending'] and not held and not live and now - (re_['refTs'] or 0) >= wake:
+    if re_ and re_['pending'] and not re_['open'] and not held and not live and now - (re_['refTs'] or 0) >= wake:
         since = f"manager.resume {iso(re_['refTs'])}" if re_['resumed'] else f"remote.end {re_['at']}"
         return 'WAKE', (f"WAKE remote.end kind={re_['kind']} sha={re_['sha']} log={re_['log']} is on record and no executor event followed "
                         f"for {now - re_['refTs']} s since {since} · agent={who}")

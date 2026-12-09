@@ -13,7 +13,9 @@
 #                             — or the round's last remote.end was followed by no executor event and
 #                             no commit for --wake seconds (a manager.resume restarts that clock), unless
 #                             an executor.waiting is in force and its condition is not seen to hold: the
-#                             executor said what it waits for, and a remote job ending is not that
+#                             executor said what it waits for, and a remote job ending is not that,
+#                             or another remote.start of this round has no remote.end / gate.end yet
+#                             (the other sub-jobs of a split gate or sweep are still being waited for)
 #                             (a remote.end / gate.end after an executor.waiting leaves it in force, and so does a
 #                             process.start, or the process.end of a shell registered before the declaration)
 #                             — neither of these two while a worker / reviewer / research agent of this

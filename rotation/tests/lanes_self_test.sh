@@ -445,5 +445,23 @@ expect_eq "lane_merge --returned: the inbox row at line 3" "$(sed -n 3p "$P/.cla
 out=$(cd "$P" && bash .claude/rotation/lane_merge.sh --returned "$TAGP" "x" deadbeef0 2>&1); rc=$?
 expect_eq "lane_merge --returned: an unknown revert commit is exit 1" "$rc" 1
 
+# ── --all: each lane from the caller's environment, not the previous lane's ──
+# project.sh in the template's style (`${ROTATION_STAMP_DIR:-…}`) keeps an inherited value, so a lane run after
+# another must not see what that lane exported
+E="$TMP/envrepo"; mkdir -p "$E"
+git -C "$E" init -q -b develop && git -C "$E" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
+(cd "$E" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$KBIN/init.sh" >/dev/null 2>&1)
+(cd "$E" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$KBIN/init.sh" --lane b >/dev/null 2>&1)
+mkdir -p "$E/stamps-main" "$E/stamps-b"
+printf 'export ROTATION_STAMP_DIR="${ROTATION_STAMP_DIR:-$PROJECT_DIR/stamps-main}"\n' > "$E/.claude/rotation/project.sh"
+printf 'export ROTATION_STAMP_DIR="${ROTATION_STAMP_DIR:-$PROJECT_DIR/stamps-b}"\n' > "$E/.claude/rotation-lanes/b/project.sh"
+stamp_dirs() { printf '%s\n' "$1" | awk '/^== lane /{l=$3} /^(PASS|FAIL) stamp\.dir /{print l "=" $NF}' | sed "s|$E/||" | tr '\n' ' '; }
+out=$(cd "$E" && bash .claude/rotation/doctor.sh --all 2>&1)
+expect_eq "doctor --all: each lane reads its own STAMP_DIR, not the lane before it" "$(stamp_dirs "$out")" "main=stamps-main b=stamps-b "
+out=$(cd "$E" && bash .claude/rotation-lanes/b/doctor.sh --all 2>&1)
+expect_eq "doctor --all through lane b's shim: the first lane does not get lane b's STAMP_DIR" "$(stamp_dirs "$out")" "main=stamps-main b=stamps-b "
+out=$(cd "$E" && ROTATION_STAMP_DIR="$E/stamps-b" bash .claude/rotation/doctor.sh --all 2>&1)
+expect_eq "doctor --all: a STAMP_DIR the caller exported still reaches every lane" "$(stamp_dirs "$out")" "main=stamps-b b=stamps-b "
+
 echo "lanes_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
