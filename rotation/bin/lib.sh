@@ -105,6 +105,8 @@ ROTATION_CONF_ERROR=""
 autorun_load_conf() {
   local k line key val
   for k in $ROTATION_CONF_ONLY_KEYS; do unset "$k"; done
+  # ROTATION_AGENT_TYPE_<TYPE> (agent_type.sh) is a conf key too, one per type
+  for k in $(compgen -e | grep '^ROTATION_AGENT_TYPE_'); do unset "$k"; done
   if [ ! -f "$ROTATION_CONF_FILE" ]; then
     ROTATION_CONF_ERROR="no rotation.conf at $ROTATION_CONF_FILE"
     return
