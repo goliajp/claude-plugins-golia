@@ -691,6 +691,9 @@ expect_not "--no-probe: the marker is unknown, no command is offered" "$(COLLECT
 run sh -c "$(printf '%s\n' "$out" | sed -n 's/^    collect: //p' | head -1)" >/dev/null
 expect_eq "running the offered command records the end" "$(action)" "RESPAWN executor leftover=remote:close.plan@abc(seen);remote:sweep@abc(not-seen)"
 
+# ages below are measured against a pinned clock (ROTATION_NOW = NOW, the time the fixtures are dated from), so
+# they do not grow while a loaded machine runs the test slowly
+export ROTATION_NOW="$NOW"
 # ── a worker registered as running whose transcript stopped (dead?) ───────
 # transcripts live in config dirs as <dir>/projects/<project>/<session>/subagents/agent-<id>.jsonl; the worker's
 # start event carries no session, so the round's executor's managerSession (sess-A) is where it is looked for
@@ -856,6 +859,8 @@ ev 100 agent.end "$(agent w7 worker '"id":"ag-w7"')"
 expect_not "an ended worker has no transcript state" "$(run "$BIN/recover.sh" --no-probe)" "transcript="
 rm -rf "$TMP/cfg-a"
 
+unset ROTATION_NOW
+
 # ── runner jobs end only by their registered pid (remote.pid) and its descendants, never by a pattern ──
 # A fake ssh runs its last argument here with /bin/sh, so "the runner" is this machine and its process
 # table; the trees below stand in for jobs there.
@@ -979,6 +984,9 @@ ev 900 remote.start "\"remote\":{\"kind\":\"gate\",\"sha\":\"o4\",\"log\":\"$TMP
 expect_eq "recover: no launcher on record → not marked" "$(run "$BIN/recover.sh" --no-probe | tail -1)" "RESPAWN executor leftover=remote:gate@o4(unknown)"
 { kill "$victim" "$live"; wait "$victim" "$live"; } 2>/dev/null
 
+# ages below are measured against a pinned clock (ROTATION_NOW = NOW, the time the fixtures are dated from), so
+# they do not grow while a loaded machine runs the test slowly
+export ROTATION_NOW="$NOW"
 # ── a running worker whose transcript is being written: the executor is waiting on it, not stopped ──
 # the executor polls its workers in one foreground tool call, which records no event and leaves its own
 # transcript alone; a worker / reviewer / research transcript written within --wake seconds answers both WAKEs
@@ -1056,6 +1064,8 @@ open_round 2400
 out=$(CONF="$TMP/open1800.conf" watch); expect_eq "ROTATION_OPEN_WORKER_STALE=1800 in the conf: 40 min open is STALE" "$?" "11"
 expect_has "and the line says over 1800 s" "$out" " s (over 1800 s) since "
 printf '%s\n' "$ROT_SAVED" > "$ROT"
+
+unset ROTATION_NOW
 
 # ── windows: window.sh records them, status derives them from the events, the watchdog reads them ──
 win_round() {
