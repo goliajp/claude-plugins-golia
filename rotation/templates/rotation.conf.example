@@ -61,6 +61,9 @@ ROTATION_CLOSE_RULES=.claude/rotation/close_rules.tsv
 # recover / watchdog: seconds a worker still registered as running may go without its transcript being written
 # before it is `dead?` on the recover page and a WAKE for the watchdog. Kernel default 1200
 ROTATION_WORKER_STALE=1200
+# watchdog: seconds a worker / reviewer / research agent may stay open (agent.start, no agent.end) before STALE;
+# until then the executor is taken as waiting on it in a foreground Agent call. Kernel default 7200
+# ROTATION_OPEN_WORKER_STALE=7200
 # INV-6: no more worktrees at .claude/worktrees/agent-* than agents still open; 0 skips it. Kernel default 1
 # ROTATION_WORKTREE_CHECK=1
 # a silent worker whose transcript ends on an unanswered call matching this Python regexp is `waiting` (a queue for a

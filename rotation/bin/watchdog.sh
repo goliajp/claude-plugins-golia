@@ -41,7 +41,10 @@
 #   STALE          (exit 11)  no sign of life for --stale seconds: the latest of the last event, the
 #                             main tree's HEAD commit, the newest commit in any worktree and the last
 #                             transcript write of a running agent of this round (and never earlier than
-#                             this watchdog's start)
+#                             this watchdog's start). While a worker / reviewer / research agent of this
+#                             round has an agent.start and no agent.end (the executor waits on it in a
+#                             foreground call), not before ROTATION_OPEN_WORKER_STALE (default 7200 s) after
+#                             the oldest one's start; the line then reads `STALE <role> <name> open for …`
 #   QUOTA          (exit 12)  the last quota.hit's reset time has passed and neither an executor event nor a
 #                             manager.resume followed it (the manager's own segments and other manager.*
 #                             events do not count, for WAKE either)
