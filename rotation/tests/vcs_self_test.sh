@@ -11,7 +11,9 @@
 #      and once with ROTATION_VCS=alt and an `alt` that is git underneath:
 #      every answer must be the same, and in the alt run no call may reach
 #      `git` directly (a `git` first on PATH records any that do)
-#   3  the same flows against a real alt repository with the installed alt;
+#   3  the same flows against a real alt repository with the installed alt, and a lane in an alt workspace
+#      (lane_enter's shared-directory link leaves the workspace clean, lane_close writes the main tree's
+#      inbox with the lane's commit count on a first round);
 #      skipped, naming what is missing, while alt lacks a form the kernel uses
 #
 # exit: 0 every case passed (skips included) · 1 otherwise
@@ -215,6 +217,49 @@ else
     dt=$(env ROTATION_PROJECT_DIR="$AR" ROTATION_CONF="$TMP/conf.git" ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/state-real" \
       HARDEV_ROTATIONS_LOG="$TMP/rot-real.jsonl" HARDEV_EVENTS_LOG="$TMP/events-real.jsonl" bash "$KBIN/doctor.sh" 2>&1 | grep -E '^(PASS|FAIL) git ')
     expect_has "real alt: the doctor's tree check" "$dt" '^PASS git '
+
+    # a lane in an alt workspace: lane_enter's shared .dev link, lane_close's inbox and commit count on a
+    # first round (the trigger stubbed: it records no count, as on a lane's first round)
+    AKP="$TMP/akp"; mkdir -p "$AKP/bin"; cp "$KBIN"/*.sh "$KBIN"/*.py "$AKP/bin/"
+    cat > "$AKP/bin/trigger.sh" <<'STUB'
+#!/usr/bin/env bash
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$SCRIPT_DIR/lib.sh"
+autorun_record_event rotation.end trigger=self next=r-2000000000-abcd
+printf '{"rotationId":"r-2000000000-abcd","trigger":"self","project":"alt-lane","commitsInSession":null}\n' >> "$ROTATIONS_LOG"
+echo "rotation triggered (self, stub)"
+STUB
+    # physical paths: lane_enter derives the main tree from alt, which gives the physical path (/private/var on macOS)
+    AL="$(cd "$TMP" && pwd -P)/alt-lane"; AW="$(cd "$TMP" && pwd -P)/alt-lane-ws"
+    mkdir -p "$AL"
+    (cd "$AL" && "$ALT" init >/dev/null 2>&1 && printf '.claude/\n.dev/\n' > .gitignore && echo a > a \
+      && "$ALT" add .gitignore a >/dev/null 2>&1 && "$ALT" commit -m 'chore: seed' >/dev/null 2>&1)
+    abase=$("$ALT" -C "$AL" rev-parse --abbrev-ref HEAD 2>/dev/null)
+    mkdir -p "$AL/.dev"; echo tool > "$AL/.dev/tool.txt"
+    (cd "$AL" && CLAUDE_PLUGIN_ROOT="$AKP" bash "$AKP/bin/init.sh" >/dev/null 2>&1 \
+      && CLAUDE_PLUGIN_ROOT="$AKP" bash "$AKP/bin/init.sh" --lane q >/dev/null 2>&1)
+    printf 'ROTATION_LANE_SHARED_DIRS=.dev\nROTATION_MERGE_FROM=%s\n' "$abase" >> "$AL/.claude/rotation-lanes/q/rotation.conf"
+    printf 'export ROTATION_BASE_BRANCH=lane-q\n' >> "$AL/.claude/rotation-lanes/q/project.sh"
+    printf 'r-1999999999-0003\n' > "$AL/.claude/rotation-state/lanes/q/rotation.current"
+    (cd "$AL" && "$ALT" workspace add lane-q "$AW" >/dev/null 2>&1)
+    (cd "$AW" && for i in 1 2; do echo "$i" > "q$i"; "$ALT" add "q$i" >/dev/null 2>&1; "$ALT" commit -m "feat: lane q $i" >/dev/null 2>&1; done)
+    out=$(cd "$AW" && bash "$AKP/bin/lane_enter.sh" q 2>&1); rc=$?
+    expect_eq "real alt lane: lane_enter in the workspace exit 0" "$rc" 0
+    expect_eq "real alt lane: .dev is linked to the main tree's" "$(readlink "$AW/.dev")" "$AL/.dev"
+    expect_eq "real alt lane: the workspace is clean with the .dev link" "$("$ALT" -C "$AW" status --porcelain 2>&1)" ""
+    (cd "$AW" && bash "$AKP/bin/lane_enter.sh" q >/dev/null 2>&1)
+    expect_eq "real alt lane: /.dev is in .alt/git-import/info/exclude once, after two runs" \
+      "$(grep -cxF /.dev "$AL/.alt/git-import/info/exclude" 2>/dev/null)" 1
+    expect_eq "real alt lane: the main tree stays clean" "$("$ALT" -C "$AL" status --porcelain 2>&1)" ""
+    echo later > "$AL/.dev/later.txt"
+    expect_eq "real alt lane: what the main tree's .dev gains later is seen in the workspace" "$(cat "$AW/.dev/later.txt" 2>/dev/null)" later
+    out=$(cd "$AW" && bash .claude/rotation-lanes/q/lane_close.sh 2>&1); rc=$?
+    expect_eq "real alt lane: lane_close exit 0" "$rc" 0
+    [ "$rc" -eq 0 ] || printf '%s\n' "$out" | tail -15 | sed 's/^/     | /'
+    expect_eq "real alt lane: the inbox is created in the main tree, not in the workspace" \
+      "$([ -f "$AL/.claude/autorun-inbox.md" ] && echo main):$([ -e "$AW/.claude/autorun-inbox.md" ] && echo ws)" "main:"
+    expect_has "real alt lane: the row counts the lane's two commits" "$(cat "$AL/.claude/autorun-inbox.md" 2>/dev/null)" \
+      '^\| [0-9-]+ \| lane/q/r-1999999999-0003 ready · 2 commit · gate \?/\?/\? \| \.claude/rotation-lanes/q/handoff\.md \|$'
   fi
 fi
 
