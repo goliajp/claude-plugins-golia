@@ -1039,6 +1039,9 @@ run "$BIN/event.sh" executor.waiting waiting.window=bench >/dev/null; expect_eq 
 
 # executor.waiting waiting.window=<name>: no WAKE and no dead? worker while the window is open
 win_wait() {  # win_wait <window open|closed seconds ago, or "open">
+  # the page prints a transcript's age in whole minutes against the real clock; this far into the suite
+  # NOW can be more than a minute old, so take it afresh for the events and transcripts of this case
+  NOW=$(date +%s)
   win_round
   ev 2900 agent.start "$(agent w5 worker '"id":"ag-w5"')"
   ev 2800 window.open "\"window\":{\"name\":\"bench\",\"host\":\"mini\",\"until\":$((NOW + 3600)),\"untilAt\":\"x\"}"
