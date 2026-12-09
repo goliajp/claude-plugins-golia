@@ -21,6 +21,10 @@
 
 set -u
 
+# the environment the caller handed in, before project.sh and rotation.conf export their values: the --all modes
+# (lane_lib.sh autorun_run_all) start each lane from it, or a lane would inherit the previous lane's exports
+: "${_ROTATION_ENTRY_EXPORTS=$(export -p)}"
+
 ROTATION_KERNEL_VERSION="2.3.2"
 # The rotation.conf format this kernel reads; a conf states it as
 # ROTATION_CONF_KERNEL. Independent of the product version: it rises only
