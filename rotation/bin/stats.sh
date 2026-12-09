@@ -147,7 +147,9 @@ def rounds():
         rid = row.get("rotationId")
         ev = sorted(by_rid.get(rid, []), key=lambda e: e.get("ts") or 0)
         starts = [e["ts"] for e in ev if e.get("kind") == "rotation.start" and isinstance(e.get("ts"), int)]
-        execs = [e for e in ev if e.get("kind") == "agent.start" and (e.get("agent") if isinstance(e.get("agent"), dict) else {}).get("role") == "rotation"]
+        # a start trigger.sh records when a blocked trigger reopens the executor is no new executor
+        execs = [e for e in ev if e.get("kind") == "agent.start" and (e.get("agent") if isinstance(e.get("agent"), dict) else {}).get("role") == "rotation"
+                 and not (e.get("agent") or {}).get("reopened")]
         exec_ids = {(e.get("agent") if isinstance(e.get("agent"), dict) else {}).get("id") for e in execs} - {None}
         resumes = sum(1 for e in ev if e.get("kind") == "manager.resume"
                       and ((e.get("manager") or {}).get("agent") or {}).get("id") in exec_ids)

@@ -34,7 +34,7 @@ One line per event: `{"at","ts","kind","rotationId","head", …}` plus the kind'
 
 | kind | required | written by |
 |---|---|---|
-| `agent.start` / `agent.end` | `agent{name,role,model}`; `id`, `worktree`, `scratch`, `gateLog` when the caller set `ROTATION_AGENT_*`; `end` adds `status` ok/fail/abandoned. A `start … rotation` needs `ROTATION_AGENT_ID` and also carries `managerSession` | `agent_log.sh` |
+| `agent.start` / `agent.end` | `agent{name,role,model}`; `id`, `worktree`, `scratch`, `gateLog` when the caller set `ROTATION_AGENT_*`; `end` adds `status` ok/fail/abandoned. A `start … rotation` needs `ROTATION_AGENT_ID` and also carries `managerSession`. `trigger.sh self` writes one more `start … rotation` when it blocks after the executor's `agent.end`: the same agent and `managerSession`, with `agent.reopened` = `trigger.result FAIL` (the executor keeps working; it is no restart and opens no `rotation.start`) | `agent_log.sh` |
 | `rotation.start` | `mode=subagent`, `rotationAgent`, `agent{name,id}`, `managerSession` — the round's active start | `agent_log.sh start … rotation` |
 | `agent.stop` | `agent{id,…}` — the executor finished a reply | `subagent_stop_hook.sh` |
 | `rotation.end` | `trigger`, `next` (the new id) — written just before the new row | `trigger.sh` |
@@ -61,7 +61,7 @@ One line per event: `{"at","ts","kind","rotationId","head", …}` plus the kind'
 
 One line, present while a round is being managed: `rotation=<rid> executor=<name> id=<agentId> since=<iso> session=<managerSession>` (`rotation=` is empty before the first row exists). Written by `agent_log.sh start … rotation`, left in place by a plain `agent_log.sh end` and by the trigger (the manager is still managing between rounds), removed only by `ROTATION_MANAGER_IDLE=1 agent_log.sh end … rotation` when the manager stops on purpose. While it exists: `FOREIGN-COMMIT` is checked, and a resumed session gets the recovery page printed into its context.
 
-An executor counts as running from its `agent.start` until an `agent.end` of the same name (`agent.stop` from the hook does not end it); the executor records `agent_log.sh end <name> rotation <model>` as its last step before `trigger.sh self`. A registration that is never ended still drops out of "this round" once the trigger has written the next row, which is why `recover.sh` says `IDLE` after a close even when the end was forgotten — but the watchdog and the doctor count it until then.
+An executor counts as running from its `agent.start` until an `agent.end` of the same name (`agent.stop` from the hook does not end it); the executor records `agent_log.sh end <name> rotation <model>` as its last step before `trigger.sh self`, and a blocked trigger registers it as running again (`agent.reopened`). A registration that is never ended still drops out of "this round" once the trigger has written the next row, which is why `recover.sh` says `IDLE` after a close even when the end was forgotten — but the watchdog and the doctor count it until then.
 
 ## Stamps
 
