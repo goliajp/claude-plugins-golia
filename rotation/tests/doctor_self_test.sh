@@ -310,6 +310,38 @@ bash "$K2/bin/gen_agents.sh" >/dev/null
 out=$(env ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="$R/rotation.conf" ROTATION_PROJECT_SH="$R/project.sh" ROTATION_STATE_DIR="$STATE" bash "$K2/bin/doctor.sh" 2>&1); rc=$?
 expect_eq "16 regenerated: exit 0" "$rc" 0
 expect_has "16 regenerated definition carries the new effort" "$(cat "$K2/agents/executor.md")" '^effort: high$'
+# the read-only types: research looks things up on the web too, and no read-only type can write
+expect_has "16 research: its tools, the web lookups included" "$(cat "$KBIN/../agents/research.md")" '^tools: Bash, Read, Grep, Glob, WebSearch, WebFetch$'
+for ty in research reviewer reviewer-plan; do
+  expect_not "16 $ty: no tool that writes" "$(sed -n 's/^tools: //p' "$KBIN/../agents/$ty.md")" '(^|, )(Edit|Write|NotebookEdit|Agent)(,|$)'
+  expect_has "16 $ty: a tools line (not every tool)" "$(cat "$KBIN/../agents/$ty.md")" '^tools: '
+done
+K3="$TMP/kernel3"
+cp -R "$KBIN/.." "$K3"
+cp "$K3/roles.tsv" "$K3/roles.tsv.bak"
+# set_tools <type> <tools>: the tools column of one roles.tsv row of the copy
+set_tools() {
+  python3 -c '
+import sys
+p, ty, tools = sys.argv[1:4]
+rows = open(p).read().split("\n")
+for i, l in enumerate(rows):
+    c = l.split("\t")
+    if c[0] == ty and len(c) == 7:
+        c[3] = tools
+        rows[i] = "\t".join(c)
+open(p, "w").write("\n".join(rows))' "$K3/roles.tsv" "$1" "$2"
+}
+set_tools research Bash,Read,Grep,Glob,WebSearch,WebFetch,Write
+out=$(bash "$K3/bin/gen_agents.sh" 2>&1); rc=$?
+expect_eq "16 research given Write: the generator refuses (exit 2)" "$rc" 2
+expect_has "16 …and names the type and the tool" "$out" 'research has the read-only role research and may not have Write'
+expect_eq "16 …and wrote nothing" "$(cat "$K3/agents/research.md")" "$(cat "$KBIN/../agents/research.md")"
+cp "$K3/roles.tsv.bak" "$K3/roles.tsv"
+set_tools reviewer -
+out=$(bash "$K3/bin/gen_agents.sh" --check 2>&1); rc=$?
+expect_eq "16 reviewer with every tool (-): a table error (exit 2)" "$rc" 2
+expect_has "16 …must list its tools" "$out" 'reviewer has the read-only role reviewer and must list its tools'
 set_key _ ROTATION_AGENT_TYPE_WORKER_MECH mech
 out=$(doctor); rc=$?
 expect_has "16 override without a project definition: WARN" "$out" '^WARN agent\.override worker-mech → mech: no '
