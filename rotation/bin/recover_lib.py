@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# CARVE-OUT: pre-existing god file (1424 lines at 2.4.1), shrinks on every touch
 """What the events, git and the remote probe say about an interrupted rotation.
 
 Two entry points, both read-only:
