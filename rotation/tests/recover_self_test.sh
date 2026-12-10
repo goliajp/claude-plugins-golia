@@ -1422,6 +1422,19 @@ expect_has "agent_log: and says why" "$out" "not the id the Agent call returned"
 rm -rf "$TMP/cfg-b"
 
 
+# ── a worker paused on its own background task: the page prints it ──────
+reset
+ev 3500 rotation.end '"trigger":"self"'
+ev 3000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+ev 2000 agent.start "$(agent w-p worker '"id":"ag-wp"')"
+ev 1500 agent.stop "$(agent w-p worker '"id":"ag-wp","paused":["bg1"]')"
+tr_file "$TMP/cfg-b" sess-A ag-wp 1500
+out=$(run "$BIN/recover.sh" --no-probe 2>&1); rc=$?
+expect_eq "paused worker: recover.sh prints its page" "$rc" "0"
+expect_has "paused worker: the page names the task it waits on" "$out" "it paused to wait on its own background task(s) bg1"
+expect_not "paused worker: no traceback" "$out" "Traceback"
+
+
 echo
 echo "recover_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
