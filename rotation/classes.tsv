@@ -1,0 +1,13 @@
+# step classes and their bounds, kept by the operator; the kernel only reads it. One row per change, never edited in
+# place: a change appends a row with prev=<the id it replaces> and sets the replaced row to superseded. The row in
+# force for a class is the last one whose status is active or canary.
+# A step declared in a class is checked when it closes: any of files / crates / diff_lines / out_of_claim above the
+# row of its declared class → step.misclassified direction=under; all three size features at or below the row of the
+# class below it, on a first try that passed → direction=over. calls / context above the row → signal 5 (overrun).
+# columns: id, class (mech | general | hard), label, status (active | canary | superseded | retired), since,
+#          max_files, max_crates, max_diff_lines, max_out_of_claim, max_calls, max_context (tokens; - = no bound),
+#          review (none | commit: a review.result is needed before the step can pass), basis, prev
+id	class	label	status	since	max_files	max_crates	max_diff_lines	max_out_of_claim	max_calls	max_context	review	basis	prev
+c1	mech	机械	canary	2026-12-10	8	1	150	0	85	215000	none	r8: 7 labelled tasks, 2 with a diff (4 files 53 lines; 8 files 150 lines); max calls 83, max context 210541; crates by definition	-
+c2	general	一般	canary	2026-12-10	16	4	900	0	135	300000	commit	r8: p90 of 31 labelled tasks with a diff (16 files, 4 crates, 909 lines, 133 calls); context p90 of 45 = 301415; out_of_claim has no data	-
+c3	hard	难	canary	2026-12-10	-	-	-	0	265	735000	commit	r8: p90 of 48 labelled tasks (256 calls, 733776 tokens); no size bound: the top class; out_of_claim has no data	-

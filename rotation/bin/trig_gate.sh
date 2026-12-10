@@ -11,26 +11,14 @@
 # project's rotation.conf (loaded by lib.sh); the environment is ignored
 # for them, and trigger.sh writes the effective values into the row.
 #
-# ── 2026-09-07 rewrite ────────────────────────────────────────────────
-# The four gates as shipped in P2.0 all pointed the same way — against
-# rotating *too early* — so in practice only TRIG-1 ever bit, and it had
-# turned into a quota rather than a floor. Measured over the last 60
-# rotations before this rewrite (reconstructed from `prevHead`, since
-# `commitsInSession` was hardcoded null — see lib.sh):
-#
-#   commits/rotation  min 5 · p10 5 · p50 6 · p90 8 · max 9   (0/60 below 5)
-#   wall (min)               p10 95 · p50 125 · p90 221
-#   triggerReason            d: 606 / a: 133 / c: 2 / b: 2    (81.6% = d)
-#
-# Left edge glued to the threshold, nothing below it, nothing far above:
-# the gate had become the target. So each gate now owns a different
-# question:
+# Each gate owns a different question (the measurements and incidents behind
+# each threshold are in docs/history.md):
 #
 #   TRIG-1  the floor      — is there enough work in this session?
 #                            Two measures, because one of them is
-#                            dilutable (2026-09-09, see below).
+#                            dilutable.
 #   TRIG-2  both edges     — too fast to be real / too long to stay sharp
-#                            (and it is the ONLY escape hatch, see below)
+#                            (and it is the only escape hatch)
 #   TRIG-3  the content    — which axis, what closed, what the gate reads
 #   TRIG-4  the wording    — the known procrastination phrasings
 #   TRIG-5  the allocation — is one axis starving the others?
@@ -49,45 +37,6 @@
 #                            Off until rotation.conf sets ROTATION_PREFLIGHT_PER_COMMIT=1.
 #   TRIG-11 the batch      — no run of more than ROTATION_BATCH_MAX commits
 #                            without a gate.end between them. Off at 0.
-#
-# TRIG-6 (2026-09-09) closes the structural hole the other five share:
-# every one of them reads what the handoff *says*. TRIG-3 checks the
-# `gate:` triple for F=0 and never asks whether N is a real number; the
-# lines about the other checks are free text. So "it was not run", "it
-# ran on the previous HEAD" and "last rotation's number got carried
-# forward" are all invisible — and the project's incident log records
-# that class at least five times, including a sweep that stayed dark for
-# five rotations while six pass regressions piled up. The checks now
-# leave committed JSON stamps carrying the sha of the source they
-# measured, and the gate reads those instead.
-#
-# Why N went 5 -> 12: every rotation pays a fixed cost that does not
-# scale with commits (the close checks, ~18 min of machine time, plus
-# writing the handoff and rebuilding context on the far side). At p50
-# (6 commits / 125 min) that machine floor alone is 14.7% of the
-# rotation. Solving wall(N) = 18.4 + N * 17.8 from the measured p50:
-# N=12 gives 232 min (7.9%), N=20 gives 374 min (4.9%). Doubling to 12
-# takes most of the recoverable overhead; going to 20 pushes wall past
-# the observed p90 into a region no rotation has ever been measured in,
-# and drift in exactly that region is the only reason rotations exist.
-#
-# Why TRIG-1 grew a second measure (2026-09-09). Eight rotations under
-# N=12 produced commit counts of 13,13,14,13,13,13,14,13 — eight of eight
-# glued to the threshold. The rotations really did get bigger, but the
-# commit granularity got finer under the gate (median commit size 127 ->
-# 94 lines): a count of commits is dilutable by construction. `closed:`
-# entries are not, or not nearly as much — each one has to name a sha
-# from this session AND say what it closed, in a sentence that has to
-# survive being read. The commit floor stays as the backstop.
-#
-# Why TRIG-2 inverted: with a 12-commit floor, a rotation that spends
-# five hours on one hard problem can be unable to close at all.
-# `trigger.sh manual` is the operator's override and is not a path the
-# agent may take, so the escape has to be mechanical: past the wall cap
-# the commit floor is waived. The same number doubles as "this session
-# is long enough that drift now outweighs amortisation". The floor
-# catches the opposite failure — twelve trivial commits inside half an
-# hour.
 #
 # Usage:
 #   trig_gate.sh
@@ -300,6 +249,10 @@ check_trig1() {
     emit TRIG-1 SKIP "no prior self rotation (cold start)"
     return
   fi
+  if [ -n "$measured" ]; then
+    emit TRIG-1 PASS "commits=$count; $measured — the commit floor and the closed count are not applied"
+    return
+  fi
   local closed_n
   closed_n=$(closed_session_shas | wc -w | tr -d ' ')
   if [ "$waive_trig1" -eq 1 ]; then
@@ -352,6 +305,10 @@ check_trig2() {
     return
   fi
   local mins=$(( wall_sec / 60 ))
+  if [ "$wall_sec" -lt "$TRIG2_MIN_WALL_SEC" ] && [ -n "$measured" ]; then
+    emit TRIG-2 PASS "${WALL_LABEL}=${wall_sec}s (${mins}min) < floor=$(( TRIG2_MIN_WALL_SEC / 60 ))min; $measured — the floor is not applied"
+    return
+  fi
   if [ "$wall_sec" -lt "$TRIG2_MIN_WALL_SEC" ]; then
     if [ "$TRIG2_MODE" = observe ]; then
       emit TRIG-2 OBSERVE "${WALL_LABEL}=${wall_sec}s (${mins}min) < floor=$(( TRIG2_MIN_WALL_SEC / 60 ))min — not enforced (ROTATION_TRIG2_MODE=observe)"
@@ -372,7 +329,8 @@ check_trig2() {
 # Requires three lines inside the trigger section (heading matching
 # ROTATION_TRIGGER_SECTION):
 #   axis:   <one of ROTATION_AXES>[,...]   which axis this rotation served
-#   closed: <sha> <what>                   at least one sha from THIS session's range
+#   closed: <sha> <what>                   at least one sha from THIS session's range (a completed
+#                                          measurement round: or a step.done event id of its round plan)
 #   gate:   <N>/<F>/<S>                    the gate's pass/fail/skip triple, F must be 0
 # The sha requirement is the part that cannot be satisfied by wording:
 # a rotation with nothing to point at cannot name a commit of its own.
@@ -406,22 +364,28 @@ check_trig3() {
 
   # At least one hex token on the closed line must name a commit inside
   # this session's range.
+  # a completed measurement round may name the step.done event ids of its bound round plan instead
   local range shas tok hit=""
+  if [ -n "$measured" ]; then
+    for tok in $(printf '%s\n' "$closed_line" | grep -oE '\b[0-9]{9,11}-[0-9a-f]{8}\b'); do
+      case ",$measured_ids," in *",$tok,"*) hit="$tok"; break ;; esac
+    done
+  fi
   range=$(session_range)
-  shas=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-list "$range" 2>/dev/null)
-  if [ -z "$shas" ]; then
+  [ -n "$hit" ] || shas=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-list "$range" 2>/dev/null)
+  if [ -z "$hit" ] && [ -z "$shas" ]; then
     emit TRIG-3 FAIL "$ROTATION_VCS_KIND rev-list $range returned nothing — cannot verify 'closed:'"
     failed+=(TRIG-3)
     return
   fi
-  for tok in $(printf '%s\n' "$closed_line" | grep -oE '\b[0-9a-f]{7,40}\b'); do
+  [ -n "$hit" ] || for tok in $(printf '%s\n' "$closed_line" | grep -oE '\b[0-9a-f]{7,40}\b'); do
     if printf '%s\n' "$shas" | grep -q "^$tok"; then
       hit="$tok"
       break
     fi
   done
   if [ -z "$hit" ]; then
-    emit TRIG-3 FAIL "no sha on the 'closed:' line belongs to $range"
+    emit TRIG-3 FAIL "no sha on the 'closed:' line belongs to $range${measured:+, and no step.done id of the bound round plan is named}"
     failed+=(TRIG-3)
     return
   fi
@@ -1024,6 +988,15 @@ if [ "${1:-}" = "--commits" ]; then
 fi
 
 resolve_wall
+# a round whose bound round plan is complete (measured_lib.py) may land no commit
+measured="" measured_ids=""
+measured_out=$(ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_WINDOW_LOGS="$(autorun_window_logs)" \
+  python3 "$SCRIPT_DIR/measured_lib.py" "$(autorun_current_rotation_id)" "${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}")
+case "$measured_out" in
+  COMPLETE\ *)
+    read -r _ m_b m_n m_v m_s measured_ids <<<"$measured_out"
+    measured="measurement round: r$m_n of $m_b (version $m_v) complete, $m_s step(s) done or dropped with their readings" ;;
+esac
 check_trig1
 check_trig2
 check_trig3

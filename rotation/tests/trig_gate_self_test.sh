@@ -102,6 +102,13 @@
 #  87  TRIG-11 N=3, one gate after the 1st commit         → exit 1, TRIG-11 FAIL: 5 commits to HEAD with no gate since
 #  88  TRIG-11 N=3, no gate.end at all                   → exit 1, TRIG-11 FAIL: 6 commits
 #  89  TRIG-11 with a non-integer value                   → exit 2
+#  90  a measurement round whose bound round plan is complete, 0 commits → TRIG-1/2 not applied, closed: a step.done id
+#  91  its frozen copy changed after acceptance            → exit 1, TRIG-1 FAIL
+#  92  a done step whose evidence is only a sha             → exit 1, TRIG-1 FAIL
+#  93  no bound round plan, 0 commits                      → exit 1, TRIG-1 FAIL, TRIG-3 FAIL as before
+#  94  a done step whose evidence has no number outside a sha → exit 1, TRIG-1 FAIL
+#  95  every step of the bound plan dropped                → exit 1, TRIG-1 FAIL
+#  96  the plan accepted again after the start, not restarted → exit 1, TRIG-1 FAIL
 #
 # Exit: 0 if all cases behave as expected; 1 otherwise.
 
@@ -885,6 +892,52 @@ mk_events 700 gate.end "$(gt "${T[2]:0:9}")" 300 gate.end "$(gt "$TWIN")"
 out=$(CONF="$TMP/conf-t11.conf" run_gate bash "$GATE" --commits 2>&1); rc=$?
 if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'BATCH OPEN open=0/3'; then ok "88e --commits: a gate on a same-tree twin closes the batch"; else bad "88e same-tree twin" "rc=$rc $out"; fi
 CONF="$TMP/conf-t11-bogus.conf" run_case "89 non-integer ROTATION_BATCH_MAX is a configuration error" 2 'ROTATION_BATCH_MAX must be a non-negative integer'
+
+
+# ── 90-93: a measurement round its bound round plan completed (no commit) ──
+CONF="$TMP/rotation.conf"
+REAL_SHA=$(g rev-parse --short HEAD); mk_stamps
+MB="$REPO/.claude/bundles/main/m1"; mkdir -p "$MB"
+printf '# r1 of m1\n\n## step s1\n- accept: `cat x`\n- expect: 1\n' > "$MB/r1.plan.md"
+MSHA=$(shasum -a 256 "$MB/r1.plan.md" | cut -d' ' -f1)
+cp "$MB/r1.plan.md" "$MB/r1.plan.${MSHA:0:8}.md"; chmod 444 "$MB/r1.plan.${MSHA:0:8}.md"
+mk_measured() {  # mk_measured <step.done evidence>
+  local now; now=$(date +%s)
+  {
+    printf '{"id":"%s-aaaa0001","ts":%d,"kind":"rplan.accept","rotationId":"r-prev","rplan":{"bundle":"m1","n":1,"stage":"final","sha256":"%s","file":".claude/bundles/main/m1/r1.plan.%s.md"}}\n' "$((now-1100))" "$((now-1100))" "$MSHA" "${MSHA:0:8}"
+    printf '{"id":"%s-aaaa0002","ts":%d,"kind":"rplan.start","rotationId":"r-x","rplan":{"bundle":"m1","n":1,"version":"%s","sha256":"%s"}}\n' "$((now-1000))" "$((now-1000))" "${MSHA:0:8}" "$MSHA"
+    printf '{"id":"%s-aaaa0003","ts":%d,"kind":"step.add","rotationId":"r-x","step":{"id":"s1","text":"measure"}}\n' "$((now-900))" "$((now-900))"
+    printf '{"id":"%s-aaaa0004","ts":%d,"kind":"step.done","rotationId":"r-x","step":{"id":"s1","evidence":"%s"}}\n' "$((now-800))" "$((now-800))" "$1"
+  } > "$TMP/events.jsonl"
+  MDONE="$((now-800))-aaaa0004"
+}
+mk_log "$TMP/rot.jsonl" 1200 0
+mk_measured "reading 1 (log /tmp/m.log)"
+mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+run_case "90 measurement round complete, 0 commits, 20 min: TRIG-1 passes" 0 'TRIG-1 PASS commits=0; measurement round: r1 of m1'
+run_case "90b …TRIG-2 does not apply its floor" 0 'TRIG-2 PASS .*the floor is not applied'
+run_case "90c …closed: names the step.done event" 0 "TRIG-3 PASS axis=A closed=$MDONE"
+chmod u+w "$MB/r1.plan.${MSHA:0:8}.md"; echo "- tampered" >> "$MB/r1.plan.${MSHA:0:8}.md"
+run_case "91 the frozen copy no longer has the accepted sha256: TRIG-1 enforces" 1 'TRIG-1 FAIL commits=0'
+cp "$MB/r1.plan.md" "$MB/r1.plan.${MSHA:0:8}.md"
+mk_measured "$(g rev-parse --short HEAD)"
+run_case "92 a done step with no reading (only a sha): not complete" 1 'TRIG-1 FAIL commits=0'
+mk_measured "ok"
+run_case "94 a done step whose evidence has no number (ok): not complete" 1 'TRIG-1 FAIL commits=0'
+mk_measured "commit 105c312"
+run_case "94b a number only inside a sha: not complete" 1 'TRIG-1 FAIL commits=0'
+mk_measured "reading 1 (log /tmp/m.log)"
+sed -i.bak 's/"kind":"step.done","rotationId":"r-x","step":{"id":"s1","evidence":"reading 1 (log \/tmp\/m.log)"}/"kind":"step.drop","rotationId":"r-x","step":{"id":"s1","reason":"not needed"}/' "$TMP/events.jsonl"
+run_case "95 every step dropped: not complete (N1)" 1 'TRIG-1 FAIL commits=0'
+mk_measured "reading 1 (log /tmp/m.log)"
+printf '# r1 of m1\n\n## step s1\n- accept: `cat x`\n- expect: 1\n\n## step s2\n- accept: `cat y`\n- expect: 2\n' > "$MB/r1.plan.v2.md"
+MSHA2=$(shasum -a 256 "$MB/r1.plan.v2.md" | cut -d' ' -f1)
+printf '{"id":"%s-aaaa0005","ts":%d,"kind":"rplan.accept","rotationId":"r-x","rplan":{"bundle":"m1","n":1,"stage":"final","sha256":"%s","file":".claude/bundles/main/m1/r1.plan.v2.md"}}\n' "$(date +%s)" "$(( $(date +%s) - 700 ))" "$MSHA2" >> "$TMP/events.jsonl"
+run_case "96 the plan accepted again after the start, no new start: not complete (S-2)" 1 'TRIG-1 FAIL commits=0'
+: > "$TMP/events.jsonl"
+run_case "93 no bound round plan, 0 commits: TRIG-1 fails as before" 1 'TRIG-1 FAIL commits=0'
+run_case "93b …and TRIG-3 cannot verify closed:" 1 'TRIG-3 FAIL .*rev-list .* returned nothing'
+rm -rf "${REPO:?}/.claude/bundles"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

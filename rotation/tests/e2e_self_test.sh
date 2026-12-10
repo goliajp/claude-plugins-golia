@@ -64,6 +64,9 @@ mkdir -p "$KERNEL"
 cp "$KBIN"/*.sh "$KBIN"/*.py "$KERNEL/"
 printf '#!/bin/bash\necho "CLEAN: reaper stubbed for the self-test"\n' > "$KERNEL/kill_stray_shells.sh"
 chmod +x "$KERNEL"/*.sh "$KERNEL"/*.py
+# the tables the scripts read beside bin/ (roles, tiers, kinds, classes, ladder), and bin/ itself under that name
+cp "$KBIN"/../*.tsv "$TMP/"
+ln -s kernel "$TMP/bin"
 
 # ── one round's fixture ─────────────────────────────────────────────────
 # setup_round <name>: a repository with a substrate crate and three commits on it since the round

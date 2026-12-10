@@ -1,0 +1,93 @@
+# event kinds, kept with the kernel. event.sh checks a kind's required fields by this table; recover_lib.py and
+# watchdog.sh count an event as the executor's activity only when its row says activity=yes. A kind with no row
+# (exact, else the longest `<prefix>.*` row) is written all the same, with a line on stderr, and never counts as
+# activity. An event whose agent.role is manager is never activity, whatever its row says.
+# columns: kind (exact, or <prefix>.* for a family), writer (manager | executor | hook | job), activity (yes | no),
+#          required (space-separated dotted keys that must be present and non-empty; - none), note
+kind	writer	activity	required	note
+agent.start	executor	yes	agent.name	agent_log.sh; role manager marks a manager-side agent (not the executor's activity)
+agent.end	executor	yes	agent.name	agent_log.sh, or the SubagentStop hook
+agent.stop	hook	yes	-	SubagentStop hook: an agent's reply ended
+agent.dispatch	hook	no	-	PreToolUse hook on Agent calls: a record, never activity
+agent.verified	hook	no	-	SubagentStop hook: the dispatch checked
+agent.deviation	hook	no	-	SubagentStop hook: the agent ran off its tier
+agent.unverified	job	no	-	trigger.sh at the close: an allowed dispatch with no check
+permit.issue	executor	no	permit.id permit.type permit.model permit.effort permit.step	one escalated dispatch
+permit.use	hook	no	-	the dispatch hook took a permit
+deviation.reported	job	no	-	watchdog.sh: the deviations it reported
+rotation.start	executor	yes	-	agent_log.sh start of an executor
+rotation.end	job	yes	-	trigger.sh
+trigger.result	job	yes	-	trigger.sh
+executor.waiting	executor	yes	-	what the executor waits on; event.sh checks the alternatives
+executor.*	executor	yes	-	the executor's own notes and markers
+process.start	executor	yes	process.pid	a shell this round started
+process.end	executor	yes	process.pid	-
+process.*	executor	yes	-	-
+quota.hit	executor	yes	quota.resets	-
+quota.*	executor	yes	-	-
+remote.start	job	yes	remote.kind remote.log	remote_run.sh or the adapter
+remote.end	job	yes	-	remote.log, or remote.kind and remote.sha: event.sh checks
+remote.*	job	yes	-	-
+gate.end	job	yes	-	adapter_run.sh gate
+gate.*	job	yes	-	-
+preflight.end	job	yes	-	adapter_run.sh preflight
+close.plan	job	yes	-	close_plan.sh
+close.result	job	yes	-	close segments
+report.saved	executor	yes	-	report_save.sh
+stamp.carried	executor	yes	-	carry_stamp.sh
+stamp.written	job	yes	-	-
+doctor.result	job	yes	-	doctor.sh
+claim.add	executor	yes	-	claim.sh
+claim.drop	executor	yes	-	claim.sh
+window.open	executor	yes	window.name window.until	window.sh
+window.extend	executor	yes	window.name window.until	window.sh
+window.close	executor	yes	window.name	window.sh
+lane.*	executor	yes	-	lane_close.sh / lane_merge.sh
+step.add	executor	yes	step.id	step.sh
+step.start	executor	yes	step.id	step.sh
+step.note	executor	yes	step.id	step.sh
+step.done	executor	yes	step.id	step.sh
+step.drop	executor	yes	step.id	step.sh
+step.plan	executor	yes	-	older executors' step list
+step.try	executor	no	step.id step.try step.attempt	step.sh start / retry: a record of the execution count
+step.fail	executor	no	step.id step.try step.evidence	step.sh fail: an issue the manager handles
+step.replan	manager	no	step.id step.from step.to	step.sh replan: a ruling
+step.features	job	no	step.id step.source	step.sh at done / fail: computed from the commit
+step.misclassified	job	no	step.id step.direction	step.sh at done / fail
+step.reclass	job	no	step.id step.from step.to	step.sh
+arbiter.suggest	job	no	arbiter.key arbiter.action arbiter.step	arbiter.sh
+review.result	executor	no	review.step review.verdict review.reviewer	a reviewer's verdict on a step
+debug.result	executor	no	debug.step debug.cause	rotation:debug's finding
+manager.start	manager	no	-	manager_log.sh
+manager.spawn	manager	no	-	manager_log.sh
+manager.resume	manager	yes	-	the executor continued: counts as its activity
+manager.verify	manager	no	-	manager_log.sh
+manager.stop	manager	no	-	manager_log.sh
+plan.revise	manager	no	plan.text plan.basis	bundle.sh plan revise: the project plan changed
+bundle.open	manager	no	bundle.id bundle.text	bundle.sh open
+bundle.accept	manager	no	bundle.id bundle.sha256	bundle.sh accept: the bundle page frozen by its sha256
+bundle.revise	manager	no	bundle.id bundle.text bundle.basis	bundle.sh revise
+bundle.close	manager	no	bundle.id bundle.result	bundle.sh close: met | unmet
+rplan.accept	manager	no	rplan.bundle rplan.n rplan.sha256 rplan.stage	bundle.sh rplan accept: pre | final
+rplan.start	manager	no	rplan.bundle rplan.n rplan.version	bundle.sh rplan start: binds the round to the plan
+rplan.revise	manager	no	rplan.bundle rplan.n rplan.text rplan.basis	bundle.sh rplan revise
+notice.relayed	manager	no	notice.agent notice.to	the manager passed an agent's completion notice on to the executor that dispatched it
+account.switch	manager	no	account.text	bundle.sh account switch: an account change announced
+worker.*	executor	yes	-	written by executors before 2.6.0
+worktree.*	executor	yes	-	written by executors before 2.6.0
+scratch.*	executor	yes	-	written by executors before 2.6.0
+artifact.*	executor	yes	-	written by executors before 2.6.0
+audit.*	executor	yes	-	written by executors before 2.6.0
+bench.*	executor	yes	-	written by executors before 2.6.0
+harness.note	executor	yes	-	written by executors before 2.6.0
+incident.memory	executor	yes	-	written by executors before 2.6.0
+measurement.corrected	executor	yes	-	written by executors before 2.6.0
+progress.check	executor	yes	-	written by executors before 2.6.0
+review.end	executor	yes	-	written by executors before 2.6.0
+sweep.installed	executor	yes	-	written by executors before 2.6.0
+verification.done	executor	yes	-	written by executors before 2.6.0
+compat.candidate	executor	yes	-	written by executors before 2.6.0
+cleanup.postclose	executor	yes	-	written by executors before 2.6.0
+agent.id	executor	yes	-	written by executors before 2.6.0
+agent.lost	executor	yes	-	written by executors before 2.6.0
+agent.note	executor	yes	-	written by executors before 2.6.0

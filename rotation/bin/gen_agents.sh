@@ -86,7 +86,7 @@ for r in roles:
     seen.add(ty)
     if not ty.replace("-", "").isalnum() or ty != ty.lower():
         die(f"roles.tsv:{r['line']}: type {ty!r} must be [a-z0-9-]")
-    if r["kernel_role"] not in ("rotation", "worker", "reviewer", "research"):
+    if r["kernel_role"] not in ("rotation", "worker", "reviewer", "research", "manager"):
         die(f"roles.tsv:{r['line']}: kernel role {r['kernel_role']!r}")
     if r["claude_md"] not in ("keep", "omit"):
         die(f"roles.tsv:{r['line']}: claude_md {r['claude_md']!r}")

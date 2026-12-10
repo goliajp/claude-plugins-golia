@@ -28,7 +28,7 @@ count() { if [ -f "$1" ]; then grep -c "\"$2\"" "$1" || true; else echo 0; fi; }
 # a copy of the kernel: the error cases break its tables
 KDIR="$TMP/kernel"
 mkdir -p "$KDIR"
-cp -R "$KSRC/bin" "$KSRC/roles.tsv" "$KSRC/tiers.tsv" "$KDIR/"
+cp -R "$KSRC/bin" "$KSRC"/*.tsv "$KDIR/"
 KBIN="$KDIR/bin"
 
 REPO="$TMP/repo"; STATE="$TMP/state"

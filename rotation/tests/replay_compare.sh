@@ -26,7 +26,8 @@
 #
 # Records check: the candidate also runs against the snapshot with one event of each record-only kind the dispatch
 # hooks and the watchdog write (agent.dispatch, agent.verified, agent.deviation, agent.unverified, permit.issue,
-# permit.use, deviation.reported) appended
+# permit.use, deviation.reported), of every other kind the candidate's kinds.tsv counts as no activity (the plan,
+# bundle, round-plan, account, notice and step-14 records) and of one kind with no row appended
 # to every lane's events log at the snapshot time. Its recover.sh and watchdog.sh output must equal the candidate's
 # without them: those events are records, never a sign of the executor's activity.
 #
@@ -140,9 +141,9 @@ PY
 inject_records() {
   rm -rf "${2:?}"
   cp -Rp "$1" "$2"
-  python3 - "$2" "$3" <<'PY'
+  python3 - "$2" "$3" "$CANDIDATE/kinds.tsv" <<'PY'
 import datetime, glob, json, os, sys
-root, now = sys.argv[1], int(sys.argv[2])
+root, now, kinds = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 at = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 for log in [os.path.join(root, "events.jsonl")] + sorted(glob.glob(os.path.join(root, "lanes", "*", "events.jsonl"))):
     if not os.path.isfile(log):
@@ -170,6 +171,22 @@ for log in [os.path.join(root, "events.jsonl")] + sorted(glob.glob(os.path.join(
         {"kind": "permit.use", "permit": {"id": "p-replay", "dispatch": "toolu_replay"}},
         {"kind": "deviation.reported", "reported": {"dispatches": ["toolu_replay"]}},
     ]
+    # every other kind the candidate's kinds.tsv counts as no activity (manager.* aside: the readers act on them),
+    # with its required fields, and one kind with no row
+    have = {r["kind"] for r in rows}
+    for line in (open(kinds, encoding="utf-8") if os.path.isfile(kinds) else []):
+        cols = line.rstrip("\n").split("\t")
+        if line.startswith("#") or len(cols) < 4 or cols[0] == "kind" or cols[2] != "no" or cols[0].endswith(".*") \
+                or cols[0].startswith("manager.") or cols[0] in have:
+            continue
+        r = {"kind": cols[0]}
+        for key in ([] if cols[3] == "-" else cols[3].split()):
+            node, parts = r, key.split(".")
+            for part in parts[:-1]:
+                node = node.setdefault(part, {})
+            node[parts[-1]] = 1 if parts[-1] == "n" else "replay"
+        rows.append(r)
+    rows.append({"kind": "replay.unlisted", "replay": {"x": 1}})
     with open(log, "a", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(dict(base, **r), ensure_ascii=False, separators=(",", ":")) + "\n")

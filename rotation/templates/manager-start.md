@@ -51,6 +51,7 @@ The manager never does substrate work: no commits, no source changes, no builds,
 - The manager itself stops (operator says stop, or the session is being replaced): `bash .claude/rotation/manager_log.sh stop <reason>`; a new session cannot continue the old executor and follows `recover.sh`'s RESPAWN
 - The report's first line is `ROTATION-OPEN`: print it to the operator verbatim; `reason=runner-down` is not restarted automatically; otherwise start a new round from `leftover:`
 - A failed notification that is not 429, or a first line that is not `ROTATION-*`: `SendMessage` "report status"; no answer → steps 1 / 6 / 7 above → new round, `leftover:` filled in
+- A completion notice of an agent you did not dispatch (a worker of the executor whose foreground call Claude Code moved to the background): pass it on, verbatim, to the executor that dispatched it with `SendMessage`, then record `bash .claude/rotation/event.sh notice.relayed notice.agent=<the agent's id> notice.to=<the executor's id>`. A lane's executor is never messaged: for it, record the event with `notice.text=<the notice's result, verbatim>` and nothing more; the watchdog wakes you if it stays waiting.
 - Operator interjections: about the current work → `SendMessage` the text to the executor verbatim; about later → append to `.claude/autorun-inbox.md`; "stop" → forward it and wait for `ROTATION-OPEN reason=operator-stop`
 
 ## Lanes (only in a project that wired one: `.claude/rotation-lanes/<lane>/`)

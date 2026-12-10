@@ -885,13 +885,13 @@ tr_file "$TMP/cfg-a" sess-Z ag-w8 1500
 tr_file "$TMP/cfg-a" sess-A ag-w8 10
 out=$(watch); rc=$?
 expect_eq "the worker's own managerSession is where its transcript is read (sess-Z: dead?)" "$rc" "10"
-# no session anywhere on record: unknown
+# no session anywhere on record: found by the id alone (2.6.0), else unknown
 reset
 ev 3500 rotation.end '"trigger":"self"'
 ev 600 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"')"
 ev 500 agent.start "$(agent w7 worker '"id":"ag-w7"')"
 out=$(run "$BIN/recover.sh" --no-probe)
-expect_has "no managerSession on record: unknown" "$out" "transcript=unknown (no session on record)"
+expect_has "no managerSession on record, no transcript anywhere: unknown" "$out" "transcript=unknown (no transcript found)"
 # an ended worker is not judged
 ev 100 agent.end "$(agent w7 worker '"id":"ag-w7"')"
 expect_not "an ended worker has no transcript state" "$(run "$BIN/recover.sh" --no-probe)" "transcript="

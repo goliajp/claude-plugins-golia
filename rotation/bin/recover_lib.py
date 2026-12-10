@@ -81,6 +81,8 @@ sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; 
 from remote_kill import kill_command  # noqa: E402
 from transcript_lib import config_dirs, final_text, find_transcript, last_turn, open_tool_call  # noqa: E402,F401
 import dispatch_audit  # noqa: E402
+import kinds_lib  # noqa: E402
+from watch_lib import idle_lane, launcher_state, live_processes, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -160,17 +162,19 @@ def is_manager_event(e):
     return is_manager(e) or (k.startswith('manager.') and k != 'manager.resume')
 
 
-# what the dispatch hooks record about agents being started and checked (and the permits they use): records for
-# the reports, never a sign of the executor's activity. Every reader here drops them first, so WAKE, STALE and the
-# page read the same as without them; only DEVIATION, in enforce mode, reads agent.deviation
-RECORD_ONLY_KINDS = ('agent.dispatch', 'agent.verified', 'agent.deviation', 'agent.unverified', 'permit.issue', 'permit.use',
-                     'deviation.reported')
+# records: the kinds kinds.tsv says are no sign of the executor's activity (what the dispatch hooks record, the
+# plan / bundle / rplan / account events the manager writes, the step-14 records) and kinds with no row. Every reader
+# here drops them first, so WAKE, STALE and the page read the same as without them; DEVIATION and the dispatch audit
+# read the records. manager.* kinds stay with the events (the readers need them) and is_manager_event keeps them
+# out of the executor's activity
+def is_record(e):
+    k = e.get('kind') or ''
+    return not k.startswith('manager.') and not kinds_lib.is_activity(k)
 
 
 def split_records(events):
-    """(events without the record-only kinds, the record-only ones)"""
-    return ([e for e in events if e.get('kind') not in RECORD_ONLY_KINDS],
-            [e for e in events if e.get('kind') in RECORD_ONLY_KINDS])
+    """(events without the records, the records)"""
+    return [e for e in events if not is_record(e)], [e for e in events if is_record(e)]
 
 
 def executor_events(events):
@@ -403,7 +407,7 @@ def open_remotes(events, probe):
             r = e.get('remote') or {}
             opened.append({'kind': r.get('kind'), 'sha': r.get('sha'), 'log': r.get('log'), 'marker': r.get('marker'),
                            'host': r.get('host'), 'startedTs': e.get('ts'), 'startedAt': iso(e.get('ts')), 'rotationId': e.get('rotationId'),
-                           'pid': r.get('pid'), 'pidStart': r.get('pidStart'), 'launcher': r.get('launcher')})
+                           'pid': r.get('pid'), 'pidStart': r.get('pidStart'), 'launcher': r.get('launcher'), 'by': r.get('by')})
         elif k in ('remote.end', 'gate.end'):
             r = e.get('remote') or e.get('gate') or {}
             if r.get('log'):
@@ -419,53 +423,6 @@ def open_remotes(events, probe):
         o['orphan'] = o['local'] == 'gone'
         o['cleanup'], o['cleanupNote'] = cleanup_hint(o) if o['orphan'] else (None, None)
     return opened
-
-
-def launcher_state(pid):
-    """the local process that held the job's ssh (remote.launcher): alive / gone / unrecorded; a pid this machine
-    has since given to another process reads as alive, which only ever withholds the orphan mark"""
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
-        return 'unrecorded'
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return 'gone'
-    except PermissionError:
-        return 'alive'
-    return 'alive'
-
-
-def process_started(pid):
-    """the epoch second a local process started, or None when it is gone or not ours to see"""
-    r = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True,
-                       env={**os.environ, 'LC_ALL': 'C'})
-    text = ' '.join(r.stdout.split())
-    if r.returncode != 0 or not text:
-        return None
-    return int(time.mktime(time.strptime(text, '%a %b %d %H:%M:%S %Y')))
-
-
-def live_processes(events):
-    """registered shells (process.start without a later process.end) that are still the process registered: alive,
-    and started no later than their registration, so a pid the system has since handed to another process does not
-    count. The manager's own watchdog registers itself too and is never the executor's"""
-    reg = {}
-    for e in events:
-        proc = e.get('process') if isinstance(e.get('process'), dict) else {}
-        pid = proc.get('pid')
-        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
-            continue
-        if e.get('kind') == 'process.start' and not (proc.get('what') or '').startswith('watchdog'):
-            reg[pid] = {'pid': pid, 'what': proc.get('what') or '', 'ts': e.get('ts') or 0}
-        elif e.get('kind') == 'process.end':
-            reg.pop(pid, None)
-    out = []
-    for p in reg.values():
-        started = process_started(p['pid'])
-        # the shell registers itself after it starts; a second of slack for the clock's rounding
-        if started is not None and started <= p['ts'] + 1:
-            out.append(p)
-    return out
 
 
 def cleanup_hint(job):
@@ -535,11 +492,10 @@ def last_index(events, kind):
 
 def transcript_state(agent, session, now):
     """how long ago the agent's transcript was last written: alive / dead? (ROTATION_WORKER_STALE or more) /
-    unknown (no session or id on record, or no transcript under any config directory)"""
+    unknown (no id on record, or no transcript under any config directory; without a session, found by the id)"""
     aid = agent.get('id')
-    if not session or not aid:
-        why = 'no session on record' if not session else 'no agent id on record'
-        return {'state': 'unknown', 'why': why, 'path': None, 'mtime': None, 'age': None, 'session': session}
+    if not aid:
+        return {'state': 'unknown', 'why': 'no agent id on record', 'path': None, 'mtime': None, 'age': None, 'session': session}
     path = find_transcript(aid, session)
     if not path:
         return {'state': 'unknown', 'why': 'no transcript found', 'path': None, 'mtime': None, 'age': None, 'session': session}
@@ -1050,7 +1006,8 @@ def print_scene(s):
         p('foreign commits: 0')
     p(f"remote jobs with no recorded end: {len(s['remotes'])}")
     for o in s['remotes']:
-        p(f"  kind={o['kind']} sha={o['sha']} log={o['log']} host={o['host'] or '—'} started={o['startedAt']} terminal={o['terminal']}")
+        p(f"  kind={o['kind']} sha={o['sha']} log={o['log']} host={o['host'] or '—'} started={o['startedAt']} terminal={o['terminal']}"
+          + (f" · a worker's job ({o['by']}), the executor waits for it" if o['by'] else ''))
         if o.get('pid') is not None or o['local'] != 'unrecorded':
             p(f"    registered pid={o['pid'] if o.get('pid') is not None else '—'} · local launcher {o['launcher'] or '—'} {o['local']}"
               + (' · orphan?' if o['orphan'] else ''))
@@ -1129,7 +1086,8 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
     """the executor's reply ended (or cannot be seen and it recorded nothing) and nothing of this round that could
     still answer it is running: no registered agent writing its transcript within `stopped` seconds or sitting in an
     unanswered tool call, none the hook ended that writes again, no remote job of the round whose local launcher is
-    alive or unrecorded, no window it waits for still open, and, while the last executor.waiting is not seen to hold,
+    alive or unrecorded (a worker's job, remote.by: alive, for less than 3 × ROTATION_WORKER_STALE), no window it
+    waits for still open, and, while the last executor.waiting is not seen to hold,
     no shell it registered with process.start still running as that process, no remote marker the last executor.waiting
     names still unseen (held_remote), no registered worker whose transcript cannot be found for less than
     3 × ROTATION_WORKER_STALE since its start (running and stopped cannot be told apart), and, when only the hook's
@@ -1160,8 +1118,8 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
         if r['age'] < stopped or (r['openTool'] and r['age'] < WORKER_WAIT_STALE):
             running.append(f"{r['agent']['name']}(written {r['age']} s ago after its hook end)")
     for o in open_remotes([e for e in events if (e.get('ts') or 0) >= rnd['ts']], probe=False):
-        if o['local'] != 'gone':
-            running.append(f"remote {o['kind']}(launcher {o['local']})")
+        if (o['local'] != 'gone' and not o['by']) or worker_remote(o, now, WORKER_WAIT_STALE):
+            running.append(f"remote {o['kind']}(" + (f"worker {o['by']}, launcher alive)" if o['by'] else f"launcher {o['local']})"))
     if w and w['pending'] and w.get('windowOpen'):
         running.append(f"window {w['window']}")
     held = held_remote(w, events, rnd, now)
@@ -1175,7 +1133,7 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
         starts = [e.get('ts') or 0 for e in events if e.get('kind') == 'agent.start'
                   and (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('role') not in ('rotation', 'manager')]
         for d in dispatch_audit.open_dispatches(list(records), rnd['ts']):
-            if d.get('role') == 'rotation' or now - (d.get('ts') or 0) >= WORKER_WAIT_STALE \
+            if d.get('role') in ('rotation', 'manager') or now - (d.get('ts') or 0) >= WORKER_WAIT_STALE \
                     or not dispatch_audit.checkable(d) or dispatch_audit.caller_ended(d, events) \
                     or any(t >= (d.get('ts') or 0) for t in starts):
                 continue
@@ -1330,6 +1288,9 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
         marks.append((f"window {ws['name']} open until {ws['untilAt']}", min(now, ws['until'] if ws['until'] is not None else now)))
     what, last = max(marks, key=lambda m: m[1])
     ref = max(last, floor)
+    idle = None if ex else idle_lane(agents, events, now)
+    if idle and not idle['over']:
+        return None, f"OK {iso(now)} idle: no executor; the manager verified {idle['name']} at {idle['at']} · agent=—"
     if ref and now - ref >= stale:
         # an agent of this round started and not ended: the executor is waiting on it in a foreground call, silent by
         # design; quiet up to OPEN_WORKER_STALE after the oldest one's start, then that one is the line
@@ -1349,7 +1310,9 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
                              f"{iso(a['startedTs'])} with no agent.end; no event and no commit for {now - ref} s "
                              f"(last: {what if last >= floor else 'watchdog start'} at {iso(ref)}) · agent={who}")
         what = what if last >= floor else 'watchdog start'
-        return 'STALE', f"STALE no event and no commit for {now - ref} s (last: {what} at {iso(ref)}) · agent={who}"
+        return 'STALE', (f"STALE no event and no commit for {now - ref} s (last: {what} at {iso(ref)})"
+                         + (f" · idle since the manager verified {idle['name']} at {idle['at']}, {idle['for']} s ago (over "
+                            f"ROTATION_IDLE_LANE_MAX)" if idle else '') + f" · agent={who}")
     turn = executor_turn(ex, events) if ex else None
     return None, (f"OK {iso(now)} last_activity={iso(last) if last else None}" + (f" live_workers={','.join(a['name'] for a in live)}" if live else '')
                   + (f" executor_reply=unseen(id {ex.get('id')})" if turn and turn['state'] == 'unknown' else ''))
