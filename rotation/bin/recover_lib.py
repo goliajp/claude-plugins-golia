@@ -336,16 +336,22 @@ def agents_of(events, round_ts):
     return rows
 
 
+def remote_target(log, host):
+    """(host, path) of a recorded log: `host:path` with no host recorded is a log on that host, unless a local file
+    of that name exists (a relative local log may hold a colon)"""
+    scp = re.fullmatch(r'([A-Za-z0-9._@-]+):(.+)', log or '') if not host else None
+    if scp and not os.path.exists(os.path.join(REPO, log)):
+        return scp.group(1), scp.group(2)
+    return host or None, log
+
+
 def marker_seen(log, marker, host):
     """True / False / None (no probe configured, nothing to look for, or the probe itself failed); a job without
     a host is local, and its log is read here (no log file yet = not seen). a relative local log is the project
     root's, not the working directory's: the watchdog runs wherever the manager started it"""
     if not log or not marker:
         return None
-    # `host:path` with no host recorded is a log on that host, not a local file named so
-    scp = re.fullmatch(r'([A-Za-z0-9._@-]+):(.+)', log) if not host else None
-    if scp:
-        host, log = scp.group(1), scp.group(2)
+    host, log = remote_target(log, host)
     if not host:
         log = os.path.join(REPO, log)
         try:
@@ -1094,22 +1100,22 @@ def print_scene(s):
     p(s['action'])
 
 
-def held_remote(w, events):
+def held_remote(w, events, rnd, now):
     """the remote log the last executor.waiting names, when its marker cannot be checked here (a job on a host, its
     log written `host:path` or with remote.host, and no ROTATION_REMOTE_GREP_CMD, or the command failed) and no
     remote.end / gate.end of that log followed: whether the job still runs is unknown, so the stop is not taken as
-    one"""
+    one. Only a waiting of this round the executor has not moved on from, for up to 3 × ROTATION_WORKER_STALE"""
     remote = (w or {}).get('remote') if isinstance((w or {}).get('remote'), dict) else None
-    if not remote or not remote.get('log') or w.get('satisfied') is True:
+    if not remote or not remote.get('log') or not w.get('pending') or w.get('satisfied') is not None:
         return None
-    if any(e.get('kind') in ('remote.end', 'gate.end') and ((e.get('remote') or e.get('gate') or {}).get('log') == remote['log'])
-           and (e.get('ts') or 0) >= (w.get('ts') or 0) for e in events):
+    if (w.get('ts') or 0) < rnd['ts'] or now - (w.get('ts') or 0) >= WORKER_WAIT_STALE:
         return None
-    seen = w.get('satisfied') if w.get('pending') else marker_seen(remote['log'], remote.get('marker'), remote.get('host'))
-    # a marker looked for and not there is no hold: the job may run on, but whatever waited for it (a registered
-    # poller, say) is judged on its own; only a marker nobody here can look for leaves the stop unknown
-    if seen is not None:
-        return None
+    target = remote_target(remote['log'], remote.get('host'))
+    for e in events:
+        job = e.get('remote') or e.get('gate') if e.get('kind') in ('remote.end', 'gate.end') else None
+        if isinstance(job, dict) and job.get('log') and (e.get('ts') or 0) >= (w.get('ts') or 0) \
+                and remote_target(job['log'], job.get('host')) == target:
+            return None
     return f"remote marker {remote.get('marker')} in {remote['log']} (cannot be checked here)"
 
 
@@ -1152,7 +1158,7 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
             running.append(f"remote {o['kind']}(launcher {o['local']})")
     if w and w['pending'] and w.get('windowOpen'):
         running.append(f"window {w['window']}")
-    held = held_remote(w, events)
+    held = held_remote(w, events, rnd, now)
     if held:
         running.append(held)
     # an executor whose transcript is found and ends its reply has no foreground call open; without that
