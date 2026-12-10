@@ -16,6 +16,15 @@ The page: HEAD and the round's commit count; the main tree's uncommitted files; 
 | `RESPAWN executor leftover=…` | no resumable executor and something is left: `executor:<name>(no-id)` / `(<id>,mismatch)` / `(<id>,no-session)`, `foreign-commits:N`, `worktree:<name>(+N[,dirty=M])`, `remote:<kind>@<sha>(<terminal>)`, a worker still registered, an executor that ended abnormally |
 | `IDLE` | nothing running, nothing left |
 
+### An executor the trigger reopened
+
+The executor records its `agent.end` before `trigger.sh self`; a blocked trigger registers it as running again (`agent.start` with `agent.reopened` = `trigger.result FAIL`) so it can keep shipping. That registration is the kernel's, and the executor records no second `agent.end` for it: when it cannot go on it reports `ROTATION-OPEN reason=… leftover=…` and ends its reply. So the reopened registration ends without one:
+
+- when the executor's transcript, written after the reopening, ends on a finished reply whose first line is `ROTATION-OPEN` (as ended, at the transcript's last write; `recover.sh` then offers it as resumable for 10 minutes after the block, as above);
+- when the manager starts another executor: a `manager.spawn` with another id, or the new executor's `agent.start` or `rotation.start` under another name (as superseded; it drops out of the page).
+
+What the manager does on `ROTATION-OPEN` from a reopened executor: continue the same executor (`SendMessage`, after re-registering it with `agent_log.sh start`, same name and `ROTATION_AGENT_ID`) when `recover.sh` says `RESUME <its id>`; otherwise start a new executor in the same round with the report's `leftover:`, recording `agent_log.sh start` and `manager_log.sh spawn` as usual. It records no `agent.end` for the old one: the kernel ends it, and an `agent.end` of the manager's would be read as the executor's own end of the round. This holds only for a reopened registration. An executor the manager registered itself and gives up on (lost, from another session, stopped without a report) is still ended by the manager, `ROTATION_AGENT_STATUS=abandoned agent_log.sh end <name> rotation <model>`, before the new one starts; until then the watchdog says `MULTI-EXECUTOR`.
+
 `running rotation executors: N` is flagged `MORE THAN ONE` when N > 1; end the stale one with `ROTATION_AGENT_STATUS=abandoned agent_log.sh end …` before anything else.
 
 ### Why RESUME depends on the session
@@ -42,7 +51,7 @@ An agent's transcript is `<config>/projects/<project>/<session>/subagents/agent-
 
 | first word | exit | condition |
 |---|---|---|
-| `MULTI-EXECUTOR` | 15 | more than one rotation executor of this round registered as running (a re-registration under the same name supersedes, it does not count twice) |
+| `MULTI-EXECUTOR` | 15 | more than one rotation executor of this round registered as running (a re-registration under the same name supersedes, it does not count twice; an executor the trigger reopened ends on its `ROTATION-OPEN` report or when another executor is started, see [An executor the trigger reopened](#an-executor-the-trigger-reopened)) |
 | `DEVIATION` | 17 | an `agent.deviation` of this round recorded since the watchdog started (with `--once`, since the round's start): an agent ran on another model or effort than its dispatch expected, or was dispatched as `general-purpose` ([roles.md](roles.md#dispatch-records)). Read only with `ROTATION_DISPATCH_MODE=enforce`; in `observe` (the default) the deviation is recorded and the watchdog says nothing |
 | `QUOTA` | 12 | the last `quota.hit`'s reset time has passed and neither an executor event nor a `manager.resume` followed |
 | `WINDOW-OVERDUE` | 16 | a window this lane opened (`window.sh open`) is still open `--wake` seconds after its `until`, with no extend or close since. A window opened in another lane's log is that lane's to report |
