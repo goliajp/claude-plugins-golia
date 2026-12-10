@@ -82,7 +82,7 @@ from remote_kill import kill_command  # noqa: E402
 from transcript_lib import config_dirs, final_text, find_transcript, last_turn, open_tool_call  # noqa: E402,F401
 import dispatch_audit  # noqa: E402
 import kinds_lib  # noqa: E402
-from watch_lib import idle_lane, launcher_state, live_processes  # noqa: E402,F401
+from watch_lib import idle_lane, launcher_state, live_processes, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -407,7 +407,7 @@ def open_remotes(events, probe):
             r = e.get('remote') or {}
             opened.append({'kind': r.get('kind'), 'sha': r.get('sha'), 'log': r.get('log'), 'marker': r.get('marker'),
                            'host': r.get('host'), 'startedTs': e.get('ts'), 'startedAt': iso(e.get('ts')), 'rotationId': e.get('rotationId'),
-                           'pid': r.get('pid'), 'pidStart': r.get('pidStart'), 'launcher': r.get('launcher')})
+                           'pid': r.get('pid'), 'pidStart': r.get('pidStart'), 'launcher': r.get('launcher'), 'by': r.get('by')})
         elif k in ('remote.end', 'gate.end'):
             r = e.get('remote') or e.get('gate') or {}
             if r.get('log'):
@@ -420,7 +420,7 @@ def open_remotes(events, probe):
         o['terminal'] = {True: 'seen', False: 'not-seen', None: 'unknown'}[seen]
         o['collect'] = collect_commands(o) if seen else []
         o['local'] = launcher_state(o['launcher'])
-        o['orphan'] = o['local'] == 'gone'
+        o['orphan'] = o['local'] == 'gone' and not o['by']
         o['cleanup'], o['cleanupNote'] = cleanup_hint(o) if o['orphan'] else (None, None)
     return opened
 
@@ -1002,7 +1002,8 @@ def print_scene(s):
         p('foreign commits: 0')
     p(f"remote jobs with no recorded end: {len(s['remotes'])}")
     for o in s['remotes']:
-        p(f"  kind={o['kind']} sha={o['sha']} log={o['log']} host={o['host'] or '—'} started={o['startedAt']} terminal={o['terminal']}")
+        p(f"  kind={o['kind']} sha={o['sha']} log={o['log']} host={o['host'] or '—'} started={o['startedAt']} terminal={o['terminal']}"
+          + (f" · left by worker {o['by']}: the executor waits for it" if o['by'] else ''))
         if o.get('pid') is not None or o['local'] != 'unrecorded':
             p(f"    registered pid={o['pid'] if o.get('pid') is not None else '—'} · local launcher {o['launcher'] or '—'} {o['local']}"
               + (' · orphan?' if o['orphan'] else ''))
@@ -1081,7 +1082,7 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
     """the executor's reply ended (or cannot be seen and it recorded nothing) and nothing of this round that could
     still answer it is running: no registered agent writing its transcript within `stopped` seconds or sitting in an
     unanswered tool call, none the hook ended that writes again, no remote job of the round whose local launcher is
-    alive or unrecorded, no window it waits for still open, and, while the last executor.waiting is not seen to hold,
+    alive or unrecorded or that a worker left (remote.by) for less than 3 × ROTATION_WORKER_STALE, no window it waits for still open, and, while the last executor.waiting is not seen to hold,
     no shell it registered with process.start still running as that process, no remote marker the last executor.waiting
     names still unseen (held_remote), no registered worker whose transcript cannot be found for less than
     3 × ROTATION_WORKER_STALE since its start (running and stopped cannot be told apart), and, when only the hook's
@@ -1112,8 +1113,8 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
         if r['age'] < stopped or (r['openTool'] and r['age'] < WORKER_WAIT_STALE):
             running.append(f"{r['agent']['name']}(written {r['age']} s ago after its hook end)")
     for o in open_remotes([e for e in events if (e.get('ts') or 0) >= rnd['ts']], probe=False):
-        if o['local'] != 'gone':
-            running.append(f"remote {o['kind']}(launcher {o['local']})")
+        if o['local'] != 'gone' or worker_remote(o, now, WORKER_WAIT_STALE):
+            running.append(f"remote {o['kind']}(" + (f"left by worker {o['by']})" if o['by'] else f"launcher {o['local']})"))
     if w and w['pending'] and w.get('windowOpen'):
         running.append(f"window {w['window']}")
     held = held_remote(w, events, rnd, now)

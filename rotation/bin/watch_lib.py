@@ -64,3 +64,9 @@ def idle_lane(agents, events):
         return None
     v = [e for e in events if e.get('kind') == 'manager.verify' and (e.get('ts') or 0) >= marks[-1][0]]
     return f"{marks[-1][2]} at {v[-1].get('at')}" if v else None
+
+
+def worker_remote(o, now, bound):
+    """a remote job a worker started and left to the executor (remote.by=<worker>): no local process of the round
+    holds it, so it counts as the round's running job until its remote.end, for at most `bound` seconds"""
+    return bool(o.get('by')) and now - (o.get('startedTs') or 0) < bound

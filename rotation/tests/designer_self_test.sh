@@ -12,6 +12,8 @@
 #             registered without managerSession): alive while its transcript is written, dead? once it stopped
 #   protocol  the executor's texts dispatch every agent in the background; the manager's texts pass a stray
 #             completion notice to the executor and record notice.relayed (text checks only)
+#   remote    a remote job a worker started and left to the executor (remote.by) is the round's running job until its
+#             remote.end, for at most 3 × ROTATION_WORKER_STALE; recover shows it as the worker's, not as an orphan
 #   idle      a lane whose executor ended and whose manager verified it since, with no executor started after, is
 #             idle: no STALE however long it is quiet; without the verify it is still STALE
 #
@@ -154,6 +156,33 @@ ev 90 agent.end "$(agent rotation-2 rotation '"id":"ag-ex2","status":"ok"')"
 out=$(watch --stale 10)
 expect_not "idle: a later executor not verified yet is no idle lane" "$out" "idle:"
 
+# ── a remote job a worker left to the executor ────────────────────────
+DEADPID=$(sh -c 'echo $$')
+left() {  # left <by field or empty> [<job age>]: the executor stopped, a worker started a job, ended, and its launcher is gone
+  fresh
+  ev 4800 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+  ev 4700 agent.start "$(agent w-a worker '"id":"ag-wa"')"
+  ev "${2:-1500}" remote.start "\"remote\":{\"kind\":\"bench\",\"log\":\"~/work/x/bench.log\",\"marker\":\"^DONE\",\"host\":\"u@h\",\"pid\":4242,\"launcher\":$DEADPID$1}"
+  ev 1400 agent.end "$(agent w-a worker '"id":"ag-wa","status":"ok"')"
+  tx ag-ex sess-A 1300
+}
+left ',"by":"w-a"'
+out=$(watch --stale 100000)
+expect_not "worker remote: a job a worker left (remote.by) holds the executor's stop WAKE" "$out" "WAKE executor stopped"
+expect_has "…exit 0" "$out" "rc=0"
+page=$(run bash "$BIN/recover.sh" --no-probe 2>&1)
+expect_has "worker remote: recover names the worker and that the executor waits for it" "$page" "left by worker w-a: the executor waits for it"
+expect_not "…and does not mark it orphan" "$page" "orphan?"
+ev 1350 remote.end '"remote":{"log":"~/work/x/bench.log","status":"ok"}'
+out=$(watch --stale 100000)
+expect_has "worker remote: after its remote.end the executor is woken to collect it" "$out" "WAKE remote.end"
+left ''
+out=$(watch --stale 100000)
+expect_has "worker remote: the same job without remote.by and its launcher gone does not hold" "$out" "WAKE executor stopped"
+left ',"by":"w-a"' 3700
+out=$(watch --stale 100000)
+expect_has "worker remote: held at most 3 × ROTATION_WORKER_STALE (3600 s)" "$out" "WAKE executor stopped"
+
 # ── protocol: background dispatch, the manager relays a stray notice ──
 KDIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 for f in roles/executor.md skills/rotation/SKILL.md docs/roles.md templates/rotation-agent-prompt.md; do
@@ -164,6 +193,11 @@ done
 for f in skills/rotation-manager/SKILL.md docs/roles.md templates/manager-start.md; do
   expect_has "protocol: $f relays a notice and records notice.relayed" "$(cat "$KDIR/$f")" "event.sh notice.relayed notice.agent="
 done
+
+for f in roles/worker.md roles/worker-mech.md; do
+  expect_has "protocol: $f records a remote job it leaves with remote.by" "$(cat "$KDIR/$f")" "remote.by=<your agent name>"
+done
+expect_has "protocol: the executor waits for a job a worker left" "$(cat "$KDIR/roles/executor.md")" "A worker never waits for a long remote job"
 
 echo "designer_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

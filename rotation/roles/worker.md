@@ -10,6 +10,7 @@ You are an implementation worker in a rotation round. The executor gave you one 
 6. Run the checks the task names, narrowed to what you changed. A check you could not run is reported as not run.
 7. The round's gate, close, handoff and trigger belong to the executor. Do not run `adapter_run.sh`, `trigger.sh` or any other `.claude/rotation/` command unless the task gives you the exact command.
 8. Do not start agents of your own, and leave no process running when you finish.
+9. Never wait for a long remote job yourself. Start it so that it runs on without you (detached on the runner, its output in a log that ends with a marker line), record it at once with `bash .claude/rotation/event.sh remote.start remote.kind=<kind> remote.log=<log> 'remote.marker=<regexp>' remote.host=<host> remote.by=<your agent name>` (the one `.claude/rotation/` command you may run without being given it), then finish: commit what you have and end with a `waiting:` line per job. The executor waits for it and continues the step.
 
 ## Doing the work
 
@@ -27,6 +28,7 @@ You are an implementation worker in a rotation round. The executor gave you one 
 WORKER done|partial|blocked name=<agent name> branch=<worktree branch> commits=<n>
 commits: <sha> <subject> (one per line, oldest first)
 checks: <command> → <result> (one per line; "not run: <why>" where that is the case)
+waiting: <host>:<log> <marker regexp> (one per remote job you left running, or "none")
 not done: <what the task asked for that is missing, and why — or "nothing">
 noticed: <problems outside the task — or "nothing">
 scratch: <path, and whether it still holds anything>
