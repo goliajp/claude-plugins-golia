@@ -1,0 +1,18 @@
+# the escalation ladder, read top to bottom by bin/arbiter.sh: the first rung whose trigger holds and whose budget
+# for the step's class is not used up is the suggestion. Budgets count per step and plan version, except replan,
+# which counts per step across plan versions. Triggers are named predicates implemented in arbiter_lib.py.
+# A project overrides budgets in rotation.conf: ROTATION_LADDER_BUDGETS=<action>=<n>[,…] replaces that action's budget
+# for every class. ROTATION_PLAN_MODE=bundles sets escalate=0 and debug=0 (an override still wins), and a debug it
+# suggests there is report-only: execution never moves to the best tier.
+# columns: rung, action, trigger, counts_attempt (does the run it asks for count against the model: yes | no),
+#          tier (same | up1 | best | -), budget_mech, budget_general, budget_hard (- = not counted),
+#          on_exhausted (next = fall to the next rung whose trigger holds | to-manager), note
+rung	action	trigger	counts_attempt	tier	budget_mech	budget_general	budget_hard	on_exhausted	note
+0	pass	clean	-	-	-	-	-	-	no hard signal and every required record present; soft signals are listed, not acted on
+1	launch-chain	launch_deviation | launch_no_evidence	no	same	2	2	2	to-manager	checked before the result is read; a failed run is dispatched again at the expected model and effort, a passed one stands and is left out of the tier statistics
+2	rerun-same	env_fault	no	same	2	2	2	to-manager	reruns the job or the agent the fault hit, nothing else
+3	retry-same	hard_fail	yes	same	1	1	1	next	the failing log or the review points go into the retry's prompt
+4	escalate	hard_fail & tier_below_best	yes	up1	1	1	1	next	issues one permit; skipped when the step already runs at best
+5	debug	hard_fail	yes	best	0	1	1	next	rotation:debug; it records debug.result cause=code|plan|env
+6	replan	debug_says_plan | (hard_fail & class_has_no_debug & rungs_3_4_used)	no	best	1	1	1	to-manager	back to design; the step continues under a new plan version with fresh budgets for rungs 1-5
+7	to-manager	budget_exhausted	-	-	-	-	-	-	step.fail final; the manager decides

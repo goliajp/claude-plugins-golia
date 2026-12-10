@@ -125,7 +125,7 @@ expect_eq "start: rplan.start binds the round and carries the version" "$(last "
 # ── steps, issues, rulings in the bound round ─────────────────────────
 run bash "$BIN/event.sh" step.add step.id=s1 step.class=general "step.text=add x" >/dev/null 2>&1
 run bash "$BIN/event.sh" step.start step.id=s1 step.branch=develop >/dev/null 2>&1
-run bash "$BIN/event.sh" step.fail step.id=s1 "step.evidence=gate log /tmp/g.log" >/dev/null 2>&1
+run bash "$BIN/event.sh" step.fail step.id=s1 step.try=int:1 "step.evidence=gate log /tmp/g.log" >/dev/null 2>&1
 FAIL_ID=$(last "e['id']")
 bs rplan revise b1 1 --basis "the gate log" "move s2 to r2" >/dev/null
 REV_ID=$(last "e['id']")

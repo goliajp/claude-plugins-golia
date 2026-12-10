@@ -79,3 +79,14 @@ rplan	start	bundle.sh	rplan start	no	env	conf	-	BUNDLE N	rplan.start: bind this 
 rplan	revise	bundle.sh	rplan revise	no	env	conf	-	BUNDLE N --basis WHY TEXT...	rplan.revise
 plan	revise	bundle.sh	plan revise	no	env	conf	-	--basis WHY TEXT...	plan.revise
 account	switch	bundle.sh	account switch	no	env	conf	-	TEXT...	account.switch: an announced account change
+step	add	step.sh	add	no	env	conf	-	ID [--class C] [--plan FILE[#SEC]] [--claim GLOB]... [--by WHO] TEXT...	plan a step of the round (step.add)
+step	start	step.sh	start	no	env	conf	-	ID [--branch B --worktree W] [--tier T]	try 1 of a step: its base, branch and worktree (step.start)
+step	retry	step.sh	retry	no	env	conf	-	ID --as ACTION [--branch B --worktree W] [--tier T]	the next try, as a ladder action (step.try)
+step	note	step.sh	note	no	env	conf	-	ID TEXT...	a checkpoint inside a step (step.note)
+step	done	step.sh	done	no	env	conf	-	ID EVIDENCE...	close a step; on a commit, its features (step.done, step.features)
+step	fail	step.sh	fail	no	env	conf	-	ID EVIDENCE... [--final]	a try that did not work (step.fail)
+step	replan	step.sh	replan	no	env	conf	-	ID --plan FILE[#SEC]	the step continues under a new plan version (step.replan)
+step	drop	step.sh	drop	no	env	conf	-	ID REASON...	the step will not be done this round (step.drop)
+step	list	step.sh	list	yes	env	conf	-	[--all]	the round's steps in order
+step	next	step.sh	next	no	env	conf	-		the first step neither done nor dropped
+arbiter	-	arbiter.sh	-	no	env	conf	-	[--step ID]	what each step's last try asks for next, by the ladder (arbiter.suggest)

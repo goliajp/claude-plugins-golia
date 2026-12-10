@@ -63,13 +63,13 @@ rplan.start|"rplan":{"bundle":"b1","n":1,"version":"00"}
 rplan.revise|"rplan":{"bundle":"b1","n":1,"text":"t","basis":"b"}
 account.switch|"account":{"text":"to account 3"}
 notice.relayed|"notice":{"agent":"a1","to":"ag-ex"}
-step.try|"step":{"id":"s1","try":2}
-step.fail|"step":{"id":"s1","evidence":"log"}
+step.try|"step":{"id":"s1","try":2,"attempt":2}
+step.fail|"step":{"id":"s1","try":1,"evidence":"log"}
 step.replan|"step":{"id":"s1","from":"a","to":"b"}
-step.features|"step":{"id":"s1","files":1}
+step.features|"step":{"id":"s1","files":1,"source":"vcs"}
 step.misclassified|"step":{"id":"s1","direction":"under"}
-step.reclass|"step":{"id":"s1","to":"hard"}
-arbiter.suggest|"arbiter":{"key":"k","action":"pass"}
+step.reclass|"step":{"id":"s1","from":"general","to":"hard"}
+arbiter.suggest|"arbiter":{"key":"k","action":"pass","step":"s1"}
 review.result|"review":{"step":"s1","verdict":"pass","reviewer":"rv"}
 debug.result|"debug":{"step":"s1","cause":"code"}
 zz.unlisted|"x":{"y":1}'

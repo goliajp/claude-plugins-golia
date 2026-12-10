@@ -49,13 +49,13 @@ step.note	executor	yes	step.id	step.sh
 step.done	executor	yes	step.id	step.sh
 step.drop	executor	yes	step.id	step.sh
 step.plan	executor	yes	-	older executors' step list
-step.try	executor	no	step.id	step.sh start / retry: a record of the execution count
-step.fail	executor	no	step.id	step.sh fail: an issue the manager handles
-step.replan	manager	no	step.id step.to	step.sh replan: a ruling
-step.features	job	no	step.id	step.sh at done / fail: computed from the commit
-step.misclassified	job	no	step.id	step.sh at done / fail
-step.reclass	job	no	step.id	step.sh
-arbiter.suggest	job	no	arbiter.key arbiter.action	arbiter.sh
+step.try	executor	no	step.id step.try step.attempt	step.sh start / retry: a record of the execution count
+step.fail	executor	no	step.id step.try step.evidence	step.sh fail: an issue the manager handles
+step.replan	manager	no	step.id step.from step.to	step.sh replan: a ruling
+step.features	job	no	step.id step.source	step.sh at done / fail: computed from the commit
+step.misclassified	job	no	step.id step.direction	step.sh at done / fail
+step.reclass	job	no	step.id step.from step.to	step.sh
+arbiter.suggest	job	no	arbiter.key arbiter.action arbiter.step	arbiter.sh
 review.result	executor	no	review.step review.verdict review.reviewer	a reviewer's verdict on a step
 debug.result	executor	no	debug.step debug.cause	rotation:debug's finding
 manager.start	manager	no	-	manager_log.sh
