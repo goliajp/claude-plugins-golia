@@ -19,14 +19,17 @@
 #   written into the event when set (what a restarted session needs to
 #   continue the agent or take over its work):
 #     ROTATION_AGENT_ID        the id the Agent call returned (SendMessage target)
-#                              REQUIRED for `start … rotation`: an executor registered
-#                              without an id cannot be resumed after a restart, and a
-#                              `RESUME name:<x>` line is a dead end in a new session
+#                              REQUIRED for `start` of rotation | worker | reviewer | research: an
+#                              executor registered without an id cannot be resumed after a restart,
+#                              and the watchdog finds an agent's transcript only by its id (without
+#                              one it cannot tell a running worker from a stopped one). Dispatch the
+#                              agent in the background and register it the moment the call returns;
+#                              an agent waited for in a foreground call is registered after it returns
 #     ROTATION_AGENT_WORKTREE  the worker's worktree path
 #     ROTATION_AGENT_SCRATCH   its scratch directory on the runner
 #     ROTATION_AGENT_GATE_LOG  the log of the gate it runs
 #
-# exit: 0 recorded · 2 usage (including a rotation start without ROTATION_AGENT_ID)
+# exit: 0 recorded · 2 usage (including a start without ROTATION_AGENT_ID, manager segments aside)
 
 set -u
 session_id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:+codex:$CODEX_THREAD_ID}}
@@ -70,10 +73,16 @@ if [ "$ROLE" = rotation ] && [ "$PHASE" = start ] && [ -z "${ROTATION_AGENT_ID:-
   echo "agent_log.sh: a rotation executor must be registered with ROTATION_AGENT_ID=<the id the Agent call returned>" >&2
   exit 2
 fi
-# its name is no id: the SubagentStop hook (agent.stop) and the watchdog (its transcript) find the executor only by
+# a worker registered without its id is invisible to the watchdog: no transcript can be found for it, so a worker
+# still running and one that stopped read the same
+if [ "$ROLE" != rotation ] && [ "$ROLE" != manager ] && [ "$PHASE" = start ] && [ -z "${ROTATION_AGENT_ID:-}" ]; then
+  echo "agent_log.sh: a $ROLE must be registered with ROTATION_AGENT_ID=<the id the Agent call returned>: dispatch it in the background (run_in_background) and register it when the call returns; a foreground call returns the id only at the agent's end, so register such an agent after it returns" >&2
+  exit 2
+fi
+# its name is no id: the SubagentStop hook (agent.stop) and the watchdog (its transcript) find the agent only by
 # the id the Agent call returned
-if [ "$ROLE" = rotation ] && [ "$PHASE" = start ] && [ "${ROTATION_AGENT_ID:-}" = "$NAME" ]; then
-  echo "agent_log.sh: ROTATION_AGENT_ID is the executor's name '$NAME', not the id the Agent call returned" >&2
+if [ "$ROLE" != manager ] && [ "$PHASE" = start ] && [ "${ROTATION_AGENT_ID:-}" = "$NAME" ]; then
+  echo "agent_log.sh: ROTATION_AGENT_ID is the agent's name '$NAME', not the id the Agent call returned" >&2
   exit 2
 fi
 

@@ -25,7 +25,8 @@
 # it is printed as `kernel <version>` / `kernel=<version>` by <VERSION>, before comparing.
 #
 # Records check: the candidate also runs against the snapshot with one event of each record-only kind the dispatch
-# hooks write (agent.dispatch, agent.verified, agent.deviation, agent.unverified, permit.issue, permit.use) appended
+# hooks and the watchdog write (agent.dispatch, agent.verified, agent.deviation, agent.unverified, permit.issue,
+# permit.use, deviation.reported) appended
 # to every lane's events log at the snapshot time. Its recover.sh and watchdog.sh output must equal the candidate's
 # without them: those events are records, never a sign of the executor's activity.
 #
@@ -167,6 +168,7 @@ for log in [os.path.join(root, "events.jsonl")] + sorted(glob.glob(os.path.join(
         {"kind": "agent.unverified", "check": dict(check, reason="no transcript path in the payload")},
         {"kind": "permit.issue", "permit": {"id": "p-replay", "type": "worker", "model": "claude-fable-5-2", "effort": "medium"}},
         {"kind": "permit.use", "permit": {"id": "p-replay", "dispatch": "toolu_replay"}},
+        {"kind": "deviation.reported", "reported": {"dispatches": ["toolu_replay"]}},
     ]
     with open(log, "a", encoding="utf-8") as f:
         for r in rows:

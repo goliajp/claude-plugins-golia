@@ -27,6 +27,10 @@
 #                     spawn and resume need manager.agent=raw:{"id":…[,"name":…]}; resume needs
 #                     manager.reason=quota|restart|wake; verify needs manager.checks=raw:{"1":"pass",…}
 #                     and manager.result=pass|fail. manager_log.sh builds these; call it, not this.
+#   permit.issue      permit.id=<[A-Za-z0-9._-]> permit.type=<a type of roles.tsv> permit.model=<full name>
+#                     permit.effort= permit.step=<the step of the dispatch it allows> [permit.attempt=int: permit.tier=]
+#                     — one escalated dispatch of that type and step, in the round it is issued in (the event's
+#                     rotationId). Anyone who can run this script can issue one: who may is not checked yet
 #
 # With ROTATION_LANE unset, a call from inside a lane's tree is refused (autorun_lane_of_cwd: under
 # .claude/lanes/<lane>/, or a worktree on a lane's branch): there the first lane's log is what the links resolve
@@ -50,9 +54,9 @@ fi
 KIND=$1
 shift
 
-pairs=$(python3 - "$KIND" "$@" <<'PY'
+pairs=$(python3 - "$SCRIPT_DIR/../roles.tsv" "$KIND" "$@" <<'PY'
 import json, re, sys
-kind, args = sys.argv[1], sys.argv[2:]
+roles_tsv, kind, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 def fail(msg):
     print(f"event.sh: {msg}", file=sys.stderr)
     raise SystemExit(2)
@@ -125,6 +129,19 @@ if kind.startswith('manager.'):
         fail('manager.resume needs manager.reason=quota|restart|wake')
     if kind == 'manager.verify' and (not isinstance(m.get('checks'), dict) or not m['checks'] or m.get('result') not in ('pass', 'fail')):
         fail('manager.verify needs manager.checks=raw:{"<n>":"pass|fail",…} and manager.result=pass|fail')
+if kind == 'permit.issue':
+    pm = doc.get('permit') if isinstance(doc.get('permit'), dict) else {}
+    missing = [k for k in ('id', 'type', 'model', 'effort', 'step') if not isinstance(pm.get(k), str) or not pm.get(k)]
+    if missing:
+        fail('permit.issue needs ' + ' '.join(f'permit.{k}=' for k in missing))
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', pm['id']):
+        fail(f"permit.id '{pm['id']}' must be letters, digits, '.', '_' or '-'")
+    with open(roles_tsv, encoding='utf-8') as f:
+        types = [l.split('\t')[0] for l in f.read().split('\n')[1:] if l and not l.startswith('#')]
+    if pm['type'] not in types:
+        fail(f"permit.type '{pm['type']}' is not a type of roles.tsv ({', '.join(types)})")
+    if 'attempt' in pm and (not isinstance(pm['attempt'], int) or isinstance(pm['attempt'], bool)):
+        fail('permit.attempt must be int:<n>')
 for k, v in doc.items():
     print(f"{k}=raw:{json.dumps(v, ensure_ascii=False)}")
 PY

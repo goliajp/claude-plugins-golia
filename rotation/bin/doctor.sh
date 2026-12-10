@@ -34,6 +34,8 @@
 #                 (printed only when they differ)
 #   agent.override  each ROTATION_AGENT_TYPE_<TYPE> of the conf names a type of roles.tsv and a definition the
 #                 project has (.claude/agents/<name>.md; a plugin type `x:y` is taken as given; printed only when set)
+#   hook.errors   WARN when rotation-state/hook-errors.log has lines: a dispatch hook failed and let a call through
+#                 (printed only then)
 #   plan.*        onboard_check.sh's steps 3, 5 and 7: plan.queue (the queue table), plan.l4 (the L4 trigger
 #                 predicates, no percentage), plan.handoff (the trigger section's axis: / closed: / gate:); a plan
 #                 file or handoff that does not exist yet is a WARN
@@ -310,6 +312,12 @@ while IFS= read -r ov; do
 done <<OVERRIDES
 $(env | grep '^ROTATION_AGENT_TYPE_[A-Z0-9_]*=' | sort)
 OVERRIDES
+
+# ── hooks that failed and let a call through (rotation-state/hook-errors.log) ──
+# silent while the file is absent or empty
+if [ -s "$HOOK_ERRORS_LOG" ]; then
+  warn hook.errors "$(grep -c . "$HOOK_ERRORS_LOG") line(s) in $HOOK_ERRORS_LOG, last: $(tail -1 "$HOOK_ERRORS_LOG" | tr '\t' ' ') · those calls went through unchecked; fix the cause, then empty the file"
+fi
 
 # ── verdict ─────────────────────────────────────────────────────────────
 result=PASS
