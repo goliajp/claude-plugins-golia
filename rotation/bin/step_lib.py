@@ -323,10 +323,15 @@ def features(log, rid, sid, sha, repo, kdir):
     out = []
     rows = class_rows(kdir)
     cls = st.get('class')
+    # without a branch of its own the step's base..sha also holds whatever else landed on the tree meanwhile:
+    # recorded as a range, never judged against the class
+    feats['range'] = not st.get('branch')
     if cls is None:
         feats['check'] = 'no class'
     elif feats['source'] == 'none':
         feats['check'] = 'no diff'
+    elif feats['range']:
+        feats['check'] = 'range'
     else:
         row = rows.get(cls)
         over = {k: feats[k] for k, col in SIZE if feats.get(k) is not None and bound(row, col) is not None and feats[k] > bound(row, col)}

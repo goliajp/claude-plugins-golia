@@ -25,10 +25,10 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from step_lib import SIZE, TIERS, bound, class_rows, git, read_events, steps, table  # noqa: E402
+from step_lib import SIZE, TIERS, bound, class_rows, git, read_events, steps, table  # noqa: E402,F401
+from evidence_lib import CHECK_REMOTES, check_of, covers, for_step, launch_of, same, window  # noqa: E402,F401
 
 ENV_RC = (64, 75, 124, 255)
-CHECK_REMOTES = ('gate', 'preflight', 'close-segment')
 
 
 def ladder(kdir):
@@ -49,87 +49,6 @@ def budgets(rungs, cls):
             if a.strip() in out and n.strip().isdigit():
                 out[a.strip()] = int(n)
     return out
-
-
-def covers(repo, sha, check_sha):
-    if not sha or not check_sha:
-        return False
-    if sha.startswith(check_sha) or check_sha.startswith(sha):
-        return True
-    return git(repo, 'merge-base', '--is-ancestor', sha, check_sha) is not None
-
-
-def same(a, b):
-    return bool(a and b) and (a.startswith(b) or b.startswith(a))
-
-
-def check_of(events, tr, repo):
-    """the try's check: the latest on its own sha, else the first on a descendant; None when there is none"""
-    done = tr.get('done') or {}
-    sha, since = done.get('sha'), done.get('ts') or tr['ts']
-    found = []
-    for e in events:
-        if (e.get('ts') or 0) < since:
-            continue
-        k = e.get('kind')
-        if k == 'gate.end' and isinstance(e.get('gate'), dict):
-            g = e['gate']
-            res = ('fail', f"gate:fail({g.get('fail')})") if (g.get('fail') or 0) > 0 else ('pass', 'gate:pass')
-            found.append((e, g.get('sha'), res, {'gate': g.get('sha'), 'log': g.get('log')}))
-        elif k == 'preflight.end' and isinstance(e.get('preflight'), dict):
-            p = e['preflight']
-            res = ('fail', 'preflight:FAIL') if p.get('result') == 'FAIL' else ('pass', 'preflight:pass')
-            found.append((e, p.get('sha'), res, {'preflight': p.get('sha')}))
-        elif k == 'remote.end' and isinstance(e.get('remote'), dict) and e['remote'].get('kind') in CHECK_REMOTES:
-            r = e['remote']
-            st = r.get('status')
-            if st == 'fail':
-                res = ('fail', f"remote.end:fail({r.get('rc')})")
-            elif st in ('timeout', 'abandoned'):
-                res = ('env', f"remote.end:{st}({r.get('rc')})")
-            else:
-                continue
-            found.append((e, r.get('sha'), res, {'remote': r.get('log')}))
-    mine = [f for f in found if covers(repo, sha, f[1])]
-    exact = [f for f in mine if same(sha, f[1])]
-    pick = exact[-1] if exact else (mine[0] if mine else None)
-    if pick is None:
-        return None
-    return {'state': pick[2][0], 'reason': pick[2][1], 'evidence': pick[3], 'ts': pick[0].get('ts') or 0}
-
-
-def for_step(events, kind, key, sid, tr):
-    out = [e for e in events if e.get('kind') == kind and isinstance(e.get(key), dict)
-           and e[key].get('step') == sid and e[key].get('try') == tr['try']]
-    return out[-1][key] if out else None
-
-
-def window(events, st, tr):
-    nxt = next((t['ts'] for t in st['tries'] if t['try'] > tr['try']), None)
-    return [e for e in events if (e.get('ts') or 0) >= tr['ts'] and (nxt is None or (e.get('ts') or 0) < nxt)]
-
-
-def launch_of(events, st, tr):
-    """('deviation'|'no-evidence', reason) or (None, evidence of the launch: ok | none | unknown)"""
-    if not any(e.get('kind') == 'agent.dispatch' for e in events):
-        return None, 'unknown'
-    win = window(events, st, tr)
-    mine = [e for e in win if e.get('kind') == 'agent.dispatch' and (e.get('dispatch') or {}).get('step') == st['id']]
-    if not mine:
-        return None, 'none'
-    for e in win:
-        c = e.get('check') if isinstance(e.get('check'), dict) else {}
-        if c.get('step') != st['id']:
-            continue
-        if e.get('kind') == 'agent.deviation':
-            k = (c.get('diff') or ['type'])[0]
-            exp = (c.get('expected') or {}).get(k) if isinstance(c.get('expected'), dict) else None
-            act = (c.get('actual') or {}).get(k) if isinstance(c.get('actual'), dict) else None
-            return 'deviation', f"deviation:{k}(expected {exp}, actual {act})"
-        if e.get('kind') == 'agent.unverified' and 'not in the transcript' in str(c.get('reason') or '') \
-                or e.get('kind') == 'agent.unverified' and 'transcript not found' in str(c.get('reason') or ''):
-            return 'no-evidence', 'no-evidence'
-    return None, 'ok'
 
 
 def used(st, tr, action, rows):
@@ -284,6 +203,15 @@ def verdict_problem(kind, doc, events):
     return None
 
 
+OBSERVE = ' (observe: recorded, no action asked)'
+
+
+def implements(d):
+    """a dispatch that carries out the step (worker, worker-mech, debug), not a review or lookup about it"""
+    t = d.get('type') or str(d.get('subagentType') or '').split(':')[-1]
+    return t in ('worker', 'worker-mech', 'debug')
+
+
 def infer_tries(events, st, rungs):
     """observe mode: a dispatch for the step after a non-pass suggestion on its last try, with no step.try after it,
     opens the next try as that suggestion (inferred)"""
@@ -297,7 +225,7 @@ def infer_tries(events, st, rungs):
         s_ts = max(e.get('ts') or 0 for e in events if e.get('kind') == 'arbiter.suggest'
                    and (e.get('arbiter') or {}).get('key') == sug[-1].get('key'))
         d = next((e for e in events if e.get('kind') == 'agent.dispatch' and (e.get('ts') or 0) > s_ts
-                  and (e.get('dispatch') or {}).get('step') == st['id']), None)
+                  and (e.get('dispatch') or {}).get('step') == st['id'] and implements(e['dispatch'])), None)
         if d is None:
             return
         act = sug[-1]['action']
@@ -370,15 +298,17 @@ def build(ctx, st, tr, events):
 
 
 def unattributed(events, cur, ctx, done):
-    """steps whose last try has no suggestion yet and whose commit the same failing gate covers: no step is blamed"""
+    """steps whose last try has no suggestion yet and whose commit the same failing check (gate, preflight or remote
+    job) covers: no step is blamed"""
     by_gate = {}
     for st in cur:
         tr = st['tries'][-1] if st['tries'] else None
         if not tr or not (tr.get('done') or {}).get('sha') or tr['try'] in done.get(st['id'], set()):
             continue
         chk = check_of(events, tr, ctx['repo'])
-        if chk and chk['state'] == 'fail' and 'gate' in chk['evidence']:
-            by_gate.setdefault(chk['evidence']['gate'], []).append(st['id'])
+        if chk and chk['state'] == 'fail':
+            k = next(iter(chk['evidence']))
+            by_gate.setdefault(f"{k}:{chk['evidence'][k]}", []).append(st['id'])
     return {g: ids for g, ids in by_gate.items() if len(ids) > 1}
 
 
@@ -410,7 +340,7 @@ def run_step(ctx, st, events, prior):
     if s['action'] == 'pass' and tr['try'] == 1 and st.get('class') in ('general', 'hard'):
         lower = ctx['classes'].get({'general': 'mech', 'hard': 'general'}[st['class']])
         f = st['features'].get(1) or {}
-        if f.get('source') == 'vcs' and lower and all(f.get(k) is not None and (bound(lower, col) is None or f[k] <= bound(lower, col))
+        if f.get('source') == 'vcs' and not f.get('range') and lower and all(f.get(k) is not None and (bound(lower, col) is None or f[k] <= bound(lower, col))
                                                      for k, col in SIZE[:3]):
             out.append(('step.misclassified', {'id': st['id'], 'try': 1, 'direction': 'over', 'declared': st['class'],
                                                'observed': lower['class'], 'classifiedBy': st.get('classifiedBy'),
@@ -432,6 +362,9 @@ def run(ctx, only=None):
     os.makedirs(ctx['state'], exist_ok=True)
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
     fcntl.flock(fd, fcntl.LOCK_EX)
+    # observe: every line is a record only, the executor is asked for nothing
+    def say(line):
+        print(line + (OBSERVE if ctx['mode'] == 'observe' else ''))
     try:
         events = read_events(ctx['log'])
         rungs = ctx['ladder']
@@ -448,7 +381,7 @@ def run(ctx, only=None):
             done.setdefault(p.get('step'), set()).add(p.get('try'))
         skip = set()
         for g, ids in unattributed(events, cur, ctx, done).items():
-            print(f"ARBITER unattributed steps={','.join(ids)} gate={g} reason=one failing gate covers steps with no verdict yet")
+            say(f"ARBITER unattributed steps={','.join(ids)} check={g} reason=one failing check covers steps with no verdict yet")
             skip.update(ids)
         for st in cur:
             if st['id'] in skip or st['state'] in ('dropped',):
@@ -457,7 +390,7 @@ def run(ctx, only=None):
             for kind, doc in recs:
                 record(ctx, kind, doc)
             for l in lines:
-                print(l)
+                say(l)
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)

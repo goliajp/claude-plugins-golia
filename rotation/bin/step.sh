@@ -110,7 +110,11 @@ where_kv() {
   fi
   base=""
   [ -z "$BRANCH" ] || base=$(git -C "$PROJECT_DIR" rev-parse --verify -q "$BRANCH^{commit}" 2>/dev/null)
-  [ -n "$base" ] || base=$(git -C "$PROJECT_DIR" rev-parse --verify -q "HEAD^{commit}" 2>/dev/null)
+  # no branch of its own: the lane's head (its base branch in a lane), not the main tree's
+  if [ -z "$base" ]; then
+    base=$(autorun_git_head)
+    [ "$base" = unknown ] && base="" || base=$(git -C "$PROJECT_DIR" rev-parse --verify -q "$base^{commit}" 2>/dev/null)
+  fi
   [ -z "$base" ] || echo "step.base=$base"
   [ -z "$BRANCH" ] || echo "step.branch=$BRANCH"
   [ -z "$WORKTREE" ] || echo "step.worktree=$WORKTREE"

@@ -32,9 +32,11 @@ fresh() {
 }
 ev() { T=$((T + 10)); printf '{"at":"x","ts":%s,"rotationId":"r-one","head":"x",%s}\n' "$T" "$1" >> "$EV"; }
 evnow() { printf '{"at":"x","ts":%s,"rotationId":"r-one","head":"x",%s}\n' "$(( $(date +%s) + $1 ))" "$2" >> "$EV"; }
-envs() { env ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF=/dev/null ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$CASE/state" \
+envs() { env ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="${CONF:-/dev/null}" ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$CASE/state" \
   HARDEV_EVENTS_LOG="$EV" HARDEV_ROTATIONS_LOG="$CASE/rot.jsonl" ROTATION_BASE_BRANCH=develop "$@"; }
 arb() { envs bash "$BIN/arbiter.sh" "$@" 2>&1; }
+# conf <KEY=value>...: a rotation.conf holding them (the arbiter's keys are read from the conf only)
+conf() { local f; f=$(mktemp "$TMP/conf.XXXXXX"); printf '%s\n' "$@" > "$f"; echo "$f"; }
 count() { grep -c "\"kind\":\"$1\"" "$EV" | tr -d ' '; }
 
 # the start every log shares: a general step, try 1 at main, its dispatch and the worker's end
@@ -85,7 +87,7 @@ expect_eq "2f observe: no permit issued" "$(count permit.issue)" 0
 expect_has "2g the event carries wouldPermit toTier best" "$(tail -1 "$EV")" '"toTier":"best"'
 # enforce: the same log issues the permit, its id from the key
 log2 log2e; try_n 2 2 main retry-same bbb222; done_try 2 ccc333; gate ccc333 0; review 2 fail 2
-out=$(ROTATION_ARBITER_MODE=enforce arb)
+out=$(CONF=$(conf ROTATION_ARBITER_MODE=enforce) arb)
 expect_has "2h enforce: the line names the permit" "$out" "permit=p-"
 expect_eq "2i enforce: one permit.issue" "$(count permit.issue)" 1
 # variant: the step already runs at best → debug
@@ -93,13 +95,13 @@ log2 log2b best; try_n 2 2 best retry-same bbb222; done_try 2 ccc333; gate ccc33
 out=$(arb); expect_has "2j at best the escalation is skipped: debug" "$out" "ARBITER debug step=s3 try=2 attempt=2 class=general tier=best rung=5"
 # overrides
 log2 log2o; try_n 2 2 main retry-same bbb222; done_try 2 ccc333; gate ccc333 0; review 2 fail 2
-out=$(ROTATION_LADDER_BUDGETS=escalate=0 arb); expect_has "2k ROTATION_LADDER_BUDGETS=escalate=0: debug instead" "$out" "ARBITER debug step=s3 try=2"
+out=$(CONF=$(conf ROTATION_LADDER_BUDGETS=escalate=0) arb); expect_has "2k ROTATION_LADDER_BUDGETS=escalate=0: debug instead" "$out" "ARBITER debug step=s3 try=2"
 expect_not "2l … and no escalate" "$out" "ARBITER escalate"
 log2 log2u; try_n 2 2 main retry-same bbb222; done_try 2 ccc333; gate ccc333 0; review 2 fail 2
-out=$(ROTATION_PLAN_MODE=bundles arb); expect_has "2m bundles: back to the designer (replan) after the retry" "$out" "ARBITER replan step=s3 try=2 attempt=2 class=general tier=main rung=6"
+out=$(CONF=$(conf ROTATION_PLAN_MODE=bundles) arb); expect_has "2m bundles: back to the designer (replan) after the retry" "$out" "ARBITER replan step=s3 try=2 attempt=2 class=general tier=main rung=6"
 expect_not "2n bundles: never escalate" "$out" "escalate"
 log2 log2v; try_n 2 2 main retry-same bbb222; done_try 2 ccc333; gate ccc333 0; review 2 fail 2
-out=$(ROTATION_PLAN_MODE=bundles ROTATION_LADDER_BUDGETS=debug=1 arb)
+out=$(CONF=$(conf ROTATION_PLAN_MODE=bundles ROTATION_LADDER_BUDGETS=debug=1) arb)
 expect_has "2o bundles with a debug budget: debug, report-only" "$out" "ARBITER debug step=s3 try=2"
 expect_has "2p … the line says report-only" "$out" "report-only"
 expect_has "2q … the event says commit false" "$(tail -1 "$EV")" '"commit":false'
@@ -201,7 +203,7 @@ for s in s1 s2; do ev "\"kind\":\"step.add\",\"step\":{\"id\":\"$s\",\"class\":\
 ev "\"kind\":\"step.done\",\"step\":{\"id\":\"s1\",\"try\":1,\"evidence\":\"$c1\",\"sha\":\"$c1\"}"
 ev "\"kind\":\"step.done\",\"step\":{\"id\":\"s2\",\"try\":1,\"evidence\":\"$c2\",\"sha\":\"$c2\"}"
 ev "\"kind\":\"gate.end\",\"gate\":{\"sha\":\"$c2\",\"pass\":1,\"fail\":1,\"skip\":0}"
-out=$(arb); expect_has "9a a gate covering two open steps: unattributed" "$out" "ARBITER unattributed steps=s1,s2"
+out=$(arb); expect_has "9a a gate covering two open steps: unattributed" "$out" "ARBITER unattributed steps=s1,s2 check=gate:$c2"
 expect_eq "9b … nothing recorded" "$(count arbiter.suggest)" 0
 
 # a final step.fail goes to the manager
@@ -211,7 +213,7 @@ out=$(arb); expect_has "10 step.fail --final → to-manager" "$out" "ARBITER to-
 
 # off mode: nothing
 fresh off; opening; done_try 1 bbb222; gate bbb222 3
-out=$(ROTATION_ARBITER_MODE=off arb); expect_eq "11 ROTATION_ARBITER_MODE=off prints and records nothing" "$out|$(count arbiter.suggest)" "|0"
+out=$(CONF=$(conf ROTATION_ARBITER_MODE=off) arb); expect_eq "11 ROTATION_ARBITER_MODE=off prints and records nothing" "$out|$(count arbiter.suggest)" "|0"
 
 # event.sh holds review.result and debug.result to their fields and their writer
 fresh evsh; opening; done_try 1 bbb222
@@ -229,6 +231,47 @@ expect_eq "12e a dispatched reviewer's review is recorded" "$rc" 0
 expect_has "12f … and the arbiter reads it at once" "$out" "ARBITER retry-same step=s3 try=1"
 out=$(e debug.result debug.step=s3 debug.try=int:1 debug.cause=maybe debug.report=r); expect_eq "12g debug.cause must be code|plan|env" "$?" 2
 out=$(e debug.result debug.step=s3 debug.try=int:1 debug.cause=env debug.report=r); expect_eq "12h a debug.result is recorded" "$?" 0
+
+# observe: every line says it asks for nothing; enforce does not
+log2 obs; out=$(arb)
+expect_has "13a observe: the line ends saying it is a record only" "$out" "rung=3 key=r-one/-/s3/3fa1c2d0/1/retry-same reason=review:fail(3) (observe: recorded, no action asked)"
+log2 obse; out=$(CONF=$(conf ROTATION_ARBITER_MODE=enforce) arb)
+expect_not "13b enforce: no observe suffix" "$out" "(observe:"
+
+# the conf alone sets the arbiter's mode: a shell's ROTATION_ARBITER_MODE=enforce is ignored
+log2 shellenv; try_n 2 2 main retry-same bbb222; done_try 2 ccc333; gate ccc333 0; review 2 fail 2
+out=$(ROTATION_ARBITER_MODE=enforce arb)
+expect_eq "14a a shell's ROTATION_ARBITER_MODE=enforce issues no permit" "$(count permit.issue)" 0
+expect_not "14b … the line names none" "$out" "permit=p-"
+log2 shellplan; try_n 2 2 main retry-same bbb222; done_try 2 ccc333; gate ccc333 0; review 2 fail 2
+out=$(ROTATION_PLAN_MODE=bundles arb)
+expect_has "14c a shell's ROTATION_PLAN_MODE=bundles is ignored: escalate as without it" "$out" "ARBITER escalate step=s3 try=2"
+
+# only a dispatch that carries the step out opens the next try: a reviewer for the step does not
+log2 inferrv
+arb >/dev/null
+evnow 100 '"kind":"agent.dispatch","dispatch":{"id":"r2","step":"s3","attempt":1,"subagentType":"rotation:reviewer","type":"reviewer","expected":{"tier":"main"}}'
+out=$(arb)
+expect_not "15a a reviewer dispatched for the step after the suggestion is no new try" "$out" "try=2"
+expect_has "15b … the suggestion for try 1 stands" "$out" "ARBITER retry-same step=s3 try=1"
+
+# a failing pre-flight over two open steps: nobody is blamed, as for a gate
+fresh unattrpf
+echo d > "$REPO/d.txt"; g add d.txt; g commit -q -m "feat: d"; c3=$(g rev-parse HEAD)
+echo e > "$REPO/e.txt"; g add e.txt; g commit -q -m "feat: e"; c4=$(g rev-parse HEAD)
+for s in s1 s2; do ev "\"kind\":\"step.add\",\"step\":{\"id\":\"$s\",\"class\":\"mech\",\"text\":\"t\"}"; ev "\"kind\":\"step.start\",\"step\":{\"id\":\"$s\",\"base\":\"aaa\"}"; done
+ev "\"kind\":\"step.done\",\"step\":{\"id\":\"s1\",\"try\":1,\"evidence\":\"$c3\",\"sha\":\"$c3\"}"
+ev "\"kind\":\"step.done\",\"step\":{\"id\":\"s2\",\"try\":1,\"evidence\":\"$c4\",\"sha\":\"$c4\"}"
+ev "\"kind\":\"preflight.end\",\"preflight\":{\"sha\":\"$c4\",\"result\":\"FAIL\"}"
+out=$(arb); expect_has "16a a failing pre-flight covering two open steps: unattributed" "$out" "ARBITER unattributed steps=s1,s2 check=preflight:$c4"
+expect_eq "16b … nothing recorded" "$(count arbiter.suggest)" 0
+fresh unattrrm
+for s in s1 s2; do ev "\"kind\":\"step.add\",\"step\":{\"id\":\"$s\",\"class\":\"mech\",\"text\":\"t\"}"; ev "\"kind\":\"step.start\",\"step\":{\"id\":\"$s\",\"base\":\"aaa\"}"; done
+ev "\"kind\":\"step.done\",\"step\":{\"id\":\"s1\",\"try\":1,\"evidence\":\"$c3\",\"sha\":\"$c3\"}"
+ev "\"kind\":\"step.done\",\"step\":{\"id\":\"s2\",\"try\":1,\"evidence\":\"$c4\",\"sha\":\"$c4\"}"
+ev "\"kind\":\"remote.end\",\"remote\":{\"kind\":\"gate\",\"log\":\"/tmp/r.log\",\"sha\":\"$c4\",\"status\":\"fail\",\"rc\":1}"
+out=$(arb); expect_has "16c a failing remote gate job covering two open steps: unattributed" "$out" "ARBITER unattributed steps=s1,s2 check=remote:/tmp/r.log"
+expect_eq "16d … nothing recorded" "$(count arbiter.suggest)" 0
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

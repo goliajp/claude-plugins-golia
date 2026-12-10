@@ -24,7 +24,9 @@ step.sh done s3 <sha>
 - `done <sha>` computes `step.features` from `base..sha`: files, diff lines, crates (the nearest directory holding a
   `Cargo.toml` or `package.json`), files outside the step's claim (or, without one, the lane's claims), and the calls
   and largest context of the agents dispatched for the step. A step larger than its class gets
-  `step.misclassified direction=under`; a small step that passes on its first try gets `direction=over`.
+  `step.misclassified direction=under`; a small step that passes on its first try gets `direction=over`. A step started without a branch of its own measures
+  `base..sha` of the tree, which holds whatever else landed meanwhile: its features say `range: true`, `check: range`,
+  and it is never judged misclassified.
 - `retry <id> --as <action>` opens the next try; `fail <id> <evidence> [--final]` records a try that did not work;
   `replan <id> --plan <file>` moves the step to a new plan version (`step.replan from → to`).
 - `list --all` also lists steps of earlier rounds that are still open.
@@ -44,8 +46,8 @@ step.sh done s3 <sha>
 | 6 | `replan` | `debug.result cause=plan`, or a class without a debug budget after rungs 3 and 4 |
 | 7 | `to-manager` | a budget that sends there is spent, or `step.fail --final` |
 
-A check covers a try when its sha is the try's commit or a descendant of it. When one failing gate covers several
-steps that have no verdict yet, the arbiter prints `ARBITER unattributed` and records nothing: run the steps' checks
+A check covers a try when its sha is the try's commit or a descendant of it. When one failing check (a gate, a pre-flight
+or a remote gate job) covers several steps that have no verdict yet, the arbiter prints `ARBITER unattributed` and records nothing: run the steps' checks
 apart, or record `step.fail` on the step at fault.
 
 Reviews and debug results are events: `event.sh review.result review.step= review.try=int: review.verdict=pass|fail
@@ -58,6 +60,8 @@ asking again prints the recorded line with `duplicate`. A try that once had a fa
 
 ## Settings
 
+These are `rotation.conf` keys, read from that file only: set in a shell they have no effect.
+
 | setting | effect |
 |---|---|
 | `ROTATION_ARBITER_MODE` | `observe` (default): suggest and record; an escalation names `wouldPermit`. `enforce`: an escalation also issues its permit (`permit.issue`). `off`: nothing |
@@ -66,4 +70,5 @@ asking again prints the recorded line with `duplicate`. A try that once had a fa
 | `ROTATION_STEP_CLASS` | `warn` (default) or `require` |
 
 The arbiter runs after `step.sh done|fail`, after every `adapter_run.sh` run (on the steps the run covers), and after
-`review.result` / `debug.result`. Its failure never changes the exit code of the command that called it.
+`review.result` / `debug.result`. Its failure never changes the exit code of the command that called it. In
+`observe` every `ARBITER` line ends with `(observe: recorded, no action asked)`.
