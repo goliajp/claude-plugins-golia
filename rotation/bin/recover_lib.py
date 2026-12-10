@@ -6,7 +6,7 @@ Two entry points, both read-only:
   watch --stale S --wake S --dirty S --floor TS
                                   one watchdog pass: prints `OK` (exit 0) or one reason line
                                   WAKE (10) / STALE (11) / QUOTA (12) / DIRTY (13) / FOREIGN-COMMIT (14) /
-                                  MULTI-EXECUTOR (15) / WINDOW-OVERDUE (16) / DEVIATION (17). --wake is the one wait for both WAKEs on a silent executor:
+                                  MULTI-EXECUTOR (15) / WINDOW-OVERDUE (16) / DEVIATION (17, a second line holds the ids it counts). --wake is the one wait for both WAKEs on a silent executor:
                                   after a satisfied executor.waiting, and after a remote.end of this round with no
                                   executor event since (a manager.resume after it restarts that clock), the
                                   latter only while no executor.waiting is in force and still unmet and no other
@@ -1225,7 +1225,9 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
             exp, act = c.get('expected') or {}, c.get('actual') or {}
             return 'DEVIATION', (f"DEVIATION n={len(devs)} last={c.get('agentId')} type={c.get('subagentType')} diff={','.join(c.get('diff') or []) or '-'} "
                                  f"expected={exp.get('model') or '-'}/{exp.get('effort') or '-'} actual={act.get('model') or '-'}/{act.get('effort') or '-'} "
-                                 f"at {devs[-1].get('at')} · report this line to the operator as is · agent={who}")
+                                 f"at {devs[-1].get('at')} · report this line to the operator as is · agent={who}"
+                                 # second line: the dispatches this line counts, for watchdog.sh's deviation.reported
+                                 + '\n' + json.dumps({'dispatches': [(e.get('check') or {}).get('dispatch') for e in devs]}, separators=(',', ':')))
 
     q = quota_state(events, now)
     if q and q['pending'] and q['due']:
@@ -1362,11 +1364,6 @@ def main(argv):
                              int(opt['--stopped']) if '--stopped' in opt else None)
         print(line)
         return EXIT[reason] if reason else 0
-    if argv[:1] == ['deviations']:
-        _, records = split_records(read_jsonl(EVENTS))
-        devs = unreported_deviations(records, current_round(read_jsonl(ROTATIONS))['ts'])
-        print(json.dumps({'dispatches': [(e.get('check') or {}).get('dispatch') for e in devs]}, separators=(',', ':')))
-        return 0
     if argv[:1] == ['windows']:
         rest = [a for a in argv[1:] if a != '--json']
         if len(rest) > 1:
