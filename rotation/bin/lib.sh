@@ -25,7 +25,7 @@ set -u
 # (lane_lib.sh autorun_run_all) start each lane from it, or a lane would inherit the previous lane's exports
 : "${_ROTATION_ENTRY_EXPORTS=$(export -p)}"
 
-ROTATION_KERNEL_VERSION="2.5.0"
+ROTATION_KERNEL_VERSION="2.5.1"
 # The rotation.conf format this kernel reads; a conf states it as
 # ROTATION_CONF_KERNEL. Independent of the product version: it rises only
 # when an existing key changes meaning incompatibly, never for a release or
