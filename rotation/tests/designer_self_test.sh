@@ -10,6 +10,8 @@
 #             with the id it is recorded; the manager role needs none
 #   by id     a worker registered with its id is found by that id when no session is on record (its executor was
 #             registered without managerSession): alive while its transcript is written, dead? once it stopped
+#   protocol  the executor's texts dispatch every agent in the background; the manager's texts pass a stray
+#             completion notice to the executor and record notice.relayed (text checks only)
 #   idle      a lane whose executor ended and whose manager verified it since, with no executor started after, is
 #             idle: no STALE however long it is quiet; without the verify it is still STALE
 #
@@ -151,6 +153,17 @@ ev 100 agent.start "$(agent rotation-2 rotation '"id":"ag-ex2"'),\"managerSessio
 ev 90 agent.end "$(agent rotation-2 rotation '"id":"ag-ex2","status":"ok"')"
 out=$(watch --stale 10)
 expect_not "idle: a later executor not verified yet is no idle lane" "$out" "idle:"
+
+# ── protocol: background dispatch, the manager relays a stray notice ──
+KDIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+for f in roles/executor.md skills/rotation/SKILL.md docs/roles.md templates/rotation-agent-prompt.md; do
+  t=$(cat "$KDIR/$f")
+  expect_not "protocol: $f no longer says workers run in the foreground" "$t" "run in the foreground, never with"
+  expect_has "protocol: $f dispatches with run_in_background" "$t" "run_in_background: true"
+done
+for f in skills/rotation-manager/SKILL.md docs/roles.md templates/manager-start.md; do
+  expect_has "protocol: $f relays a notice and records notice.relayed" "$(cat "$KDIR/$f")" "event.sh notice.relayed notice.agent="
+done
 
 echo "designer_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
