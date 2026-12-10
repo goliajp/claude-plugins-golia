@@ -48,6 +48,12 @@ def open_dispatches(events, since):
             and e["dispatch"].get("decision") == "allow" and e["dispatch"].get("id") not in done]
 
 
+def checkable(d):
+    """whether the SubagentStop hook will ever answer this dispatch: a type of roles.tsv (the kernel's or the
+    project's) or general-purpose; any other type (Explore, Plan, …) gets no check event"""
+    return d.get("type") is not None or d.get("subagentType") == "general-purpose"
+
+
 def caller_ended(d, events):
     """the agent that made the call has an agent.end after it, or the manager session that made it was followed by a
     manager.stop or by another manager session"""

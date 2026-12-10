@@ -1120,8 +1120,9 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
     alive or unrecorded, no window it waits for still open, and, while the last executor.waiting is not seen to hold,
     no shell it registered with process.start still running as that process, no remote marker the last executor.waiting
     names still unseen (held_remote), no registered worker whose transcript cannot be found for less than
-    3 × ROTATION_WORKER_STALE since its start (running and stopped cannot be told apart), no allowed dispatch of this
-    round that no check answers yet for less than that (an agent waited for in a foreground call is registered only
+    3 × ROTATION_WORKER_STALE since its start (running and stopped cannot be told apart), and, when only the hook's
+    agent.stop shows the reply's end, no allowed dispatch of this round that a check will answer and has not yet,
+    by a caller still running, for less than that (an agent waited for in a foreground call is registered only
     when the call returns). returns None, or the WAKE facts once `stopped` seconds passed since the later of the end
     of its reply and the round's last executor event"""
     turn = executor_turn(ex, events)
@@ -1154,8 +1155,18 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
     held = held_remote(w, events)
     if held:
         running.append(held)
-    for d in dispatch_audit.open_dispatches(list(records), rnd['ts']):
-        if d.get('role') != 'rotation' and now - (d.get('ts') or 0) < WORKER_WAIT_STALE:
+    # an executor whose transcript is found and ends its reply has no foreground call open; without that
+    # transcript (seen only by the hook's agent.stop) its dispatch with no check yet may be one, unless no check
+    # will ever come (a type the kernel does not know), its caller has ended, or an agent was registered after it
+    # (registration follows the call's return)
+    if turn['how'] == 'agent.stop':
+        starts = [e.get('ts') or 0 for e in events if e.get('kind') == 'agent.start'
+                  and (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('role') not in ('rotation', 'manager')]
+        for d in dispatch_audit.open_dispatches(list(records), rnd['ts']):
+            if d.get('role') == 'rotation' or now - (d.get('ts') or 0) >= WORKER_WAIT_STALE \
+                    or not dispatch_audit.checkable(d) or dispatch_audit.caller_ended(d, events) \
+                    or any(t >= (d.get('ts') or 0) for t in starts):
+                continue
             running.append(f"dispatch {d.get('subagentType')} {d.get('toolUseId') or d.get('id')} (no check yet)")
     # a registered shell still running while the waiting it serves is not seen to hold: the executor's bounded
     # local poll (a CI wait), whose end will notify it

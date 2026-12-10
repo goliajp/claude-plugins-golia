@@ -22,6 +22,7 @@
 # that line is the only sign the call went through unchecked.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+_ROTATION_MAIN_TREE=1
 . "$SCRIPT_DIR/lib.sh"
 input=$(cat)
 [ -d "$PROJECT_ROTATION_DIR" ] || exit 0

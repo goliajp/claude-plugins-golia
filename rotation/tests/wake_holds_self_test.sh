@@ -12,8 +12,8 @@
 #             no transcript anywhere holds the stop WAKE for 3 × ROTATION_WORKER_STALE after its start, then the
 #             WAKE says the state cannot be seen; a worker whose transcript stopped is still `dead?`
 #   dispatch  an allowed dispatch no check answers yet (a foreground agent, registered only when its call returns)
-#             holds the stop WAKE; once checked it does not
-#   agent_log a worker, reviewer or research agent is refused without ROTATION_AGENT_ID
+#             holds the stop WAKE while the executor's reply is seen only through the hook; once checked it does not
+#   agent_log a worker, reviewer or research agent without ROTATION_AGENT_ID is warned about
 #   deviation in enforce mode DEVIATION reports the round's deviations not reported yet, also those from before the
 #             watchdog started, once: the watchdog records deviation.reported
 #   unverified an allowed dispatch with no check whose caller ended is listed by recover.sh, and recorded as
@@ -176,8 +176,11 @@ out=$(watch --stale 100000); rc=$?
 expect_has "a transcript that stopped 1300 s ago: dead?" "$rc $out" "10 WAKE dead? worker(s) w-f(ag-wf,13"
 
 # ── dispatch: a foreground agent not registered yet ─────────────────────
+# the executor's reply seen only through the hook (no transcript): its open call cannot be seen either
 fresh
-ev 300 agent.dispatch '"dispatch":{"id":"tu-f","toolUseId":"tu-f","decision":"allow","subagentType":"rotation:worker","role":"worker","background":false,"caller":{"agentId":"ag-ex"}}'
+rm -rf "${TMP:?}/cfg"
+ev 400 agent.stop "$(agent rotation-1 rotation '"id":"ag-ex"')"
+ev 300 agent.dispatch '"dispatch":{"id":"tu-f","toolUseId":"tu-f","decision":"allow","subagentType":"rotation:worker","type":"worker","role":"worker","background":false,"caller":{"agentId":"ag-ex"}}'
 out=$(watch --stale 100000); rc=$?
 expect_eq "an allowed dispatch with no check yet and no agent.start: no WAKE" "$rc" "0"
 ev 200 agent.verified '"check":{"dispatch":"tu-f","agentId":"ag-ff"}'

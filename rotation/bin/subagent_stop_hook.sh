@@ -24,6 +24,7 @@
 # (doctor.sh reports it).
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+_ROTATION_MAIN_TREE=1
 . "$SCRIPT_DIR/lib.sh"
 input=$(cat)
 # an agent registered by a lane's executor is in that lane's events: the main
