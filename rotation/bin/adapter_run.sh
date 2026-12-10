@@ -22,6 +22,9 @@
 #   close-segment  <head> <segment> ...   events remote.start remote.end
 #   bench          <sha> [segments] ...   events remote.start remote.end
 #
+# After the run, arbiter.sh judges the round's steps whose commit the run covers (its lines on stderr, prefixed
+# `arbiter: `); 64, 75, 124 and 255 are read as the environment's failure, not the step's.
+#
 # exit: the command's exit code · 2 usage, command not registered or not a file · 64 exit 0 without the record
 
 set -u
@@ -54,7 +57,11 @@ OUT=$(mktemp)
 trap 'rm -f "$OUT"' EXIT
 bash "$CMD" "$@" | tee "$OUT"
 rc=${PIPESTATUS[0]}
-[ "$rc" -eq 0 ] || exit "$rc"
+# the arbiter reads the run's events for the steps whose commit it covers; its line goes to stderr and it never
+# changes this script's exit code
+case "$WHAT" in preflight) ARB_SHA=$(autorun_git_head) ;; *) ARB_SHA=${1:-} ;; esac
+arbiter() { bash "$SCRIPT_DIR/arbiter.sh" --after "$WHAT" --rc "$1" ${ARB_SHA:+--sha "$ARB_SHA"} 2>&1 | sed 's/^/arbiter: /' >&2 || true; }
+[ "$rc" -eq 0 ] || { arbiter "$rc"; exit "$rc"; }
 
 missing=()
 if [ -n "$LINE" ] && ! grep -qE -- "$LINE" "$OUT"; then
@@ -67,6 +74,7 @@ for kind in $KINDS; do
 done
 if [ "${#missing[@]}" -gt 0 ]; then
   echo "adapter_run: $WHAT ($VAR) exited 0 without its record: ${missing[*]} — the kernel cannot credit this run" >&2
+  arbiter 64
   exit 64
 fi
 # what the round's commits have got so far (TRIG-10 / TRIG-11), said at the commit and not at the close;
@@ -74,4 +82,5 @@ fi
 case "$WHAT" in
   gate|preflight) bash "$SCRIPT_DIR/trig_gate.sh" --commits 2>&1 | sed 's/^/batch-check: /' >&2 ;;
 esac
+arbiter 0
 exit 0

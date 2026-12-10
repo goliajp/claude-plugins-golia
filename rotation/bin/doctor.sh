@@ -36,6 +36,10 @@
 #                 project has (.claude/agents/<name>.md; a plugin type `x:y` is taken as given; printed only when set)
 #   hook.errors   WARN when rotation-state/hook-errors.log has lines: a dispatch hook failed and let a call through
 #                 (printed only then)
+#   state.stale   WARN for each written control page (.claude/bundles/**/*.state.md, hardev state --write) whose body
+#                 differs from a recomputation from the events (printed only then)
+#   rplan.drift   WARN when the working file of the round plan this lane is bound to (rplan.start) changed after the
+#                 start with no acceptance since: the round must work from the frozen copy (printed only then)
 #   plan.*        onboard_check.sh's steps 3, 5 and 7: plan.queue (the queue table), plan.l4 (the L4 trigger
 #                 predicates, no percentage), plan.handoff (the trigger section's axis: / closed: / gate:); a plan
 #                 file or handoff that does not exist yet is a WARN
@@ -317,6 +321,26 @@ OVERRIDES
 # silent while the file is absent or empty
 if [ -s "$HOOK_ERRORS_LOG" ]; then
   warn hook.errors "$(grep -c . "$HOOK_ERRORS_LOG") line(s) in $HOOK_ERRORS_LOG, last: $(tail -1 "$HOOK_ERRORS_LOG" | tr '\t' ' ') · those calls went through unchecked; fix the cause, then empty the file"
+fi
+
+# ── written control pages (hardev state --write) that no longer match the events ──
+# silent while there is no .claude/bundles directory or every page matches
+if [ -d "$CLAUDE_DIR/bundles" ]; then
+  while IFS=$'\t' read -r page why; do
+    [ -n "$page" ] && warn state.stale "$page $why · regenerate it: hardev state … --write"
+  done <<EOF
+$(ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" ROTATION_WINDOW_LOGS="$(autorun_window_logs)" \
+  ROTATION_REPO="${ROTATION_REPO:-$PROJECT_DIR}" python3 "$SCRIPT_DIR/state_lib.py" stale)
+EOF
+fi
+
+if [ -d "$CLAUDE_DIR/bundles" ]; then
+  while IFS= read -r line; do
+    [ -n "$line" ] && warn rplan.drift "$line"
+  done <<EOF
+$(ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" ROTATION_WINDOW_LOGS="$(autorun_window_logs)" \
+  ROTATION_REPO="${ROTATION_REPO:-$PROJECT_DIR}" python3 "$SCRIPT_DIR/state_lib.py" drift)
+EOF
 fi
 
 # ── verdict ─────────────────────────────────────────────────────────────

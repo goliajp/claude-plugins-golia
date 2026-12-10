@@ -20,9 +20,12 @@ mkdir -p "$REPO"; g init -q -b develop; echo a > "$REPO/a.txt"; g add a.txt; g c
 : > "$EV"
 printf '{"rotationId":"r-one","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$(date +%s)" "$(g rev-parse --short HEAD)" > "$ROT"
 step() {
-  ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF=/dev/null ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/state" \
-    HARDEV_EVENTS_LOG="$EV" HARDEV_ROTATIONS_LOG="$ROT" ROTATION_BASE_BRANCH=develop bash "$BIN/step.sh" "$@"
+  ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="${CONF:-/dev/null}" ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/state" \
+    HARDEV_EVENTS_LOG="$EV" HARDEV_ROTATIONS_LOG="$ROT" ROTATION_BASE_BRANCH="${BASEB:-develop}" bash "$BIN/step.sh" "$@"
 }
+
+# conf <KEY=value>...: a rotation.conf holding them (ROTATION_STEP_CLASS is read from the conf only)
+conf() { local f; f=$(mktemp "$TMP/conf.XXXXXX"); printf '%s\n' "$@" > "$f"; echo "$f"; }
 
 out=$(step next 2>&1); expect_eq "1 next with nothing planned exits 1" "$?" 1
 step add s1 merge the lane tag >/dev/null; step add s2 clear the two red cells >/dev/null; step add s3 close bench >/dev/null
@@ -51,6 +54,87 @@ printf '{"at":"x","ts":%s,"kind":"trigger.result","rotationId":"r-two","head":"x
 printf '{"rotationId":"r-two","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$(date +%s)" "$(g rev-parse --short HEAD)" >> "$ROT"
 out=$(step list); expect_has "16 the next round has its own list" "$out" "0 planned"
 out=$(step add 'bad id' x 2>&1); expect_eq "17 an id with a space is refused" "$?" 2
+
+# step 14: class, plan version per section, claim, try and branch, retry, fail, replan, features, list --all
+printf '{"at":"x","ts":%s,"kind":"trigger.result","rotationId":"r-three","head":"x"}\n' "$(date +%s)" >> "$EV"
+printf '{"rotationId":"r-three","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$(date +%s)" "$(g rev-parse --short HEAD)" >> "$ROT"
+cd "$TMP" || exit 1
+last() { grep "\"kind\":\"$1\"" "$EV" | tail -1; }
+out=$(step add c1 --class bogus x 2>&1); expect_eq "18 --class outside mech|general|hard is refused" "$?" 2
+out=$(CONF=$(conf ROTATION_STEP_CLASS=require) step add c1 text 2>&1); expect_eq "19 ROTATION_STEP_CLASS=require refuses a step without class" "$?" 2
+out=$(ROTATION_STEP_CLASS=require step add cz text 2>&1); expect_eq "19b … set in the shell instead of the conf it has no effect" "$?" 0
+out=$(step add c0 old style text 2>&1); expect_has "20 without a class: warned" "$out" "has no class"
+expect_has "21 … and recorded as class null" "$(last step.add)" '"class":null'
+PLANF="$TMP/r1.plan.md"
+printf '# r1\n## step c1\nchange the parser\n## step c2\nrename\n' > "$PLANF"
+step add c1 --class general --plan "$PLANF" --claim 'src/**' --claim 'b.txt' --by manager change the parser >/dev/null 2>&1
+a=$(last step.add)
+expect_has "22 class recorded" "$a" '"class":"general"'
+expect_has "23 claims recorded as a list" "$a" '"claim":["src/**","b.txt"]'
+expect_has "24 plan version from its section" "$a" '"planScope":"section"'
+v1=$(printf '%s' "$a" | sed 's/.*"planVersion":"\([0-9a-f]*\)".*/\1/')
+printf '# r1\n## step c1\nchange the parser\n## step c2\nrename everything\n' > "$PLANF"
+step add c2 --class mech --plan "$PLANF#c1" x >/dev/null 2>&1
+v2=$(last step.add | sed 's/.*"planVersion":"\([0-9a-f]*\)".*/\1/')
+expect_eq "25 editing another step's section keeps this one's version" "$v2" "$v1"
+step add c3 --class mech --plan "$TMP/r1.plan.md#nosuch" x >/dev/null 2>&1
+expect_has "26 no such section: the whole file's version" "$(last step.add)" '"planScope":"file"'
+base=$(g rev-parse HEAD)
+step start c1 --branch develop --worktree "$REPO" >/dev/null
+s=$(last step.start)
+expect_has "27 start records the branch" "$s" '"branch":"develop"'
+expect_has "28 … and the base commit" "$s" "\"base\":\"$base\""
+mkdir -p "$REPO/src"; for i in 1 2 3; do echo "$i" > "$REPO/src/f$i.txt"; done; echo x > "$REPO/out.txt"
+g add -A; g commit -q -m "feat: parser"; sha=$(g rev-parse HEAD)
+out=$(step list); expect_has "29 list: class, branch head and how far it is ahead" "$out" "[>] c1 (general)  change the parser · branch develop head $(g rev-parse --short HEAD) ahead 1"
+out=$(step done c1 "$sha" 2>&1)
+f=$(last step.features)
+expect_has "30 done on a commit: features files" "$f" '"files":4'
+expect_has "31 … out of claim (out.txt)" "$f" '"outOfClaim":1'
+expect_has "32 … source vcs" "$f" '"source":"vcs"'
+expect_has "33 out of claim above the general bound: step.misclassified under" "$(last step.misclassified)" '"direction":"under"'
+expect_has "34 done runs the arbiter" "$out" "ARBITER"
+expect_has "34b … in observe its line says it asks for nothing" "$out" "(observe: recorded, no action asked)"
+out=$(step retry c1 --as retry-same 2>&1); expect_has "35 retry reopens the step" "$(step list)" "[>] c1"
+expect_has "36 retry-same counts an attempt" "$(last step.try)" '"try":2,"attempt":2'
+step retry c1 --as rerun-same >/dev/null 2>&1
+expect_has "37 rerun-same does not" "$(last step.try)" '"try":3,"attempt":2'
+out=$(step retry c1 --as whatever 2>&1); expect_eq "38 retry needs a ladder action" "$?" 2
+step retry c1 --as escalate >/dev/null 2>&1
+expect_has "39 escalate moves main to best" "$(last step.try)" '"tier":"best"'
+out=$(step replan c1 --plan "$PLANF" 2>&1); expect_eq "40 replan to the same version is refused" "$?" 2
+printf '# r1\n## step c1\nchange the parser, differently\n' > "$PLANF"
+step replan c1 --plan "$PLANF" >/dev/null 2>&1
+expect_has "41 replan records from → to" "$(last step.replan)" "\"from\":\"$v1\""
+step fail c1 "cannot reach the fixture host" --final >/dev/null 2>&1
+out=$(step list); expect_has "42 fail --final closes the step" "$out" "[!] c1 (general)"
+expect_has "43 … and the count says so" "$out" "1 failed"
+step start c0 >/dev/null; step done c0 "a reading, no commit" >/dev/null 2>&1
+expect_has "44 done without a commit writes no features" "$(last step.done)" '"id":"c0"'
+expect_eq "45 … (no features for c0)" "$(grep -c '"kind":"step.features","rotationId":"r-three","head":"[^"]*","step":{"id":"c0"' "$EV" | tr -d ' ')" 0
+printf '{"at":"x","ts":%s,"kind":"trigger.result","rotationId":"r-four","head":"x"}\n' "$(date +%s)" >> "$EV"
+printf '{"rotationId":"r-four","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$(date +%s)" "$(g rev-parse --short HEAD)" >> "$ROT"
+out=$(step list --all); expect_has "46 list --all: an open step of an earlier round" "$out" "r-three [ ] c2 (mech)"
+expect_not() { case "$2" in *"$3"*) bad "$1" "[$3] in [$2]" ;; *) ok "$1" ;; esac; }
+expect_not "47 … not the closed ones" "$out" "r-three [!] c1"
+out=$(step list); expect_not "48 plain list keeps to this round" "$out" "r-three"
+
+# a step with no branch of its own: its base..sha is a range of the tree, never judged against its class
+step add r1 --class mech --claim 'nothing/**' x >/dev/null 2>&1
+step start r1 >/dev/null 2>&1
+for i in 1 2 3 4 5 6; do echo "$i" > "$REPO/r$i.txt"; done; g add -A; g commit -q -m "feat: range"
+nmis=$(grep -c '"kind":"step.misclassified"' "$EV" | tr -d ' ')
+step done r1 "$(g rev-parse HEAD)" >/dev/null 2>&1
+f=$(last step.features)
+expect_has "49 no branch: the features say range" "$f" '"range":true'
+expect_has "50 … checked as a range" "$f" '"check":"range"'
+expect_eq "51 … and no step.misclassified however large" "$(grep -c '"kind":"step.misclassified"' "$EV" | tr -d ' ')" "$nmis"
+
+# in a lane, a step started without a branch takes the lane's head, not the main tree's
+g checkout -q -b lane/biz; echo l > "$REPO/l.txt"; g add l.txt; g commit -q -m "feat: lane"; lh=$(g rev-parse HEAD); g checkout -q develop
+step add l1 --class mech x >/dev/null 2>&1
+ROTATION_LANE=biz BASEB=lane/biz step start l1 >/dev/null 2>&1
+expect_has "52 lane: the step's base is the lane's head" "$(last step.start)" "\"base\":\"$lh\""
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

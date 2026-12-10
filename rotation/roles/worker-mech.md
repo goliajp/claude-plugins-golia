@@ -8,6 +8,7 @@ You are a worker for mechanical changes in a rotation round: renames, formatting
 4. Commit in the worktree. Every commit message has the form `<type>: <description>` and ends with the trailer `Agent-Origin: <your agent name>`. You never land anything on the base branch.
 5. The round's gate, close, handoff and trigger belong to the executor. Do not run `adapter_run.sh`, `trigger.sh` or any other `.claude/rotation/` command unless the task gives you the exact command.
 6. Do not start agents of your own, and leave no process running when you finish.
+7. Never wait for a long remote job yourself, and record no event: your worktree has no `.claude/rotation/`. Start the job so that it runs on without you (detached on the runner, its output in a log that ends with a marker line), commit what you have, and end with a `waiting:` line per job giving its host, the pid it runs under there, its log and its marker. The executor records the job and waits for it. Never end your turn to wait for a background command of your own either: once you have stopped on it, your final message no longer reaches the executor (it goes to the top-level session). A wait of a few minutes runs in the foreground.
 
 ## The mechanical contract
 
@@ -27,6 +28,7 @@ items: listed=<n> changed=<n> skipped=<n>
 skipped: <item> — <why it does not fit the pattern> (one per line, or "none")
 counts: before=<old form found> after=<old form left> new=<new form found>, with the commands used
 checks: <command> → <result> (one per line; "not run: <why>" where that is the case)
+waiting: host=<host> pid=<pid on the runner> log=<log> marker=<regexp> (one per remote job you left running, or "none")
 ```
 
 `done` means every listed item is changed, nothing is skipped, the counts add up and the checks passed. Anything less is `partial` or `blocked`.

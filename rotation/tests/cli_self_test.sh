@@ -76,8 +76,32 @@ self version|(built-in) self version
 self path|(built-in) self path
 self install|(built-in) self install
 self uninstall|(built-in) self uninstall
+step add s1 --class mech t|$BIN/step.sh add s1 --class mech t
+step start s1|$BIN/step.sh start s1
+step retry s1 --as retry-same|$BIN/step.sh retry s1 --as retry-same
+step note s1 at x|$BIN/step.sh note s1 at x
+step done s1 abc|$BIN/step.sh done s1 abc
+step fail s1 why --final|$BIN/step.sh fail s1 why --final
+step replan s1 --plan p.md|$BIN/step.sh replan s1 --plan p.md
+step drop s1 why|$BIN/step.sh drop s1 why
+step list --all|$BIN/step.sh list --all
+step next|$BIN/step.sh next
+state rotation --write|$BIN/state.sh rotation --write
+state bundle b1|$BIN/state.sh bundle b1
+state plan|$BIN/state.sh plan
+bundle open b1 goal|$BIN/bundle.sh open b1 goal
+bundle accept b1|$BIN/bundle.sh accept b1
+bundle revise b1 --basis w t|$BIN/bundle.sh revise b1 --basis w t
+bundle close b1 met r|$BIN/bundle.sh close b1 met r
+rplan check b1 1|$BIN/bundle.sh rplan check b1 1
+rplan accept b1 1 --pre|$BIN/bundle.sh rplan accept b1 1 --pre
+rplan start b1 1|$BIN/bundle.sh rplan start b1 1
+rplan revise b1 1 --basis w t|$BIN/bundle.sh rplan revise b1 1 --basis w t
+plan revise --basis w t|$BIN/bundle.sh plan revise --basis w t
+account switch to 3|$BIN/bundle.sh account switch to 3
+arbiter --step s1|$BIN/arbiter.sh --step s1
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "56"
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "80"
 
 ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.2-astra","reasoning_effort":"medium"}'
 ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
@@ -164,7 +188,7 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "56"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "80"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
 ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge lanereturn "
