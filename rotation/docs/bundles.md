@@ -71,6 +71,8 @@ command under `how`; `return` is optional.
 - a reference outside the step ("same as above", "see step", "see the bundle", 同上, 见 bundle…) or a word that
   leaves the decision to the executor ("as needed", "if necessary", "where appropriate", TBD, 视情况, 必要时, 适当, 待定)
 
+Only `bundle.sh` writes `rplan.accept`, `rplan.start` and `bundle.accept`: `event.sh` refuses them from anywhere else. A final acceptance is checked at the lane's head (its own branch in a lane) and records that head (`rplan.head`); `rplan start` checks the plan again when the head has moved since, and refuses it when the check fails there. `rplan.start` names the frozen file (`rplan.file`): the round takes its steps from that file, and `doctor.sh` reports `rplan.drift` when the working `r<n>.plan.md` changed after the start with no acceptance since.
+
 ## Control pages
 
 `hardev state rotation|bundle|plan` computes the page when it is run, from the frozen plan files and the events of
@@ -87,6 +89,10 @@ every lane's log:
 last event it was computed to. `doctor.sh` recomputes every written page and reports `WARN state.stale` for one that
 no longer matches. The page is never edited; the plan layer's view is read from the local logs, which keep every
 event.
+
+A page is written under the lane its bundle was opened in, whichever lane runs `hardev state … --write`. A frozen file whose sha256 no longer matches its acceptance is not printed; the page says it changed. A step's state is the one `step.sh list` shows; a step whose last try failed and is not final reads `started (last try failed)`.
+
+A round that lands no commit closes when its bound round plan is complete ([gates.md](gates.md#trig-111--may-this-round-close)).
 
 ## Tiers in this mode
 

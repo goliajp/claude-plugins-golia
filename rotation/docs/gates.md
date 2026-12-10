@@ -28,6 +28,8 @@ What each gate owns, so that none duplicates another: 1 the floor (two measures 
 
 `trigger.sh manual` is the operator's override: it skips TRIG-1..11 and refuses without an interactive terminal on stdin (exit 3). `hook` and `daemon` are reserved sources and are not gated either; a model's shell has exactly one path, `self`.
 
+**A measurement round.** A round bound to a round plan (`rplan.start`) may land no commit: it measures. It closes when that plan is complete: the plan's last final acceptance is the version the round was bound to, the frozen copy still has that sha256, every `## step <id>` of the frozen copy is a step of the round that is done or dropped, and every done step's `step.done` carries a reading (evidence that is not only a sha). Then TRIG-1 does not apply its commit floor or its closed count, TRIG-2 does not apply its floor (its cap still waives), and `closed:` may name the `step.done` event ids instead of shas. A round with no bound plan, or whose plan fails any of these, is judged as before. The judgement is `bin/measured_lib.py`.
+
 ## INV-1..6 — may this triggered round proceed?
 
 Run by the `Stop` hook while `.claude/autorun-intent` exists (the trigger wrote it). Green consumes the intent; red keeps it so the next turn end retries after the executor fixed the invariant, without re-running the trigger.
