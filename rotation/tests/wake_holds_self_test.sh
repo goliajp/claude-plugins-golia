@@ -13,7 +13,7 @@
 #             WAKE says the state cannot be seen; a worker whose transcript stopped is still `dead?`
 #   dispatch  an allowed dispatch no check answers yet (a foreground agent, registered only when its call returns)
 #             holds the stop WAKE while the executor's reply is seen only through the hook; once checked it does not
-#   agent_log a worker, reviewer or research agent without ROTATION_AGENT_ID is warned about
+#   agent_log a worker, reviewer or research agent without ROTATION_AGENT_ID is refused
 #   deviation in enforce mode DEVIATION reports the round's deviations not reported yet, also those from before the
 #             watchdog started, once: the watchdog records deviation.reported
 #   unverified an allowed dispatch with no check whose caller ended is listed by recover.sh, and recorded as
@@ -188,10 +188,10 @@ out=$(watch --stale 100000); rc=$?
 expect_has "once checked: the stop WAKE" "$rc $out" "10 WAKE executor stopped"
 
 # ── agent_log: a worker needs its id ────────────────────────────────────
-# warned, not refused, while executors started on the text before 2.5.0 still register before the call
+# 2.5.0 warned; refused since 2.6.0
 for role in worker reviewer research; do
   out=$(run bash "$BIN/agent_log.sh" start x-$role $role m "t" 2>&1); rc=$?
-  expect_has "agent_log start $role without ROTATION_AGENT_ID: recorded with a warning" "$rc $out" "0 agent_log.sh: warning: $role x-$role registered without ROTATION_AGENT_ID"
+  expect_has "agent_log start $role without ROTATION_AGENT_ID: refused" "$rc $out" "2 agent_log.sh: $role x-$role needs ROTATION_AGENT_ID"
 done
 out=$(ROTATION_AGENT_ID=x-worker run bash "$BIN/agent_log.sh" start x-worker worker m "t" 2>&1); rc=$?
 expect_eq "agent_log start worker with its name as the id: refused" "$rc" "2"
