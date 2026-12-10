@@ -30,7 +30,9 @@ A *self row* is a row with `trigger=self`; "the previous self row" anchors every
 
 ## events.jsonl
 
-One line per event: `{"at","ts","kind","rotationId","head", …}` plus the kind's own fields. `event.sh <kind> key=value…` is the general writer (dotted keys nest: `remote.log=x` → `{"remote":{"log":"x"}}`; value prefixes `int:`, `list:a,b`, `raw:<json>`). The kinds the kernel reads, and what each must carry (a missing required field is refused, exit 2):
+One line per event: `{"at","ts","id","kind","rotationId","head", …}` plus the kind's own fields. `id` (since 2.6.0) is `<ts>-<8 hex>`, the handle a control page or a ruling cites the event by; older lines have none.
+
+**Kinds table.** `kinds.tsv` in the plugin directory lists every kind: who writes it (manager, executor, hook, job), whether it counts as the executor's activity, and its required fields. `event.sh` refuses an event that lacks a required field of its kind's row (exact, else the longest `<prefix>.*` row) and writes a kind with no row with a warning on stderr. The watchdog and `recover.sh` count an event as the executor's activity only when its row says `activity=yes`: a kind with no row, a record (`activity=no`) and anything with `agent.role=manager` never clear a WAKE, a QUOTA or a STALE. `event.sh <kind> key=value…` is the general writer (dotted keys nest: `remote.log=x` → `{"remote":{"log":"x"}}`; value prefixes `int:`, `list:a,b`, `raw:<json>`). The kinds the kernel reads, and what each must carry (a missing required field is refused, exit 2):
 
 | kind | required | written by |
 |---|---|---|
@@ -41,6 +43,11 @@ One line per event: `{"at","ts","kind","rotationId","head", …}` plus the kind'
 | `agent.verified` / `agent.deviation` / `agent.unverified` | `check{dispatch,toolUseId,step,attempt,agentId,subagentType,type,expected,actual,diff[],reason,transcript}`, `backgroundTasks` — once per dispatch, when its agent first stops: actual = expected / another model or effort (or `general-purpose`) / no actual value in the transcript, or `reason="project type"`; none with `ROTATION_DISPATCH_MODE=off` | `subagent_stop_hook.sh` |
 | `permit.issue` / `permit.use` | `permit{id,type,model,effort,step[,attempt,tier,reason]}` / `permit{id,dispatch}` — a one-time escalation for one step of the round it is issued in, and the dispatch that spent it (`rotation-state/permits/<id>.used` marks it spent) | `event.sh` / `dispatch_hook.sh` |
 | `agent.unverified` `reason="no stop matched"` | `check{dispatch,toolUseId,step,attempt,subagentType,type,expected,…}`, `agentId` and `actual` null — a dispatch of the closing round that was allowed, never checked, and whose caller has ended | `trigger.sh` |
+| `plan.revise` | `plan{text,basis}`; `sha256`, `file` when `.claude/bundles/plan.md` exists (frozen as `plan.<sha8>.md`) | `bundle.sh plan revise` |
+| `bundle.open` / `accept` / `revise` / `close` | `bundle{id}` and: open `text`, `lane`; accept `sha256`, `file` (the frozen `bundle.<sha8>.md`); revise `text`, `basis`; close `result` met\|unmet, `reading` | `bundle.sh` |
+| `rplan.accept` / `start` / `revise` | `rplan{bundle,n}` and: accept `stage` pre\|final, `sha256`, `file` (the frozen `r<n>.plan.<sha8>.md`); start `version` (sha8), `sha256` — it binds the round's `rotationId` to the plan; revise `text`, `basis`. A revision number is never stored: it is the count of revise events | `bundle.sh rplan` |
+| `account.switch` | `account{text}` — an announced account change | `bundle.sh account switch` |
+| `notice.relayed` | `notice{agent,to[,text]}` — the manager passed an agent's completion notice on to the executor that dispatched it | the manager, through `event.sh` |
 | `deviation.reported` | `reported{dispatches[]}` — the dispatch ids of the `agent.deviation` events a `DEVIATION` line just reported; the watchdog does not report them again | `watchdog.sh` |
 | `rotation.end` | `trigger`, `next` (the new id) — written just before the new row | `trigger.sh` |
 | `trigger.result` | `trig{result,failed[],observed[],conf{…}}` | `trigger.sh self` |

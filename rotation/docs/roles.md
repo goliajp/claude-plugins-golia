@@ -90,6 +90,7 @@ The plugin ships one agent definition per kernel role and kind of work, dispatch
 | `reviewer-plan` | reviewer | a plan, an execution plan, a whole round before its close (read-only, no project CLAUDE.md) |
 | `research` | research | read-only lookup (no project CLAUDE.md) |
 | `debug` | worker | the same step failed twice: reproduction, root cause, back to design when the plan is wrong |
+| `designer` | manager | a bundle page or a round plan, for the manager ([bundles.md](bundles.md)); dispatched by the manager, registered under `manager`, so a running designer never holds the round's WAKE, STALE or close |
 
 The model and effort a dispatch passes override the definition's, so a dispatch names the type and passes neither. A project that needs its own definition for a type writes it under its own name and names it in `rotation.conf` (`ROTATION_AGENT_TYPE_<TYPE>`, [configuration.md](configuration.md)); `agent_type.sh <type>` prints the type to dispatch.
 
