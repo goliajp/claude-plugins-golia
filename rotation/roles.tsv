@@ -10,6 +10,6 @@ worker-mech	worker	main	-	keep	lean once T1 passes	A mechanical step of a rotati
 collector	worker	lean	Bash,Read	omit	-	Collect remote results, run the gate and close segments through the adapter commands, assemble the report, clean up.
 reviewer	reviewer	main	Bash,Read,Grep	omit	-	Read-only review of one commit or change in a rotation round, against a fixed standard.
 reviewer-plan	reviewer	best	Bash,Read,Grep	omit	-	Read-only review of a plan, an execution plan, or a whole round before its close.
-research	research	main	Bash,Read,Grep,Glob	omit	lean once T1 passes	Read-only lookup for a rotation round; the answer is in its final message.
+research	research	main	Bash,Read,Grep,Glob,WebSearch,WebFetch	omit	lean once T1 passes	Read-only lookup for a rotation round; the answer is in its final message.
 debug	worker	best	-	keep	-	After the same step failed twice: reproduce, find the root cause, and say whether the plan must go back to design.
 designer	manager	best	-	keep	not an agent of any round: never holds the round's WAKE or close	Write a bundle page or a round plan (rplan) for the manager: goal predicate, steps, acceptance; no code.

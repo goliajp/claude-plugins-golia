@@ -10,7 +10,8 @@
 #   --list   one line per type: `<type> role=<kernel role> tier=<tier> model=<model> effort=<effort> row=<tiers id>`
 #
 # The row in force for a tier is the last tiers.tsv row of that tier and family whose status is active or canary.
-# A model is written as its full name (claude-…), never an alias.
+# A model is written as its full name (claude-…), never an alias. A type of a read-only kernel role (research,
+# reviewer) lists its tools, none of Edit, Write, NotebookEdit, Agent; a row that breaks this is a table error.
 #
 # exit: 0 written / matches / listed · 1 --check found a mismatch · 2 usage or a table error
 
@@ -29,6 +30,9 @@ import os, sys
 
 kdir, mode = sys.argv[1:3]
 TOOLS = {"Bash", "Read", "Grep", "Glob", "Edit", "Write", "WebFetch", "WebSearch", "Agent", "NotebookEdit"}
+# the read-only kernel roles: their types list their tools, and none of these
+READ_ONLY_ROLES = {"research", "reviewer"}
+WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Agent"}
 
 
 def die(msg):
@@ -94,6 +98,12 @@ for r in roles:
     bad = [t for t in tools if t not in TOOLS]
     if bad:
         die(f"roles.tsv:{r['line']}: unknown tool(s) {','.join(bad)}")
+    if r["kernel_role"] in READ_ONLY_ROLES:
+        if not tools:
+            die(f"roles.tsv:{r['line']}: {ty} has the read-only role {r['kernel_role']} and must list its tools, not -")
+        writing = [t for t in tools if t in WRITE_TOOLS]
+        if writing:
+            die(f"roles.tsv:{r['line']}: {ty} has the read-only role {r['kernel_role']} and may not have {','.join(writing)}")
     row = in_force(r["tier"])
     if row is None:
         die(f"roles.tsv:{r['line']}: no active or canary claude row for tier {r['tier']!r} in tiers.tsv")

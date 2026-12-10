@@ -64,6 +64,19 @@ rm "$REPO/.claude/rotation/kernel.path"
 echo "/old/plugin" > "$REPO/.claude/rotation/kernel.path"
 printf '{"source":"startup"}' | henv bash "$KBIN/session_start_hook.sh" >/dev/null
 expect_eq "a new start replaces a stale kernel.path" "$(cat "$REPO/.claude/rotation/kernel.path")" "$PLUGIN"
+# a kernel.path that names a release (kernel_release.sh) is the operator's choice and survives every start
+mkdir -p "$TMP/khome/releases/9.9.9"
+printf 'version=9.9.9\n' > "$TMP/khome/releases/9.9.9/.rotation-release"
+ln -s releases/9.9.9 "$TMP/khome/current"
+echo "$TMP/khome/current" > "$REPO/.claude/rotation/kernel.path"
+printf '{"source":"startup"}' | henv bash "$KBIN/session_start_hook.sh" >/dev/null
+expect_eq "startup keeps a kernel.path that names the release pointer" "$(cat "$REPO/.claude/rotation/kernel.path")" "$TMP/khome/current"
+printf '{"source":"resume"}' | henv bash "$KBIN/session_start_hook.sh" >/dev/null
+expect_eq "…and so does resume" "$(cat "$REPO/.claude/rotation/kernel.path")" "$TMP/khome/current"
+rm "$TMP/khome/current"
+printf '{"source":"startup"}' | henv bash "$KBIN/session_start_hook.sh" >/dev/null
+expect_eq "a pointer that resolves to nothing is replaced by the plugin root" "$(cat "$REPO/.claude/rotation/kernel.path")" "$PLUGIN"
+ls "$REPO/.claude/rotation/" | grep -q 'kernel\.path\.tmp' && bad "the rewrite leaves no temporary file" || ok "the rewrite leaves no temporary file"
 # a project that never ran init.sh gets no kernel.path
 rm -r "$REPO/.claude/rotation"
 out=$(printf '{"source":"startup"}' | henv bash "$KBIN/session_start_hook.sh"); rc=$?
