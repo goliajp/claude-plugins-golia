@@ -25,7 +25,7 @@ set -u
 # (lane_lib.sh autorun_run_all) start each lane from it, or a lane would inherit the previous lane's exports
 : "${_ROTATION_ENTRY_EXPORTS=$(export -p)}"
 
-ROTATION_KERNEL_VERSION="2.5.0"
+ROTATION_KERNEL_VERSION="2.6.0"
 # The rotation.conf format this kernel reads; a conf states it as
 # ROTATION_CONF_KERNEL. Independent of the product version: it rises only
 # when an existing key changes meaning incompatibly, never for a release or
@@ -363,9 +363,13 @@ autorun_record_event() {
   local lane_name="${ROTATION_LANE:-${ROTATION_LANE_NAME:-}}"
   [ -z "$lane_name" ] || lane_kv=("lane=$lane_name")
   mkdir -p "$(dirname "$EVENTS_LOG")"
+  # id: the event's handle for the pages and rulings that cite it, <ts>-<8 hex>; events before 2.6.0 have none
+  local now_ts
+  now_ts=$(date +%s)
   AUTORUN_APPEND_TO="$EVENTS_LOG" autorun_emit_jsonl \
     "at=$(autorun_now_iso)" \
-    "ts=int:$(date +%s)" \
+    "ts=int:$now_ts" \
+    "id=$now_ts-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" \
     "kind=$kind" \
     "rotationId=$(autorun_current_rotation_id)" \
     "head=$(autorun_git_head)" \

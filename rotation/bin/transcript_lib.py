@@ -24,10 +24,11 @@ def config_dirs():
 
 def find_transcript(aid, session):
     """the newest <config>/projects/*/<session>/subagents/agent-<aid>.jsonl under any config directory, else the
-    newest agent-<aid>.jsonl under any session, else None"""
-    if not aid or not session:
+    newest agent-<aid>.jsonl under any session, else None. without a session on record (a worker's agent.start never
+    carries one), by the id alone"""
+    if not aid:
         return None
-    if session.startswith('codex:'):
+    if session and session.startswith('codex:'):
         # A Codex child has its own rollout named after its thread UUID.
         if not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', aid):
             return None
@@ -38,7 +39,7 @@ def find_transcript(aid, session):
                  for path in glob.glob(os.path.join(root, 'sessions', '*', '*', '*', f'rollout-*-{aid}.jsonl'))]
         return max(paths, key=os.path.getmtime, default=None)
     found = {}
-    for d in config_dirs():
+    for d in config_dirs() if session else ():
         for path in glob.glob(os.path.join(d, 'projects', '*', session, 'subagents', f'agent-{aid}.jsonl')):
             found[os.path.realpath(path)] = path
     # not under that session: an agent started from another session (a background start, a manager restarted under

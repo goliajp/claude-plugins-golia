@@ -55,8 +55,11 @@ KIND=$1
 shift
 
 pairs=$(python3 - "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@" <<'PY'
-import json, re, sys
+import json, os, re, sys
 roles_tsv, events_log, kind, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(roles_tsv), 'bin'))
+import kinds_lib
 def fail(msg):
     print(f"event.sh: {msg}", file=sys.stderr)
     raise SystemExit(2)
@@ -81,7 +84,7 @@ for arg in args:
             fail(f"{key}: not valid JSON")
     node = doc
     parts = key.split('.')
-    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head') or not all(parts):
+    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id') or not all(parts):
         fail(f"key '{key}' is reserved or empty")
     for p in parts[:-1]:
         node = node.setdefault(p, {})
@@ -156,6 +159,18 @@ if kind == 'permit.issue':
                     fail(f"permit.id '{pm['id']}' was issued before ({e.get('at')}): give this permit a new id")
     except OSError:
         pass
+# the kinds table: required fields of the kind's row; a kind with no row is written, with a line on stderr, and is
+# never counted as the executor's activity
+if kinds_lib.row(kind) is None:
+    print(f"event.sh: kind '{kind}' has no row in kinds.tsv: recorded, never counted as the executor's activity", file=sys.stderr)
+gone = kinds_lib.missing(kind, doc)
+if gone:
+    fail(f"{kind} needs " + ' '.join(f'{k}=' for k in gone))
+if kind in ('review.result', 'debug.result'):
+    import arbiter_lib
+    bad = arbiter_lib.verdict_problem(kind, doc, arbiter_lib.read_events(events_log))
+    if bad:
+        fail(bad)
 for k, v in doc.items():
     print(f"{k}=raw:{json.dumps(v, ensure_ascii=False)}")
 PY
@@ -169,3 +184,13 @@ $pairs
 EOF
 autorun_record_event "$KIND" ${args[@]+"${args[@]}"}
 echo "event: $KIND → $EVENTS_LOG"
+# a verdict on a step: the arbiter reads it now (advice only, never this script's exit code)
+case "$KIND" in
+  review.result|debug.result)
+    for a in "${args[@]}"; do
+      case "$a" in "${KIND%%.*}=raw:"*)
+        sid=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("step") or "")' "${a#*=raw:}")
+        bash "$SCRIPT_DIR/arbiter.sh" --step "$sid" >&2 || true ;;
+      esac
+    done ;;
+esac
