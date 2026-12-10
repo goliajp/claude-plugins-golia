@@ -53,7 +53,8 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
                              round has an agent.start and no agent.end, the executor is taken as busy in a foreground
                              Agent call (which records no event and returns the agent's id only when it ends); the
                              watchdog's STALE waits until the oldest such agent has been open this long, and then
-                             names it
+                             names it. The executor's transcript ending on an unanswered Agent call counts the same,
+                             from that call (an agent so waited for is registered only when the call returns)
   ROTATION_WAIT_COMMANDS     Python regexp (rotation.conf, default `bench-lock (bench|heavy)|mini_slot\\.sh wait|
                              mini_heavy\\.sh|firefly_slot\\.sh wait`; empty = none): a worker past ROTATION_WORKER_STALE whose
                              transcript ends on an unanswered call whose command matches is `waiting` (the page shows the
@@ -1326,6 +1327,12 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
         # an agent of this round started and not ended: the executor is waiting on it in a foreground call, silent by
         # design; quiet up to OPEN_WORKER_STALE after the oldest one's start, then that one is the line
         opened = sorted((a for a in workers if a.get('startedTs')), key=lambda a: a['startedTs'])
+        # an agent is registered only once its foreground call returns: the executor's transcript ending on an
+        # unanswered Agent call is that wait, from the call's write
+        turn = executor_turn(ex, events) if ex else None
+        if turn and turn['state'] == 'busy' and turn['openTool'] in ('Agent', 'Task'):
+            opened = sorted(opened + [{'name': f"{ex['name']}'s {turn['openTool']} call", 'role': 'call', 'startedTs': turn['ts']}],
+                            key=lambda a: a['startedTs'])
         if opened:
             a = opened[0]
             if now - a['startedTs'] < OPEN_WORKER_STALE:
