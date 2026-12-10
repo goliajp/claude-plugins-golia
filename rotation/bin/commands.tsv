@@ -66,3 +66,16 @@ self	path	-	-	no	env	cwd	-		the plugin root
 self	install	-	-	no	env	cwd	-	[--force]	link bin/hardev to ~/.local/bin/hardev
 self	uninstall	-	-	no	env	cwd	-		remove that link
 help	-	-	-	no	env	cwd	-	[NOUN]	this table
+state	rotation	state.sh	rotation	yes	env	conf	-	[--bundle B --n N] [--write]	the round plan's control page, computed from the frozen plan and the events
+state	bundle	state.sh	bundle	yes	env	conf	-	[BUNDLE] [--write]	a bundle's control page
+state	plan	state.sh	plan	yes	env	conf	-	[--write]	the project plan's control page, every lane's bundles
+bundle	open	bundle.sh	open	no	env	conf	-	BUNDLE GOAL...	bundle.open
+bundle	accept	bundle.sh	accept	no	env	conf	-	BUNDLE	freeze the bundle page; bundle.accept with its sha256
+bundle	revise	bundle.sh	revise	no	env	conf	-	BUNDLE --basis WHY TEXT...	bundle.revise
+bundle	close	bundle.sh	close	no	env	conf	-	BUNDLE met|unmet READING...	bundle.close
+rplan	check	bundle.sh	rplan check	no	env	conf	-	BUNDLE N [--base SHA]	the mechanical check of a round plan
+rplan	accept	bundle.sh	rplan accept	no	env	conf	-	BUNDLE N [--pre]	check, freeze, rplan.accept
+rplan	start	bundle.sh	rplan start	no	env	conf	-	BUNDLE N	rplan.start: bind this round to the accepted plan
+rplan	revise	bundle.sh	rplan revise	no	env	conf	-	BUNDLE N --basis WHY TEXT...	rplan.revise
+plan	revise	bundle.sh	plan revise	no	env	conf	-	--basis WHY TEXT...	plan.revise
+account	switch	bundle.sh	account switch	no	env	conf	-	TEXT...	account.switch: an announced account change
