@@ -25,7 +25,7 @@ set -u
 # (lane_lib.sh autorun_run_all) start each lane from it, or a lane would inherit the previous lane's exports
 : "${_ROTATION_ENTRY_EXPORTS=$(export -p)}"
 
-ROTATION_KERNEL_VERSION="2.4.1"
+ROTATION_KERNEL_VERSION="2.5.0"
 # The rotation.conf format this kernel reads; a conf states it as
 # ROTATION_CONF_KERNEL. Independent of the product version: it rises only
 # when an existing key changes meaning incompatibly, never for a release or
@@ -45,6 +45,15 @@ AUTORUN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$AUTORUN_DIR/vcs.sh"
 rotation_vcs_select "${ROTATION_PROJECT_DIR:-.}"
 PROJECT_DIR="${ROTATION_PROJECT_DIR:-$("$ROTATION_VCS_BIN" rev-parse --show-toplevel 2>/dev/null)}"
+# the Agent hooks (_ROTATION_MAIN_TREE=1 before sourcing) also fire in a linked worktree: an agent dispatched with
+# isolation: worktree stops, or calls Agent, in it. That worktree has no .claude/rotation of its own; the project is
+# the main working tree, where the events are
+if [ "${_ROTATION_MAIN_TREE:-}" = 1 ] && [ -z "${ROTATION_PROJECT_DIR:-}" ] && [ -n "$PROJECT_DIR" ] && [ ! -d "$PROJECT_DIR/.claude/rotation" ]; then
+  _rotation_common=$("$ROTATION_VCS_BIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || _rotation_common=
+  if [ -n "$_rotation_common" ] && [ -d "$(dirname "$_rotation_common")/.claude/rotation" ]; then
+    PROJECT_DIR=$(dirname "$_rotation_common")
+  fi
+fi
 CLAUDE_DIR="$PROJECT_DIR/.claude"
 # the project's side of the contract: project.sh, rotation.conf, the shims, kernel.path.
 # A lane (ROTATION_LANE, exported by the shims `init.sh --lane` writes) is a
@@ -363,6 +372,15 @@ autorun_record_event() {
     ${lane_kv[@]+"${lane_kv[@]}"} \
     "$@"
   autorun_after_write
+}
+
+# One line in $STATE_DIR/hook-errors.log: a hook that failed and let the call through (`<ISO time>\t<hook>\t<what>`).
+# doctor.sh reports the file. Never fails the caller.
+HOOK_ERRORS_LOG="$STATE_DIR/hook-errors.log"
+autorun_hook_error() {
+  mkdir -p "$STATE_DIR" 2>/dev/null
+  printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$(printf '%s' "$2" | tr '\t\n' '  ')" >> "$HOOK_ERRORS_LOG" 2>/dev/null
+  return 0
 }
 
 # Every lane's events log, `:`-separated, this lane's first: window.* events are read across lanes, since a

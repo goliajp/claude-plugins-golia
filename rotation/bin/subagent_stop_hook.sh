@@ -17,9 +17,14 @@
 # counted as no deviation; or a dispatch of the project's own type, whose definition the kernel does not know:
 # reason="project type"). With ROTATION_DISPATCH_MODE=off no check is made.
 # An id neither the agent.start events nor a dispatch know is somebody else's agent: nothing is written.
-# Always exits 0: a hook failure must never break the session.
+# A paused agent is not an ended one: a registered worker that ends its reply while a shell or monitor it started
+# itself is still running (the payload's background_tasks, matched against its transcript) gets agent.stop with
+# paused=[task ids], not agent.end, and stays registered as running until a stop with none of its own tasks left.
+# Always exits 0: a hook failure must never break the session; it adds one line to rotation-state/hook-errors.log
+# (doctor.sh reports it).
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+_ROTATION_MAIN_TREE=1
 . "$SCRIPT_DIR/lib.sh"
 input=$(cat)
 # an agent registered by a lane's executor is in that lane's events: the main
@@ -31,7 +36,13 @@ if [ -z "$ROTATION_LANE" ] && [ -d "$CLAUDE_DIR/rotation-lanes" ]; then
   done
 fi
 [ -f "$EVENTS_LOG" ] || exit 0
-out=$(printf '%s' "$input" | python3 "$SCRIPT_DIR/dispatch_lib.py" stop - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)") || exit 0
+command -v python3 >/dev/null 2>&1 || { autorun_hook_error subagent_stop_hook "python3 not found"; exit 0; }
+err=$(mktemp "${TMPDIR:-/tmp}/rotation-hook.XXXXXX") || exit 0
+out=$(printf '%s' "$input" | python3 "$SCRIPT_DIR/dispatch_lib.py" stop - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)" 2>"$err")
+rc=$?
+[ "$rc" -eq 0 ] || autorun_hook_error subagent_stop_hook "exit $rc: $(grep . "$err" | tail -1)"
+rm -f "${err:?}"
+[ "$rc" -eq 0 ] || exit 0
 while IFS= read -r row; do
   [ -n "$row" ] || continue
   IFS=$'\t' read -r -a f <<<"$row"

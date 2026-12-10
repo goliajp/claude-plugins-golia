@@ -271,8 +271,9 @@ transcript ae3 te3 "e three" claude-sonnet-5-5 low
 stop ae3
 expect_eq "a refused dispatch is never checked" "$(kinds "$EV" | awk '{print $NF}')" "agent.dispatch"
 # a one-time permit: one escalated dispatch allowed, the second refused
-henv bash "$KBIN/event.sh" permit.issue permit.id=p1 permit.type=worker permit.model=claude-fable-5-2 permit.effort=medium permit.tier=best >/dev/null
-out=$(pre te5 "e five" rotation:worker fable medium)
+printf 'r-1796000000-abcd\n' > "$STATE/rotation.current"
+henv bash "$KBIN/event.sh" permit.issue permit.id=p1 permit.type=worker permit.model=claude-fable-5-2 permit.effort=medium permit.tier=best permit.step=s5 >/dev/null
+out=$(DESC="s5#1 escalate" pre te5 "e five" rotation:worker fable medium)
 expect_eq "permit: the escalated dispatch is allowed" "$out" ""
 expect_eq "permit: spent, and the dispatch expects the permit's values" \
   "$(kinds "$EV" | awk '{print $(NF-1), $NF}') $(field "$EV" agent.dispatch 'e["dispatch"]["expected"]["model"], e["dispatch"]["expected"]["permit"]')" \
@@ -280,7 +281,7 @@ expect_eq "permit: spent, and the dispatch expects the permit's values" \
 transcript ae5 te5 "e five" claude-fable-5-2 medium
 stop ae5
 expect_eq "permit: actual = the permit's values → verified" "$(field "$EV" agent.verified 'e["check"]["agentId"]')" "ae5"
-out=$(pre te6 "e six" rotation:worker fable medium)
+out=$(DESC="s5#2 again" pre te6 "e six" rotation:worker fable medium)
 expect_has "permit spent: the same escalation again is refused" "$out" '"deny"'
 pre te7 "e seven" rotation:worker >/dev/null
 transcript ae7 te7 "e seven" claude-sonnet-5-5 low

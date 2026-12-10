@@ -23,32 +23,23 @@ A dispatch of a project's own type (ROTATION_AGENT_TYPE_<TYPE>) has no expectati
 model and effort, so its stop is checked as agent.unverified reason="project type".
 
 The expected model and effort of a dispatch come from roles.tsv (type → tier) and the tiers.tsv claude row in force
-for that tier, or from an unused `permit.issue` event of this log that names the type and the explicit model and
-effort the call passes (a one-time escalation; the dispatch that takes it records `permit.use`).
+for that tier, or from an unused `permit.issue` event of this log (a one-time escalation; the dispatch that takes it
+records `permit.use`). A permit is taken only by a dispatch of the current round (ROTATION_CURRENT_ID, the rotationId
+the issue event carries), of its type, for its step (`permit.step`, and `permit.attempt` when the permit names one,
+against the description's `<step>#<attempt>`), that passes `model` explicitly (and `effort` only when equal); a
+permit is spent by creating <state dir>/permits/<id>.used exclusively, so of two dispatches racing for one only one
+gets it.
 """
-import hashlib, json, os, re, secrets, sys
+import errno, hashlib, json, os, re, secrets, sys
+
+sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; leave no __pycache__ in it
+from dispatch_audit import CHECK_KINDS, line, read_events  # noqa: E402
+from transcript_lib import actual, first_prompt, own_running_tasks, tool_use_id  # noqa: E402
 
 ALIASES = ("fable", "opus", "sonnet", "haiku")
-CHECK_KINDS = ("agent.verified", "agent.deviation", "agent.unverified")
+PERMIT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*$")
 # a dispatch's description starts with `<step>#<attempt>` (`s3#2 fix the parser`): the step it runs and the how-many-th try
 STEP_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)#([0-9]+)(?:\s|$)")
-
-
-def read_events(path):
-    out = []
-    try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    out.append(json.loads(line))
-                except ValueError:
-                    continue
-    except OSError:
-        pass
-    return out
 
 
 def table(kdir, name):
@@ -104,10 +95,6 @@ def new_id(tool_use_id):
     return tool_use_id if isinstance(tool_use_id, str) and tool_use_id else f"d-{secrets.token_hex(8)}"
 
 
-def line(kind, **fields):
-    return "\t".join([kind] + [f"{k}=raw:{json.dumps(v, ensure_ascii=False, separators=(',', ':'))}" for k, v in fields.items()])
-
-
 def manager_session(events):
     """the session the lane's manager runs in: the last manager.start / manager.spawn, unless a manager.stop followed"""
     session = None
@@ -150,11 +137,36 @@ def in_round(events, payload):
                              for e in events)
 
 
-def free_permits(events):
+def free_permits(events, rotation_id):
+    """the permits issued in this round and not used yet (by a permit.use on record)"""
     used = {((e.get("permit") or {}).get("id")) for e in events if e.get("kind") == "permit.use"}
     return [e["permit"] for e in events
-            if e.get("kind") == "permit.issue" and isinstance(e.get("permit"), dict)
-            and e["permit"].get("id") and e["permit"]["id"] not in used]
+            if e.get("kind") == "permit.issue" and isinstance(e.get("permit"), dict) and rotation_id
+            and e.get("rotationId") == rotation_id and isinstance(e["permit"].get("id"), str)
+            and PERMIT_ID_RE.match(e["permit"]["id"]) and e["permit"]["id"] not in used]
+
+
+def permit_fits(p, ty, given_model, given_effort, step, attempt):
+    if p.get("type") != ty or not p.get("model") or not p.get("effort") or not p.get("step"):
+        return False
+    if given_model is None or not model_matches(given_model, p["model"]) or given_effort not in (None, p["effort"]):
+        return False
+    if str(p["step"]) != step or (p.get("attempt") is not None and str(p["attempt"]) != str(attempt)):
+        return False
+    return True
+
+
+def claim(log, permit_id):
+    """True when this call created the permit's .used marker; False when another call already had"""
+    d = os.path.join(os.path.dirname(os.path.abspath(log)), "permits")
+    os.makedirs(d, exist_ok=True)
+    try:
+        os.close(os.open(os.path.join(d, f"{permit_id}.used"), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+    except OSError as e:
+        if e.errno == errno.EEXIST:
+            return False
+        raise
+    return True
 
 
 def type_list(roles, tiers):
@@ -178,17 +190,16 @@ def pre(payload, log, kdir):
     st = ti.get("subagent_type") or "general-purpose"
     ty = kernel_type(st, roles)
     given_model, given_effort = ti.get("model"), ti.get("effort")
+    m = STEP_RE.match(ti.get("description") or "") if isinstance(ti.get("description"), str) else None
+    step, attempt = (m.group(1), int(m.group(2))) if m else (None, None)
     expected, permit = None, None
     project_type = ty is not None and not st.startswith("rotation:")
     if ty and not project_type:
         row = in_force(tiers, roles[ty]["tier"])
         if row:
             expected = {"model": row["model"], "effort": row["effort"], "tier": roles[ty]["tier"], "row": row["id"]}
-        for p in free_permits(events):
-            if p.get("type") != ty or not p.get("model") or not p.get("effort"):
-                continue
-            if (given_model is None or model_matches(given_model, p["model"])) and given_effort in (None, p["effort"]) \
-                    and (given_model, given_effort) != (None, None):
+        for p in free_permits(events, os.environ.get("ROTATION_CURRENT_ID") or ""):
+            if step and permit_fits(p, ty, given_model, given_effort, step, attempt) and claim(log, p["id"]):
                 permit = p
                 expected = {"model": p["model"], "effort": p["effort"], "tier": p.get("tier"), "row": None, "permit": p["id"]}
                 break
@@ -200,7 +211,6 @@ def pre(payload, log, kdir):
             mismatch.append("effort")
     refuse = mode == "enforce" and (st == "general-purpose" or bool(mismatch))
     prompt = ti.get("prompt") if isinstance(ti.get("prompt"), str) else ""
-    m = STEP_RE.match(ti.get("description") or "") if isinstance(ti.get("description"), str) else None
     doc = {
         "id": new_id(payload.get("tool_use_id")), "mode": mode, "decision": "deny" if refuse else "allow",
         "caller": {"agentId": payload.get("agent_id"), "agentType": payload.get("agent_type"),
@@ -209,7 +219,7 @@ def pre(payload, log, kdir):
         "model": given_model, "effort": given_effort,
         "isolation": ti.get("isolation"), "background": bool(ti.get("run_in_background")),
         "description": ti.get("description"),
-        "step": m.group(1) if m else None, "attempt": int(m.group(2)) if m else None,
+        "step": step, "attempt": attempt,
         "toolUseId": payload.get("tool_use_id"),
         "promptSha": hashlib.sha256(prompt.encode()).hexdigest()[:16] if prompt else None,
         "expected": expected, "projectType": project_type, "mismatch": mismatch, "tables": shas,
@@ -226,74 +236,6 @@ def pre(payload, log, kdir):
         out.append(f"DENY rotation dispatch refused ({mode}): {why}. Dispatch one of: {type_list(roles, tiers)}. "
                    f"`bash \"$(cat .claude/rotation/kernel.path)/bin/agent_type.sh\" --list` prints the same.")
     return out
-
-
-def first_prompt(path):
-    """the text of the transcript's first user entry: the prompt the Agent call passed"""
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for raw in f:
-            try:
-                e = json.loads(raw)
-            except ValueError:
-                continue
-            if e.get("type") != "user":
-                continue
-            c = (e.get("message") or {}).get("content")
-            if isinstance(c, list):
-                c = "".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
-            return c if isinstance(c, str) else None
-    return None
-
-
-def actual(path):
-    """the models and efforts of the transcript's assistant entries; `missing` says which evidence is absent"""
-    if not path:
-        return {"model": None, "effort": None, "calls": None, "maxContext": None, "missing": "no transcript path in the payload"}
-    if not os.path.isfile(path):
-        return {"model": None, "effort": None, "calls": None, "maxContext": None, "missing": "transcript not found"}
-    models, efforts, calls, context = [], [], set(), None
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for raw in f:
-            if '"assistant"' not in raw:
-                continue
-            try:
-                e = json.loads(raw)
-            except ValueError:
-                continue
-            if e.get("type") != "assistant":
-                continue
-            m = (e.get("message") or {}).get("model")
-            if isinstance(m, str) and m and not m.startswith("<"):
-                models.append(m)
-            if isinstance(e.get("effort"), str) and e["effort"]:
-                efforts.append(e["effort"])
-            # one API call is one request: its content blocks arrive as several assistant entries with the same id
-            msg = e.get("message") or {}
-            call = e.get("requestId") or msg.get("id")
-            if call:
-                calls.add(call)
-            u = msg.get("usage") if isinstance(msg.get("usage"), dict) else None
-            if u and isinstance(u.get("input_tokens"), int):
-                n = u["input_tokens"] + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
-                context = n if context is None else max(context, n)
-    doc = {"model": sorted(set(models)) or None, "effort": sorted(set(efforts)) or None}
-    doc = {k: (v[0] if v and len(v) == 1 else v) for k, v in doc.items()}
-    doc["calls"] = len(calls) or None
-    doc["maxContext"] = context
-    gone = [k for k in ("model", "effort") if doc[k] is None]
-    if gone:
-        doc["missing"] = " and ".join(gone) + " not in the transcript"
-    return doc
-
-
-def tool_use_id(path):
-    if not path:
-        return None
-    meta = path[:-len(".jsonl")] + ".meta.json" if path.endswith(".jsonl") else None
-    try:
-        return json.load(open(meta)).get("toolUseId") if meta else None
-    except (OSError, ValueError):
-        return None
 
 
 def compare(dispatch, act):
@@ -351,6 +293,10 @@ def stop(payload, log, kdir):
     if start is not None:
         doc = {"name": start.get("name"), "role": start.get("role"), "model": start.get("model"), "id": agent_id}
         kind = "agent.stop" if start.get("role") == "rotation" else ("agent.end" if not ended else None)
+        paused = own_running_tasks(path, bg) if kind == "agent.end" else []
+        if paused:
+            # a pause, not an end: the agent is still registered as running and waits on its own background task
+            kind, doc["paused"] = "agent.stop", paused
         if kind == "agent.end":
             doc["status"] = "ok"
         ref = dispatch or ({"id": linked.get("dispatch"), "toolUseId": linked.get("toolUseId")} if linked else None)

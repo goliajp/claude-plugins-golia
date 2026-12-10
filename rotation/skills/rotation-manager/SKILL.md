@@ -41,7 +41,7 @@ At report verification confirm the executor consumed the intent through the kern
 2. The project's verification block, pasted verbatim into `verified:`
 3. Fill the executor prompt (`prev` / `verified` / `next` = the handoff's next-item section verbatim / `inbox` / `leftover`)
 4. `Agent` with `subagent_type` = `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" executor` (`rotation:executor`, or the project's own type), no `model` or `effort` (the definition sets both; a dispatch hook records the call and, in enforce mode, refuses `general-purpose` and a model or effort other than the type's), **no isolation**. On its id, at once: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"`, then `bash .claude/rotation/manager_log.sh spawn <id> <name>`
-5. `bash .claude/rotation/watchdog.sh` with `run_in_background: true` (long timeout). Then wait; nothing else runs
+5. `bash .claude/rotation/watchdog.sh` with `run_in_background: true` (long timeout). Then wait; nothing else runs. Never ask the executor to check in or report progress
 
 ## Watchdog first word → action (then re-arm)
 
@@ -65,6 +65,8 @@ Without the `manager_log.sh resume`, the re-armed watchdog reports the same WAKE
 Record: `bash .claude/rotation/manager_log.sh verify 1=pass … 9=fail`. File: `bash .claude/rotation/report_save.sh <rid> <report file>` — `rid` is the round that **closed** (the verdict's), not the id the trigger just opened. Report three lines to the operator (`ROTATION-CLOSED` · readings · `verdict: <form> run=[…] carry=[…] red=N`); back to Start.
 
 ## Interruptions
+
+- A message from the running executor before its report: reply only to `ROTATION-ASK <question>` (a decision only you or the operator can make: answer it, or ask the operator and pass the decision on). Any other message (progress, an acknowledgement) ends your turn without a `SendMessage`
 
 - Rate limit on the executor (`resets <time>` in the notification): `bash .claude/rotation/event.sh quota.hit quota.resets=<time> quota.agent=<id>`; the watchdog's QUOTA says when
 - A `<task-notification>` for an agent you did not start (a worker, reviewer or research agent the executor started in the background, against its protocol): Claude Code delivers it to you, and the executor never sees it. `SendMessage` it verbatim to the running executor (the id you registered it with; `recover.sh` lists it under `running rotation executors`), prefixed "A notification for your agent <task-id>, delivered to the manager:", then `bash .claude/rotation/manager_log.sh resume <executor id> wake <name>`. Do not act on its content yourself
