@@ -381,6 +381,14 @@ ln -s releases/9.9.9 "$R/home/current"
 echo "$R/home/current" > "$REPO/.claude/rotation/kernel.path"
 out=$(doctor)
 expect_has "17 the release pointer: PASS with version and commit" "$out" "^PASS kernel\.path $R/home/current → release 9\.9\.9 \(0123456789ab\)$"
+expect_has "17 a release without the hook scripts: WARN, those hooks run from the plugin root" "$out" "^WARN hooks the release lacks stop_hook\.sh session_start_hook\.sh dispatch_hook\.sh subagent_stop_hook\.sh: those hooks run from the plugin root"
+touch "$RELD/bin/stop_hook.sh" "$RELD/bin/session_start_hook.sh" "$RELD/bin/dispatch_hook.sh"
+out=$(doctor)
+expect_has "17 a release missing one hook: WARN naming it" "$out" "^WARN hooks the release lacks subagent_stop_hook\.sh:"
+touch "$RELD/bin/subagent_stop_hook.sh"
+out=$(doctor)
+expect_has "17 a release with all four hooks: PASS, the hooks run from its bin/" "$out" "^PASS hooks run from $R/home/current/bin "
+expect_not "…and no hooks WARN" "$out" '^WARN hooks'
 
 # ── 15. usage ───────────────────────────────────────────────────────────
 setup usage

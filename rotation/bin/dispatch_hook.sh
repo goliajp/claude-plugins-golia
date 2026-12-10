@@ -22,6 +22,8 @@
 # that line is the only sign the call went through unchecked.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# a project on a release runs the release's copy of this hook (exec, nothing below runs here)
+. "$SCRIPT_DIR/hook_release.sh"
 _ROTATION_MAIN_TREE=1
 . "$SCRIPT_DIR/lib.sh"
 input=$(cat)
