@@ -1,5 +1,5 @@
 {
-  "description": "rotation kernel hooks: the INV-1..5 gate at every turn end while a rotation intent is pending (Stop), kernel.path and the recovery page at session start (SessionStart), and the mechanical end-of-agent events for registered executors and workers (SubagentStop)",
+  "description": "rotation kernel hooks: the INV-1..5 gate at every turn end while a rotation intent is pending (Stop), kernel.path and the recovery page at session start (SessionStart), every Agent call recorded (and in enforce mode refused when it is not a rotation type at its tier's model and effort) while a round runs (PreToolUse), and the mechanical end-of-agent events for registered executors and workers with the model and effort the agent actually ran on (SubagentStop)",
   "hooks": {
     "Stop": [
       {
@@ -30,6 +30,18 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/session_start_hook.sh\"",
             "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/dispatch_hook.sh\"",
+            "timeout": 10
           }
         ]
       }

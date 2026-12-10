@@ -39,6 +39,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 
 - The `subagent_type` is the second column of `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" --list` for the type: `rotation:<type>`, or the project's own type where its rotation.conf names one (`ROTATION_AGENT_TYPE_<TYPE>`). Pass no `model` and no `effort` in the call: the definition carries them. `<model>` in the commands below is the `model=` that line shows.
 - Register before the `Agent` call: `ROTATION_AGENT_WORKTREE=<path> bash .claude/rotation/agent_log.sh start <name> <role> <model> "<task>"`. When the call returns: `ROTATION_AGENT_ID=<the id it returned> bash .claude/rotation/agent_log.sh end <name>` (`ROTATION_AGENT_STATUS=abandoned` when given up).
+- The `description` starts with `<step>#<attempt>` (`s3#2 fix the parser`: the plan's step, the how-many-th try at it); the dispatch record reads both from it.
 - Agents run in the foreground, never with `run_in_background: true`. Parallel agents go in one message as several `Agent` calls.
 - An agent that changes files gets `isolation: worktree`; name the base branch, its agent name and its scratch directory in its task. Reviewer, research and collector agents run without isolation.
 - Land a worker's commits yourself: `git cherry-pick --no-commit`, take a reviewer's `REVIEW` line as the conclusion (do not read a long diff yourself), commit as your own. The `Agent-Origin:` trailer never reaches the base branch. Then `git worktree remove --force`, `git branch -D`, remove the scratch.

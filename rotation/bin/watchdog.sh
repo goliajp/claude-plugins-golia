@@ -57,6 +57,11 @@
 #                             to the main tree (the manager session, in the 2026-10-01 incident).
 #   MULTI-EXECUTOR (exit 15)  more than one rotation executor of this round is registered as running; the
 #                             protocol runs one at a time, the stale one has to be ended (checked first)
+#   DEVIATION      (exit 17)  an agent of this round ran on another model or effort than its dispatch expected, or was
+#                             dispatched as general-purpose: an agent.deviation (the SubagentStop hook) recorded since
+#                             this watchdog started (with --once, since the round's start). Checked right after
+#                             MULTI-EXECUTOR; not read when rotation.conf sets ROTATION_DISPATCH_MODE=off. The manager
+#                             reports the line to the operator as is and re-arms
 #   WINDOW-OVERDUE (exit 16)  a window this lane opened (window.sh) is still open --wake seconds after its
 #                             `until`, with no extend or close since: whoever holds it stopped saying how long
 #                             (checked after QUOTA, before WAKE)
@@ -72,7 +77,7 @@
 #           floor for all; on a hit it prints `== lane <name> ==` and the line for every lane that hit, and exits
 #           with the highest of their codes. With --once every lane's line is printed under its header
 #
-# exit: 10–16 as above · 0 only with --once · 1 the check itself failed · 2 usage
+# exit: 10–17 as above · 0 only with --once · 1 the check itself failed · 2 usage
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

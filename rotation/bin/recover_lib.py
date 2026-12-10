@@ -6,7 +6,7 @@ Two entry points, both read-only:
   watch --stale S --wake S --dirty S --floor TS
                                   one watchdog pass: prints `OK` (exit 0) or one reason line
                                   WAKE (10) / STALE (11) / QUOTA (12) / DIRTY (13) / FOREIGN-COMMIT (14) /
-                                  MULTI-EXECUTOR (15) / WINDOW-OVERDUE (16). --wake is the one wait for both WAKEs on a silent executor:
+                                  MULTI-EXECUTOR (15) / WINDOW-OVERDUE (16) / DEVIATION (17). --wake is the one wait for both WAKEs on a silent executor:
                                   after a satisfied executor.waiting, and after a remote.end of this round with no
                                   executor event since (a manager.resume after it restarts that clock), the
                                   latter only while no executor.waiting is in force and still unmet and no other
@@ -27,6 +27,7 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
   ROTATION_MANAGER_ACTIVE    the manager marker file; FOREIGN-COMMIT is checked only while it exists
   ROTATION_AGENT_ORIGIN_PATTERN  the commit-message pattern of agent-landed commits
   ROTATION_BASE_BRANCH       the branch worktrees are compared against (default: the main tree's branch)
+  ROTATION_DISPATCH_MODE     observe | enforce | off (rotation.conf, default observe); DEVIATION is not read when off
   ROTATION_REMOTE_PROBE_CMD  shell command whose output is shown verbatim (processes, lock queue)
   ROTATION_REMOTE_GREP_CMD   command called as `<cmd> <log> <marker> [host]` for a job recorded with a host:
                              exit 0 = marker seen in the remote log, 1 = not seen, anything else = unknown.
@@ -108,7 +109,7 @@ MANAGER_ACTIVE = os.environ.get('ROTATION_MANAGER_ACTIVE', '')
 CODEX_THREAD = os.environ.get('CODEX_THREAD_ID')
 CURRENT_SESSION = os.environ.get('CLAUDE_CODE_SESSION_ID') or (f'codex:{CODEX_THREAD}' if CODEX_THREAD else None)
 WINDOW_LOGS = [p for p in (os.environ.get('ROTATION_WINDOW_LOGS') or '').split(':') if p]
-EXIT = {'WAKE': 10, 'STALE': 11, 'QUOTA': 12, 'DIRTY': 13, 'FOREIGN-COMMIT': 14, 'MULTI-EXECUTOR': 15, 'WINDOW-OVERDUE': 16}
+EXIT = {'WAKE': 10, 'STALE': 11, 'QUOTA': 12, 'DIRTY': 13, 'FOREIGN-COMMIT': 14, 'MULTI-EXECUTOR': 15, 'WINDOW-OVERDUE': 16, 'DEVIATION': 17}
 
 
 def read_jsonl(path):
@@ -1162,6 +1163,17 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
     if len(multi) > 1:
         names = ','.join(f"{a['name']}({a.get('id') or 'no-id'})" for a in multi)
         return 'MULTI-EXECUTOR', f"MULTI-EXECUTOR n={len(multi)} executors={names} · one rotation executor at a time, end the stale one"
+
+    # an agent of this round ran on another model or effort than its dispatch expected (the SubagentStop hook's
+    # agent.deviation), recorded since this watchdog started: the manager passes the line on to the operator as is
+    if (os.environ.get('ROTATION_DISPATCH_MODE') or 'observe') != 'off':
+        devs = [e for e in events if e.get('kind') == 'agent.deviation' and (e.get('ts') or 0) >= max(floor, rnd['ts'] or 0)]
+        if devs:
+            c = devs[-1].get('check') if isinstance(devs[-1].get('check'), dict) else {}
+            exp, act = c.get('expected') or {}, c.get('actual') or {}
+            return 'DEVIATION', (f"DEVIATION n={len(devs)} last={c.get('agentId')} type={c.get('subagentType')} diff={','.join(c.get('diff') or []) or '-'} "
+                                 f"expected={exp.get('model') or '-'}/{exp.get('effort') or '-'} actual={act.get('model') or '-'}/{act.get('effort') or '-'} "
+                                 f"at {devs[-1].get('at')} · report this line to the operator as is · agent={who}")
 
     q = quota_state(events, now)
     if q and q['pending'] and q['due']:

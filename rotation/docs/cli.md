@@ -55,6 +55,7 @@ For every command marked `conf` below, in this order:
 | `claim list` | `[GLOB]` | `claim.sh list` | yes | conf | 0 · 2 usage |
 | `event add` | `KIND [key=value]...` | `event.sh` | — | conf | 0 · 2 usage or a required key missing |
 | `agent start` / `agent end` | `NAME ROLE MODEL [TASK] [REPORT]` | `agent_log.sh start` / `end` | — | conf | 0 · 2 usage |
+| `agent type` | `TYPE` \| `--list` | `agent_type.sh` | — | conf | 0 · 2 usage or unknown type |
 | `manager start` · `spawn` · `resume` · `verify` · `stop` | as `manager_log.sh` | `manager_log.sh <verb>` | — | conf | 0 · 2 usage |
 | `remote run` | `HOST COMMAND FIELD...` | `remote_run.sh` | — | conf | ssh's (255 link died) · 2 usage · 65 no pid line |
 | `run preflight` · `gate` · `close-segment` · `bench` | as the adapter contract | `adapter_run.sh <verb>` | — | conf | the command's · 2 not registered · 64 exit 0 without the record |
@@ -67,13 +68,13 @@ For every command marked `conf` below, in this order:
 | `trigger gate` | | `trig_gate.sh` | — | conf | 0 · 1 FAIL · 2 configuration |
 | `trigger check` | `[RID]` | `check.sh` | — | conf | 0 · 1 · 2 |
 | `reap` | | `kill_stray_shells.sh` | — | conf | 0 · 1 no Claude Code ancestor found |
-| `watch` | `[--all] [--interval S] [--stale S] [--wake S] [--dirty S] [--once]` | `watchdog.sh` | — | conf | 10–16 the reason · 0 only with `--once` · 1 · 2 usage |
+| `watch` | `[--all] [--interval S] [--stale S] [--wake S] [--dirty S] [--once]` | `watchdog.sh` | — | conf | 10–17 the reason · 0 only with `--once` · 1 · 2 usage |
 | `recover` | `[--all] [--no-probe]` | `recover.sh` | yes | conf | 0 · 2 usage |
 | `log` | `[--tail N]` | `log.sh` | yes | conf | 0 · 2 usage |
 | `stats` | `[--tail N] [-- --project NAME]` | `stats.sh` | — | conf | 0 · 2 |
 | `stats effect` | `[--tail N]` | `stats.sh --effect` | yes | conf | 0 · 2 |
 | `stats suggest` | | `stats.sh --suggest` | — | conf | 0 · 2 |
-| `hook stop` · `subagent-stop` · `session-start` | (hook input on stdin) | `stop_hook.sh` · `subagent_stop_hook.sh` · `session_start_hook.sh` | — | cwd | 0 |
+| `hook stop` · `subagent-stop` · `dispatch` · `session-start` | (hook input on stdin) | `stop_hook.sh` · `subagent_stop_hook.sh` · `dispatch_hook.sh` · `session_start_hook.sh` | — | cwd | 0 |
 | `self version` | | built in: `hardev <version> (conf format <n>)`, both from `bin/lib.sh` | — | — | 0 · 2 |
 | `self path` | | built in: the plugin root | — | — | 0 · 2 |
 | `self install` | `[--force]` | built in | — | — | 0 · 1 a different file is there · 2 |
