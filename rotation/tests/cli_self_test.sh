@@ -39,6 +39,7 @@ claim drop crates/a|$BIN/claim.sh drop crates/a
 claim list|$BIN/claim.sh list
 event add foo k=v|$BIN/event.sh foo k=v
 agent codex-model fable|$BIN/codex_model.sh fable
+agent type --list|$BIN/agent_type.sh --list
 agent start w worker opus task|$BIN/agent_log.sh start w worker opus task
 agent end w worker opus|$BIN/agent_log.sh end w worker opus
 manager start|$BIN/manager_log.sh start
@@ -69,16 +70,18 @@ stats effect|$BIN/stats.sh --effect
 stats suggest|$BIN/stats.sh --suggest
 hook stop|$BIN/stop_hook.sh
 hook subagent-stop|$BIN/subagent_stop_hook.sh
+hook dispatch|$BIN/dispatch_hook.sh
 hook session-start|$BIN/session_start_hook.sh
 self version|(built-in) self version
 self path|(built-in) self path
 self install|(built-in) self install
 self uninstall|(built-in) self uninstall
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "54"
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "56"
 
 ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.2-astra","reasoning_effort":"medium"}'
-ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol"}'
+ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
+ok "Codex lean dispatch" "$("$H" agent codex-model lean)" '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
 "$H" agent codex-model unknown >/dev/null 2>&1
 ok "unknown model role refused" "$?" 2
 
@@ -161,7 +164,7 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "54"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "56"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
 ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge lanereturn "
@@ -241,8 +244,9 @@ lane_close.sh||lane_close.sh
 lane_merge.sh|--returned t why|lane_merge.sh --returned t why
 window.sh|status bench|window.sh status bench
 claim.sh|list|claim.sh list
+agent_type.sh|--list|agent_type.sh --list
 EOF
-ok "8 every shim has a case above" "$(cd "$S/.claude/rotation" && printf '%s\n' *.sh | grep -c .)" "26"
+ok "8 every shim has a case above" "$(cd "$S/.claude/rotation" && printf '%s\n' *.sh | grep -c .)" "27"
 (cd "$S/.claude" && bash "$S/.claude/rotation/event.sh" cli.note note.kind=shim >/dev/null 2>&1)
 ok "8 a real call through a hardev shim writes the project's event" "$(grep -c '"shim"' "$S/.claude/rotation-state/events.jsonl" 2>/dev/null)" "1"
 (cd "$S" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$BIN/init.sh" --lane plat --shims hardev >/dev/null 2>&1)
@@ -259,7 +263,7 @@ ok "8 … only project.sh" "$(cd "$N/.claude/rotation" && printf '%s\n' *.sh)" "
 L="$T/legacy"; mkdir -p "$L"; git -C "$L" init -q && git -C "$L" commit -q --allow-empty -m init
 out=$(cd "$L" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$BIN/init.sh" 2>&1)
 has "8 default stays legacy: the shim execs the kernel script" "$(cat "$L/.claude/rotation/event.sh")" '^exec "\$\(cat "\$d/kernel.path"\)/bin/event.sh" "\$@"$'
-has "8 … and init's line is unchanged" "$out" "^init: 25 shims in .*/legacy/.claude/rotation$"
+has "8 … and init's line is unchanged" "$out" "^init: 26 shims in .*/legacy/.claude/rotation$"
 out=$(cd "$L" && bash "$BIN/init.sh" --shims bogus 2>&1); rc=$?
 ok "8 --shims bogus: exit 2" "$rc" "2"
 

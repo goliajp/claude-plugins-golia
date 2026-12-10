@@ -26,7 +26,7 @@ Four things, in a loop: **verify → compose the prompt → start one executor �
 1. `git status --porcelain` empty; `bash .claude/rotation/log.sh --tail 1` gives `prev:`
 2. The project's verification block (its own read-only commands); paste the output verbatim into `verified:`
 3. Fill the executor prompt: `prev` / `verified` / `next` (the handoff's next-item section, verbatim) / `inbox` (the operator's queued interjections, or "none") / `leftover` (what the previous round left, or "none")
-4. `Agent` (`subagent_type: general-purpose`, the project's model, **no isolation** — the executor works on the main tree). The moment the call returns an id: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"` (records `agent.start` + `rotation.start`, writes `manager.active`; refused without the id), then `bash .claude/rotation/manager_log.sh spawn <id> <name>`
+4. `Agent` with `subagent_type` = `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" executor` (`rotation:executor`, or the project's own type), no `model` or `effort`, **no isolation** — the executor works on the main tree. The moment the call returns an id: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"` (records `agent.start` + `rotation.start`, writes `manager.active`; refused without the id), then `bash .claude/rotation/manager_log.sh spawn <id> <name>`
 5. `bash .claude/rotation/watchdog.sh` with `run_in_background: true` (a long timeout). Its exit is the notification. Then wait; nothing else runs
 
 ### The watchdog's first word (exit code) and what to do
@@ -34,6 +34,7 @@ Four things, in a loop: **verify → compose the prompt → start one executor �
 | first word | exit | do |
 |---|---|---|
 | `MULTI-EXECUTOR` | 15 | two executors registered as running — end the stale one: `ROTATION_AGENT_STATUS=abandoned bash .claude/rotation/agent_log.sh end <name> rotation <model>`; do not start another |
+| `DEVIATION` | 17 | an agent of the round ran on another model or effort than its dispatch expected, or was dispatched as `general-purpose` (`agent.deviation`), only with `ROTATION_DISPATCH_MODE=enforce` → print the line to the operator as is; nothing else changes |
 | `WAKE` | 10 | what the executor waited for has happened (a worker ended, a remote job ended) and it has not moved → `SendMessage <id>` "What you were waiting for is done: <the line's detail>. Continue." → `bash .claude/rotation/manager_log.sh resume <id> wake <name>` (without the resume the next watchdog reports the same WAKE) |
 | `STALE` | 11 | no event and no commit for `--stale` seconds → `recover.sh`, act on its last line |
 | `QUOTA` | 12 | the recorded reset time passed and nothing followed → `SendMessage <id>` "Quota is restored; continue." → `manager_log.sh resume <id> quota <name>` |
@@ -89,6 +90,12 @@ The plugin ships one agent definition per kernel role and kind of work, dispatch
 | `debug` | worker | the same step failed twice: reproduction, root cause, back to design when the plan is wrong |
 
 The model and effort a dispatch passes override the definition's, so a dispatch names the type and passes neither. A project that needs its own definition for a type writes it under its own name and names it in `rotation.conf` (`ROTATION_AGENT_TYPE_<TYPE>`, [configuration.md](configuration.md)); `agent_type.sh <type>` prints the type to dispatch.
+
+### Dispatch records
+
+The plugin's PreToolUse hook (`dispatch_hook.sh`) sees every `Agent` call of the project and records the round's as `agent.dispatch`. A call is the round's when it comes from the manager session (the session id the last `manager.start` / `manager.spawn` recorded, with no `manager.stop` since) or from an agent of its chain: one registered by `agent.start`, or one whose own dispatch is recorded (the tool call id in its transcript's `.meta.json`). Every other session of the project, and what it dispatches, is neither recorded nor refused. The record holds the caller, the step and attempt (a description that starts with `<step>#<attempt>`, e.g. `s3#2 fix the parser`; null otherwise), the `subagent_type`, the model and effort passed, the expectation (roles.tsv → tier → the tiers.tsv claude row in force) and the two tables' versions. When the agent stops, the SubagentStop hook reads the model and effort it actually ran on from its transcript and records one check: `agent.verified`, `agent.deviation` (another model or effort, or a `general-purpose` dispatch; the watchdog's `DEVIATION` in enforce mode), or `agent.unverified` when the transcript shows no actual value — missing evidence, never counted as no deviation — or when the dispatch named the project's own type (`ROTATION_AGENT_TYPE_<TYPE>`, `reason="project type"`: its definition, not the tier, sets the model and effort, so the dispatch has no expectation). `rotation.conf` `ROTATION_DISPATCH_MODE`: `observe` (default) records only; `enforce` also refuses `general-purpose` and a model or effort other than the expectation, the refusal lists the types, and the watchdog reports each `agent.deviation` as `DEVIATION`; `off` records and checks nothing. The hook's registration is read at session start: a manager started before the plugin had it records nothing, so switch a project to `enforce` only after its events show an `agent.dispatch`.
+
+A one-time escalation (a step retried one tier up) is an event the kernel writes: `event.sh permit.issue permit.id=<id> permit.type=<type> permit.model=<full name> permit.effort=<effort> [permit.tier=<tier>] [permit.reason=…]`. The next dispatch of that type that passes that model (or its alias) and effort takes it: its expectation is the permit's, it is allowed in enforce mode, and `permit.use` records that the permit is spent. Anyone who can run `event.sh` can issue a permit for now; who may issue one, and its tie to a step and a round, is not settled yet.
 
 ## The executor
 

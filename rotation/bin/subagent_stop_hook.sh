@@ -8,7 +8,15 @@
 #   any other registered agent     agent.end   — a worker the executor was waiting for is done; the
 #                                                watchdog's WAKE reads it (recorded once: a later
 #                                                agent_log.sh end for the same agent is the usual second row)
-# An id the events do not know is somebody else's agent: nothing is written.
+# Both carry what the agent actually ran on, read from agent_transcript_path (actual={model,effort}, with
+# `missing` when the transcript does not show one), and the payload's background_tasks.
+# When the agent answers an agent.dispatch the PreToolUse hook (dispatch_hook.sh) recorded in this lane (matched
+# by the tool call's id in the transcript's .meta.json, else by the prompt), one check event follows, once per
+# dispatch: agent.verified (actual = expected), agent.deviation (a model or effort that differs, or a
+# general-purpose dispatch), agent.unverified (the transcript holds no actual value: missing evidence, never
+# counted as no deviation; or a dispatch of the project's own type, whose definition the kernel does not know:
+# reason="project type"). With ROTATION_DISPATCH_MODE=off no check is made.
+# An id neither the agent.start events nor a dispatch know is somebody else's agent: nothing is written.
 # Always exits 0: a hook failure must never break the session.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -23,44 +31,12 @@ if [ -z "$ROTATION_LANE" ] && [ -d "$CLAUDE_DIR/rotation-lanes" ]; then
   done
 fi
 [ -f "$EVENTS_LOG" ] || exit 0
-pairs=$(python3 - "$EVENTS_LOG" "$input" <<'PY'
-import json, sys
-hook = json.loads(sys.argv[2] or "{}")
-agent_id = hook.get("agent_id") or ""
-if not agent_id:
-    raise SystemExit
-# the latest agent.start carrying this id, and whether an agent.end of the same name followed it
-start, ended = None, False
-with open(sys.argv[1]) as f:
-    for line in f:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            e = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        a = e.get("agent") if isinstance(e.get("agent"), dict) else {}
-        if e.get("kind") == "agent.start" and a.get("id") == agent_id:
-            start, ended = a, False
-        elif e.get("kind") == "agent.end" and start and a.get("name") == start.get("name"):
-            ended = True
-if start is None:
-    raise SystemExit
-doc = {"name": start.get("name"), "role": start.get("role"), "model": start.get("model"), "id": agent_id}
-if start.get("role") == "rotation":
-    kind = "agent.stop"
-elif not ended:
-    kind, doc["status"] = "agent.end", "ok"
-else:
-    raise SystemExit
-print(kind)
-print("agent=raw:" + json.dumps(doc, ensure_ascii=False))
-print("hook=raw:" + json.dumps({"event": "SubagentStop", "agentType": hook.get("agent_type"),
-                                 "transcript": hook.get("agent_transcript_path")}, ensure_ascii=False))
-PY
-) || exit 0
-[ -n "$pairs" ] || exit 0
-kind=$(printf '%s\n' "$pairs" | sed -n 1p)
-autorun_record_event "$kind" "$(printf '%s\n' "$pairs" | sed -n 2p)" "$(printf '%s\n' "$pairs" | sed -n 3p)"
+out=$(printf '%s' "$input" | python3 "$SCRIPT_DIR/dispatch_lib.py" stop - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)") || exit 0
+while IFS= read -r row; do
+  [ -n "$row" ] || continue
+  IFS=$'\t' read -r -a f <<<"$row"
+  autorun_record_event "${f[@]}"
+done <<EOF
+$out
+EOF
 exit 0

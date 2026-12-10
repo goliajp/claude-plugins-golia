@@ -12,14 +12,14 @@ The manager session does four things: verify → compose the prompt → start on
 - `RESPAWN executor leftover=…`: start a new executor with the page's leftovers in `leftover:`; an executor registered by another session cannot be continued (`mismatch` / `no-session`) — always a new one
 - `IDLE`: proceed to the start
 
-Then re-arm the watchdog: `bash .claude/rotation/watchdog.sh` with `run_in_background: true` (its exit is the notification: WAKE 10 / STALE 11 / QUOTA 12 / DIRTY 13 / FOREIGN-COMMIT 14 / MULTI-EXECUTOR 15).
+Then re-arm the watchdog: `bash .claude/rotation/watchdog.sh` with `run_in_background: true` (its exit is the notification: WAKE 10 / STALE 11 / QUOTA 12 / DIRTY 13 / FOREIGN-COMMIT 14 / MULTI-EXECUTOR 15 / DEVIATION 17, the last only with `ROTATION_DISPATCH_MODE=enforce` — pass a DEVIATION line to the operator as is).
 
 ## Start
 
 1. `git -C <project> status --porcelain` must be empty; the last row of `rotations.jsonl` (`bash .claude/rotation/log.sh --tail 1`) gives `prev:`
 2. The verification block: {{VERIFY_COMMANDS}} — paste the output verbatim into `verified:`
-3. Fill `templates/rotation-agent-prompt.md` (the project's filled copy: {{EXECUTOR_PROMPT_PATH}}): `prev` / `verified` / `next` (the handoff's "{{HANDOFF_NEXT_HEADING}}" section) / `inbox` / `leftover`
-4. `Agent` (`subagent_type: general-purpose`, the project's model, no isolation) with that prompt; the moment it returns an id: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"` (records `agent.start` + `rotation.start`, writes `manager.active`) and `bash .claude/rotation/manager_log.sh spawn <id> <name>`
+3. Fill `templates/rotation-agent-prompt.md` (the project's filled copy: {{EXECUTOR_PROMPT_PATH}}): `prev` / `verified` / `next` (the handoff's "{{HANDOFF_NEXT_HEADING}}" section) / `inbox` / `leftover`. Its `{{REVIEW_RULES}}` is filled once, in the project's copy: the project rules a reviewer checks against, quoted verbatim, or `none`. A goliajp project quotes its repository standard's rule that nothing tracked by git contains, cites or depends on `.claude/`, `.dev/` or `.tmp/` (a reviewer checks references to those directories only when the task quotes such a rule)
+4. `Agent` with `subagent_type` = the output of `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" executor` (`rotation:executor` unless rotation.conf names the project's own type), no `model`, no `effort` (the type's definition sets both), no isolation, with that prompt; the moment it returns an id: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"` (`<model>` = the model column of `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" --list` for executor) (records `agent.start` + `rotation.start`, writes `manager.active`) and `bash .claude/rotation/manager_log.sh spawn <id> <name>`
 5. Wait for the notification. Nothing else runs meanwhile.
 
 A `<task-notification>` for an agent you did not start is a worker the executor started in the background: Claude Code delivers its end to you, not to the executor. `SendMessage` it verbatim to the running executor (`recover.sh` lists it under `running rotation executors`), prefixed "A notification for your agent <task-id>, delivered to the manager:", then `bash .claude/rotation/manager_log.sh resume <executor id> wake <name>`. Do not act on its content yourself.

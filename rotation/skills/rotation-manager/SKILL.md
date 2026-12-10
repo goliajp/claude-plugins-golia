@@ -10,7 +10,7 @@ Four things in a loop: **verify → compose the executor prompt → start one ex
 
 ## Running in Codex
 
-Use the same project shims, lane, gate and close report. When a project assigns a Fable or Opus role, read its exact `spawn_agent` model parameters with `hardev agent codex-model fable` or `hardev agent codex-model opus`. Pass every returned field through to the launcher.
+Use the same project shims, lane, gate and close report. When a project assigns a Fable or Opus role, read its exact `spawn_agent` model and effort with `hardev agent codex-model best|main|lean` (`fable` = best, `opus` = main), from the tiers table. Pass every returned field through to the launcher.
 
 Use `fork_turns="none"` for a model override. Include the project path, lane, role and full task in the prompt. For a worktree worker create its worktree first and give the child that path. For a marspot helper, pass the same model and any explicit effort through its launcher, verify the effective settings and keep the pane address for messages. Register the child's thread UUID as `ROTATION_AGENT_ID` and its actual model in `agent_log.sh start`. If the launcher returns a task path, obtain the child's `CODEX_THREAD_ID` from the child and keep its task path for messaging. Use `send_message` for an active child and `followup_task` for an idle one. Record the end explicitly. The Codex thread ID in the shell identifies the manager to recovery. At session startup run recovery explicitly. Run the watchdog in a shell tool session, retaining its session ID for polling.
 
@@ -40,7 +40,7 @@ At report verification confirm the executor consumed the intent through the kern
 1. `git status --porcelain` empty; `bash .claude/rotation/log.sh --tail 1` → `prev:`
 2. The project's verification block, pasted verbatim into `verified:`
 3. Fill the executor prompt (`prev` / `verified` / `next` = the handoff's next-item section verbatim / `inbox` / `leftover`)
-4. `Agent` (`subagent_type: general-purpose`, the project's model, **no isolation**). On its id, at once: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"`, then `bash .claude/rotation/manager_log.sh spawn <id> <name>`
+4. `Agent` with `subagent_type` = `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" executor` (`rotation:executor`, or the project's own type), no `model` or `effort` (the definition sets both; a dispatch hook records the call and, in enforce mode, refuses `general-purpose` and a model or effort other than the type's), **no isolation**. On its id, at once: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"`, then `bash .claude/rotation/manager_log.sh spawn <id> <name>`
 5. `bash .claude/rotation/watchdog.sh` with `run_in_background: true` (long timeout). Then wait; nothing else runs
 
 ## Watchdog first word → action (then re-arm)
@@ -48,6 +48,7 @@ At report verification confirm the executor consumed the intent through the kern
 | word | exit | action |
 |---|---|---|
 | `MULTI-EXECUTOR` | 15 | `ROTATION_AGENT_STATUS=abandoned agent_log.sh end <stale name> rotation <model>`; start nothing |
+| `DEVIATION` | 17 | an agent ran on another model or effort than its type's, or was dispatched as `general-purpose` (only with `ROTATION_DISPATCH_MODE=enforce`): report the line to the operator as is; nothing else changes |
 | `WAKE` | 10 | `SendMessage <id>` "What you were waiting for is done: <detail>. Continue." → `manager_log.sh resume <id> wake <name>` |
 | `STALE` | 11 | `recover.sh`, act on its last line |
 | `QUOTA` | 12 | `SendMessage <id>` "Quota is restored; continue." → `manager_log.sh resume <id> quota <name>` |

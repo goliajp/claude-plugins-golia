@@ -322,6 +322,44 @@ ev 400 agent.end "$(agent w2 worker '"status":"ok"')"
 out=$(watch); expect_eq "WAKE: every listed worker ended → exit 10" "$?" "10"
 expect_has "WAKE workers line" "$out" "WAKE workers=w1,w2"
 
+# ── the dispatch hooks' records are not executor activity: WAKE and STALE read the same with them ──
+# inject <seconds ago>: one of each record-only kind, naming the round's agents the way the hooks do
+inject() {
+  local chk='"check":{"dispatch":"tu-x","agentId":"w2","subagentType":"rotation:worker","expected":{"model":"a","effort":"medium"},"actual":{"model":"b","effort":"low"},"diff":["model"]}'
+  ev "$1" agent.dispatch '"dispatch":{"id":"tu-x","decision":"allow","subagentType":"rotation:worker","toolUseId":"tu-x","caller":{"agentId":"ex1"}}'
+  ev "$1" agent.verified "$chk"
+  ev "$1" agent.deviation "$chk"
+  ev "$1" agent.unverified "$chk"
+  ev "$1" permit.issue '"permit":{"id":"p1","type":"worker","model":"a","effort":"high"}'
+  ev "$1" permit.use '"permit":{"id":"p1","dispatch":"tu-x"}'
+}
+# same_with_records <label> <expected exit>: watchdog --once and the recover page, before and after inject, byte for byte
+same_with_records() {
+  local w1 w2 r1 r2 rc1 rc2
+  w1=$(ROTATION_NOW=$NOW watch); rc1=$?; r1=$(ROTATION_NOW=$NOW run "$BIN/recover.sh" --no-probe)
+  inject 60
+  w2=$(ROTATION_NOW=$NOW watch); rc2=$?; r2=$(ROTATION_NOW=$NOW run "$BIN/recover.sh" --no-probe)
+  expect_eq "$1: watchdog exit $2 with and without the records" "$rc1/$rc2" "$2/$2"
+  expect_eq "$1: watchdog line unchanged by the records" "$w2" "$w1"
+  expect_eq "$1: recover page unchanged by the records" "$r2" "$r1"
+}
+reset
+ev 400 executor.waiting "\"remote\":{\"log\":\"$TMP/gate-abc.log\",\"marker\":\"[0-9]+ pass\"}"
+same_with_records "records after a remote executor.waiting" 10
+reset
+ev 900 agent.start "$(agent w1 worker)"
+ev 900 agent.start "$(agent w2 worker)"
+ev 800 executor.waiting '"workers":["w1","w2"]'
+ev 700 agent.end "$(agent w1 worker '"status":"ok"')"
+ev 400 agent.end "$(agent w2 worker '"status":"ok"')"
+same_with_records "records after a workers executor.waiting" 10
+reset
+ev 400 remote.end "\"remote\":{\"kind\":\"close.checks\",\"sha\":\"abc\",\"log\":\"$TMP/seg.log\",\"status\":\"ok\"}"
+same_with_records "records after a remote.end" 10
+reset
+ev 2000 preflight.end '"preflight":{"result":"PASS"}'
+same_with_records "records in a silent round" 11
+
 reset
 ev 2000 preflight.end '"preflight":{"result":"PASS"}'
 out=$(watch); expect_eq "STALE → exit 11" "$?" "11"
