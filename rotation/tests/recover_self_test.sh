@@ -502,7 +502,7 @@ run "$BIN/event.sh" Bad >/dev/null 2>&1; expect_eq "event.sh refuses a malformed
 expect_eq "refused events were not written" "$(wc -l < "$EV" | tr -d ' ')" "3"
 
 reset
-run "$BIN/agent_log.sh" start w9 worker m "task" >/dev/null
+run "$BIN/agent_log.sh" end w9 worker m "task" >/dev/null
 run env ROTATION_AGENT_ID=ag-77 ROTATION_AGENT_WORKTREE=/wt/w9 ROTATION_AGENT_SCRATCH=/s/w9 ROTATION_AGENT_GATE_LOG=/tmp/g.log \
   "$BIN/agent_log.sh" start w10 worker m "task" >/dev/null
 shape=$(python3 - "$EV" <<'PY'
@@ -526,7 +526,7 @@ s = [r for r in rows if r["kind"] == "rotation.start"]
 print(s[0]["mode"], s[0]["rotationAgent"], s[0]["agent"]["name"], s[0]["agent"]["id"], s[0]["rotationId"]) if s else print("none")
 PY
 )
-expect_eq "a rotation start also records rotation.start; worker starts do not" "$(printf '%s' "$shape" | head -1)" "agent.start agent.start agent.start rotation.start"
+expect_eq "a rotation start also records rotation.start; worker starts do not" "$(printf '%s' "$shape" | head -1)" "agent.end agent.start agent.start rotation.start"
 expect_eq "rotation.start carries mode, the executor name and its id" "$(printf '%s' "$shape" | tail -1)" "subagent rot-x rot-x ag-rot r-test"
 expect_has "the manager marker carries the executor id" "$(cat "$TMP/state/manager.active")" "id=ag-rot"
 expect_has "the manager marker carries the session" "$(cat "$TMP/state/manager.active")" "session=sess-A"
@@ -538,7 +538,7 @@ print(" ".join(f"{r['kind']}:{r['managerSession']}" if "managerSession" in r els
 PY
 )
 expect_eq "agent_log.sh records managerSession on the rotation start and rotation.start, not on worker starts" \
-  "$shape" "agent.start:- agent.start:- agent.start:sess-A rotation.start:sess-A"
+  "$shape" "agent.end:- agent.start:- agent.start:sess-A rotation.start:sess-A"
 SESSION=sess-B
 expect_has "from another session the same executor is RESPAWN" "$(action)" "RESPAWN executor leftover=executor:rot-x(ag-rot,mismatch);"
 SESSION=sess-A

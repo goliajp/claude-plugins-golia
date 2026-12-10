@@ -16,9 +16,13 @@
 #   off                nothing
 #
 # The lane: the one whose events register the caller's agent_id, else the lane of the payload's cwd, else the
-# first lane. Always exits 0; a refusal is the permissionDecision on stdout.
+# first lane. Always exits 0; a refusal is the permissionDecision on stdout. A failure of the hook itself (no
+# python3, tiers.tsv unreadable or short of a column, a payload that is not JSON) allows the call, as it must not
+# break the session, and adds one line to rotation-state/hook-errors.log, which doctor.sh reports: under enforce
+# that line is the only sign the call went through unchecked.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+_ROTATION_MAIN_TREE=1
 . "$SCRIPT_DIR/lib.sh"
 input=$(cat)
 [ -d "$PROJECT_ROTATION_DIR" ] || exit 0
@@ -54,7 +58,14 @@ if caller:
 fi
 
 [ -f "$EVENTS_LOG" ] || exit 0
-out=$(printf '%s' "$input" | python3 "$SCRIPT_DIR/dispatch_lib.py" pre - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)") || exit 0
+command -v python3 >/dev/null 2>&1 || { autorun_hook_error dispatch_hook "python3 not found"; exit 0; }
+err=$(mktemp "${TMPDIR:-/tmp}/rotation-hook.XXXXXX") || exit 0
+out=$(printf '%s' "$input" | ROTATION_CURRENT_ID=$(autorun_current_rotation_id) \
+  python3 "$SCRIPT_DIR/dispatch_lib.py" pre - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)" 2>"$err")
+rc=$?
+[ "$rc" -eq 0 ] || autorun_hook_error dispatch_hook "exit $rc: $(grep . "$err" | tail -1)"
+rm -f "${err:?}"
+[ "$rc" -eq 0 ] || exit 0
 deny=""
 while IFS= read -r row; do
   case "$row" in

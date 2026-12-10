@@ -58,8 +58,9 @@
 #   MULTI-EXECUTOR (exit 15)  more than one rotation executor of this round is registered as running; the
 #                             protocol runs one at a time, the stale one has to be ended (checked first)
 #   DEVIATION      (exit 17)  an agent of this round ran on another model or effort than its dispatch expected, or was
-#                             dispatched as general-purpose: an agent.deviation (the SubagentStop hook) recorded since
-#                             this watchdog started (with --once, since the round's start). Checked right after
+#                             dispatched as general-purpose: the agent.deviation events (the SubagentStop hook) of this
+#                             round not reported yet; printing the line records deviation.reported with their dispatch
+#                             ids, so no later watchdog (or --once) repeats them. Checked right after
 #                             MULTI-EXECUTOR; read only when rotation.conf sets ROTATION_DISPATCH_MODE=enforce (in
 #                             observe the deviation is an event and nothing more). The manager reports the line to the
 #                             operator as is and re-arms
@@ -143,6 +144,12 @@ FLOOR=$(date +%s)
 while :; do
   line=$(python3 "$SCRIPT_DIR/recover_lib.py" watch --stale "$STALE" --wake "$WAKE" --stopped "$STOPPED" --dirty "$DIRTY" --floor "$FLOOR")
   rc=$?
+  # the deviations this line reports are reported: the next watchdog (or --once) does not repeat them. The ids are
+  # the pass's own second line, so a deviation recorded after it is not marked without being counted
+  if [ "$rc" -eq 17 ]; then
+    autorun_record_event deviation.reported "reported=raw:${line#*$'\n'}"
+    line=${line%%$'\n'*}
+  fi
   if [ "$rc" -ne 0 ] || [ "$ONCE" -eq 1 ]; then
     printf '%s\n' "$line"
     exit "$rc"

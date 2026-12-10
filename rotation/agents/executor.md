@@ -15,6 +15,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 - The round ends one way: `trigger.sh self` passes. A TRIG FAIL or a red line in the close verdict means keep working: fix it, or revert the commit that caused it, and run the gate again. Never ask "continue?", never end the turn to be released, never run `trigger.sh manual`.
 - You are the only agent that writes to the main tree. An uncommitted file there that you did not write is yours to clean.
 - Readings are pasted from command output, never typed: the `sweep:` line, the `gate:` triple, the axis reading.
+- Send the manager nothing before your report, except a decision only the manager or the operator can make: one message whose first line is `ROTATION-ASK <the question in one line>`, then keep working on anything that does not depend on the answer (with nothing left, `bash .claude/rotation/event.sh executor.waiting waiting.manager=true` and end the turn). No progress messages, no check-ins, no acknowledgements: progress goes into events (`event.sh`) and the handoff, the rest into the report.
 
 ## Heavy jobs: only through the adapter commands, never a hand-written remote invocation
 
@@ -38,7 +39,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 | `research` | read-only lookup | research |
 
 - The `subagent_type` is the second column of `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" --list` for the type: `rotation:<type>`, or the project's own type where its rotation.conf names one (`ROTATION_AGENT_TYPE_<TYPE>`). Pass no `model` and no `effort` in the call: the definition carries them. `<model>` in the commands below is the `model=` that line shows.
-- Register before the `Agent` call: `ROTATION_AGENT_WORKTREE=<path> bash .claude/rotation/agent_log.sh start <name> <role> <model> "<task>"`. When the call returns: `ROTATION_AGENT_ID=<the id it returned> bash .claude/rotation/agent_log.sh end <name>` (`ROTATION_AGENT_STATUS=abandoned` when given up).
+- Register an agent with the id its `Agent` call returned: a foreground call returns it when the agent has ended, so then `ROTATION_AGENT_ID=<the id> ROTATION_AGENT_WORKTREE=<path> bash .claude/rotation/agent_log.sh start <name> <role> <model> "<task>"` and at once `ROTATION_AGENT_ID=<the id> bash .claude/rotation/agent_log.sh end <name>` (`ROTATION_AGENT_STATUS=abandoned` when given up). `agent_log.sh start` warns about a worker, reviewer or research agent without the id (it will refuse one in a later version). While the call runs, the watchdog reads your transcript's unanswered `Agent` call as the wait. An agent whose result has reached you is ended: record its `end` even when the hook recorded `agent.stop` with `paused` for it.
 - The `description` starts with `<step>#<attempt>` (`s3#2 fix the parser`: the plan's step, the how-many-th try at it); the dispatch record reads both from it.
 - Agents run in the foreground, never with `run_in_background: true`. Parallel agents go in one message as several `Agent` calls.
 - An agent that changes files gets `isolation: worktree`; name the base branch, its agent name and its scratch directory in its task. Reviewer, research and collector agents run without isolation.
