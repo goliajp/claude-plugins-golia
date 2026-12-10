@@ -313,7 +313,7 @@ expect_not "watchdog without --all: no lane headers" "$out" '^== lane '
 # ── K4: lane_close.sh and lane_merge.sh ─────────────────────────────────
 # a second project whose kernel is a copy with the trigger stubbed (its gate is TRIG-1..9 against stamps
 # and rows; lane_close only has to call it and act on its exit)
-KP="$TMP/kplug"; mkdir -p "$KP/bin"; cp "$KBIN"/*.sh "$KBIN"/*.py "$KP/bin/"
+KP="$TMP/kplug"; mkdir -p "$KP/bin"; cp "$KBIN"/*.sh "$KBIN"/*.py "$KP/bin/"; cp "$KBIN"/../*.tsv "$KP/"
 cat > "$KP/bin/trigger.sh" <<'EOF'
 #!/usr/bin/env bash
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
