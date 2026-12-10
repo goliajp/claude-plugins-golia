@@ -21,7 +21,13 @@
 # The project's repository, conf, project.sh and agent transcripts are read in place (read-only); a lane is run
 # with ROTATION_LANE and ROTATION_STATE_DIR pointed at its copy, never through the --all modes, which would
 # resolve every lane to the project's own state. The clock the recovery reads (ROTATION_NOW) is pinned to the
-# snapshot time. Kernel and copy paths are replaced by <KERNEL> and <STATE> before comparing.
+# snapshot time. Kernel and copy paths are replaced by <KERNEL> and <STATE>, and each kernel's own version where
+# it is printed as `kernel <version>` / `kernel=<version>` by <VERSION>, before comparing.
+#
+# Records check: the candidate also runs against the snapshot with one event of each record-only kind the dispatch
+# hooks write (agent.dispatch, agent.verified, agent.deviation, agent.unverified, permit.issue, permit.use) appended
+# to every lane's events log at the snapshot time. Its recover.sh and watchdog.sh output must equal the candidate's
+# without them: those events are records, never a sign of the executor's activity.
 #
 # The kernels run in the order current, candidate, current. A project still changing (a lane committing, a
 # transcript being written) can make the two current runs differ; that comparison is retried, and after
@@ -29,7 +35,9 @@
 #
 # Output: one line per project — `SAME <project> lanes=<n> outputs=<m>`, `DIFF <project>` followed by a
 # unified diff (current → candidate), or `UNSTABLE <project>` followed by the diff between the two current
-# runs. Last line `REPLAY SAME`, `REPLAY DIFF n=<projects>` or `REPLAY UNSTABLE n=<projects>`.
+# runs — then `RECORDS-SAME <project>` or `RECORDS-DIFF <project>` with the diff (without → with the records;
+# a RECORDS-DIFF counts as a difference). Last line `REPLAY SAME`, `REPLAY DIFF n=<projects>` or
+# `REPLAY UNSTABLE n=<projects>`.
 #
 # exit: 0 every project the same · 1 a difference · 3 unstable (no difference found) · 2 usage
 
@@ -115,12 +123,60 @@ run_kernel() {
   done 3< <(project_lanes "$proj")
   # the paths that differ by construction
   python3 - "$out" "$kernel" "$work" <<'PY'
-import sys
+import re, sys
 path, kernel, work = sys.argv[1:4]
 text = open(path, encoding="utf-8", errors="replace").read()
 text = text.replace(work, "<STATE>").replace(kernel.rstrip("/"), "<KERNEL>")
+m = re.search(r'^ROTATION_KERNEL_VERSION="([^"]+)"', open(kernel.rstrip("/") + "/bin/lib.sh").read(), re.M)
+if m:
+    text = re.sub(r"(kernel[= ])" + re.escape(m.group(1)) + r"(?![0-9A-Za-z.])", r"\1<VERSION>", text)
 open(path, "w", encoding="utf-8").write(text)
 PY
+}
+
+# inject_records <snapshot> <copy> <now>: the snapshot with one event of each record-only kind appended to every
+# lane's events log, stamped <now> and with the log's last rotationId
+inject_records() {
+  rm -rf "${2:?}"
+  cp -Rp "$1" "$2"
+  python3 - "$2" "$3" <<'PY'
+import datetime, glob, json, os, sys
+root, now = sys.argv[1], int(sys.argv[2])
+at = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+for log in [os.path.join(root, "events.jsonl")] + sorted(glob.glob(os.path.join(root, "lanes", "*", "events.jsonl"))):
+    if not os.path.isfile(log):
+        continue
+    last = {}
+    for line in open(log, encoding="utf-8", errors="replace"):
+        try:
+            last = json.loads(line)
+        except ValueError:
+            pass
+    base = {"at": at, "ts": now, "rotationId": last.get("rotationId"), "head": last.get("head")}
+    if "lane" in last:
+        base["lane"] = last["lane"]
+    check = {"dispatch": "toolu_replay", "toolUseId": "toolu_replay", "agentId": "a-replay", "subagentType": "rotation:worker",
+             "type": "worker", "expected": {"model": "claude-opus-5-5", "effort": "medium"},
+             "actual": {"model": "claude-sonnet-5-5", "effort": "low"}, "diff": ["model", "effort"], "reason": None}
+    rows = [
+        {"kind": "agent.dispatch", "dispatch": {"id": "toolu_replay", "mode": "observe", "decision": "allow",
+                                                "caller": {"agentId": None, "session": "replay"}, "subagentType": "rotation:worker",
+                                                "type": "worker", "toolUseId": "toolu_replay", "expected": check["expected"]}},
+        {"kind": "agent.verified", "check": check},
+        {"kind": "agent.deviation", "check": check},
+        {"kind": "agent.unverified", "check": dict(check, reason="no transcript path in the payload")},
+        {"kind": "permit.issue", "permit": {"id": "p-replay", "type": "worker", "model": "claude-fable-5-2", "effort": "medium"}},
+        {"kind": "permit.use", "permit": {"id": "p-replay", "dispatch": "toolu_replay"}},
+    ]
+    with open(log, "a", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(dict(base, **r), ensure_ascii=False, separators=(",", ":")) + "\n")
+PY
+}
+
+# recover_watch <out>: only the recover.sh and watchdog.sh sections of a run's output
+recover_watch() {
+  awk '/^### /{keep = ($0 ~ / (recover|watchdog)\.sh/)} keep' "$1"
 }
 
 ndiff=0; nunstable=0; i=0
@@ -145,6 +201,8 @@ for proj in "${PROJECTS[@]}"; do
     t=$((t + 1))
     run_kernel "$cur" "$proj" "$base/snapshot" "$base/work" "$now" "$base/current1.out"
     run_kernel "$CANDIDATE" "$proj" "$base/snapshot" "$base/work" "$now" "$base/candidate.out"
+    inject_records "$base/snapshot" "$base/injected" "$now"
+    run_kernel "$CANDIDATE" "$proj" "$base/injected" "$base/work" "$now" "$base/records.out"
     run_kernel "$cur" "$proj" "$base/snapshot" "$base/work" "$now" "$base/current2.out"
     cmp -s "$base/current1.out" "$base/current2.out" || continue
     if cmp -s "$base/current1.out" "$base/candidate.out"; then verdict=SAME; else verdict=DIFF; fi
@@ -160,6 +218,17 @@ for proj in "${PROJECTS[@]}"; do
           diff -u --label "current run 1" --label "current run 2" "$base/current1.out" "$base/current2.out"
           nunstable=$((nunstable + 1)) ;;
   esac
+  if [ "$verdict" != UNSTABLE ]; then
+    recover_watch "$base/candidate.out" > "$base/candidate.rw"
+    recover_watch "$base/records.out" > "$base/records.rw"
+    if cmp -s "$base/candidate.rw" "$base/records.rw"; then
+      echo "RECORDS-SAME $pname sections=$(grep -c '^### ' "$base/candidate.rw")"
+    else
+      echo "RECORDS-DIFF $pname"
+      diff -u --label "candidate" --label "candidate with records" "$base/candidate.rw" "$base/records.rw"
+      [ "$verdict" = DIFF ] || ndiff=$((ndiff + 1))
+    fi
+  fi
 done
 
 if [ "$ndiff" -gt 0 ]; then echo "REPLAY DIFF n=$ndiff"; exit 1; fi

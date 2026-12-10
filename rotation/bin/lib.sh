@@ -25,7 +25,7 @@ set -u
 # (lane_lib.sh autorun_run_all) start each lane from it, or a lane would inherit the previous lane's exports
 : "${_ROTATION_ENTRY_EXPORTS=$(export -p)}"
 
-ROTATION_KERNEL_VERSION="2.3.6"
+ROTATION_KERNEL_VERSION="2.4.0"
 # The rotation.conf format this kernel reads; a conf states it as
 # ROTATION_CONF_KERNEL. Independent of the product version: it rises only
 # when an existing key changes meaning incompatibly, never for a release or
@@ -262,9 +262,11 @@ autorun_gate_triple_now() {
 # guarantees correct escaping for the handoff sha / project name / etc.
 # Args are key=value pairs; values are emitted as strings unless they
 # match an explicit `int:` / `null:` / `raw:` prefix.
+# With AUTORUN_APPEND_TO=<file> the line is appended to that file instead of printed: one write under an exclusive
+# flock, so lines written at the same moment (parallel agents ending, parallel dispatches) never interleave.
 autorun_emit_jsonl() {
   python3 - "$@" <<'PY'
-import json, sys
+import fcntl, json, os, sys
 out = {}
 for arg in sys.argv[1:]:
     if "=" not in arg:
@@ -285,7 +287,17 @@ for arg in sys.argv[1:]:
             out[k] = v[4:]
     else:
         out[k] = v
-print(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
+line = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+dest = os.environ.get("AUTORUN_APPEND_TO")
+if not dest:
+    print(line)
+    raise SystemExit
+data = (line + "\n").encode()
+fd = os.open(dest, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+fcntl.flock(fd, fcntl.LOCK_EX)
+while data:
+    data = data[os.write(fd, data):]
+os.close(fd)
 PY
 }
 
@@ -335,23 +347,21 @@ autorun_after_write() {
 autorun_record_event() {
   local kind=$1
   shift
-  local line
   # every lane's events say which lane they belong to. Lanes are peers: the one without a directory
   # (the project's first) is named by ROTATION_LANE_NAME in its rotation.conf; unnamed, its rows stay
   # exactly as they were before lanes existed
   local -a lane_kv=()
   local lane_name="${ROTATION_LANE:-${ROTATION_LANE_NAME:-}}"
   [ -z "$lane_name" ] || lane_kv=("lane=$lane_name")
-  line=$(autorun_emit_jsonl \
+  mkdir -p "$(dirname "$EVENTS_LOG")"
+  AUTORUN_APPEND_TO="$EVENTS_LOG" autorun_emit_jsonl \
     "at=$(autorun_now_iso)" \
     "ts=int:$(date +%s)" \
     "kind=$kind" \
     "rotationId=$(autorun_current_rotation_id)" \
     "head=$(autorun_git_head)" \
     ${lane_kv[@]+"${lane_kv[@]}"} \
-    "$@")
-  mkdir -p "$(dirname "$EVENTS_LOG")"
-  printf '%s\n' "$line" >> "$EVENTS_LOG"
+    "$@"
   autorun_after_write
 }
 

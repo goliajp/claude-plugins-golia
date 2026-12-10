@@ -5,12 +5,16 @@
 #
 #   observe   a normal dispatch, one whose model and effort differ from the type's tier, and a general-purpose one
 #             are all recorded as agent.dispatch and none is refused; when they stop: agent.verified,
-#             agent.deviation (model,effort), agent.deviation (type); the watchdog says DEVIATION (17)
+#             agent.deviation (model,effort), agent.deviation (type); the watchdog does not say DEVIATION
 #   evidence  a transcript with the model and effort removed, and a transcript that does not exist, give
 #             agent.unverified, never agent.verified
 #   enforce   the normal one and one passing the tier's own values are allowed; the mismatch and general-purpose are
-#             refused with the type list; a one-time permit allows one escalated dispatch, not a second
-#   scope     no round running, mode off, an agent nobody dispatched: nothing recorded
+#             refused with the type list; a one-time permit allows one escalated dispatch, not a second; a
+#             deviation makes the watchdog say DEVIATION (17)
+#   scope     the manager session and its agents' chain only: before manager.start, another session, an agent of
+#             another session, after manager.stop, mode off, an agent nobody dispatched: nothing recorded
+#   project   a project's own type has no expectation and is checked as agent.unverified "project type"
+#   payload   a 2 MB prompt still reaches the hook (stdin, not argv); 8 hooks writing at once leave 8 whole lines
 #   lanes     a dispatch from an agent registered in a lane is recorded in that lane's log
 #
 # exit: 0 every case passed · 1 otherwise
@@ -47,10 +51,11 @@ echo a > "$REPO/a.txt"; g add -A; g commit -q -m "feat: first"
 EV="$STATE/events.jsonl"
 CONF="$TMP/rotation.conf"
 : > "$CONF"
-henv() { ( cd "$REPO" && env ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$CONF" ROTATION_PROJECT_SH=/dev/null "$@" ); }
+henv() { ( cd "$REPO" && env -u CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID=s1 ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$CONF" ROTATION_PROJECT_SH=/dev/null "$@" ); }
 mode() { printf 'ROTATION_DISPATCH_MODE=%s\n' "$1" > "$CONF"; }
 
 # pre <tool_use_id> <prompt> <subagent_type or -> [model] [effort] [caller agent id]
+# env: DESC the description, SID the session id (default s1), TP the payload's transcript_path
 pre() {
   python3 -c '
 import json, os, sys
@@ -59,7 +64,9 @@ ti = {"description": os.environ.get("DESC", "d"), "prompt": prompt}
 if st != "-": ti["subagent_type"] = st
 if model: ti["model"] = model
 if effort: ti["effort"] = effort
-p = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": ti, "tool_use_id": tid, "cwd": sys.argv[7]}
+p = {"session_id": os.environ.get("SID", "s1"), "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": ti, "cwd": sys.argv[7]}
+if tid != "-": p["tool_use_id"] = tid
+if os.environ.get("TP"): p["transcript_path"] = os.environ["TP"]
 if caller: p.update(agent_id=caller, agent_type="rotation:executor", effort="medium")
 print(json.dumps(p))' "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "$REPO" | henv bash "$KBIN/dispatch_hook.sh"
 }
@@ -92,6 +99,10 @@ expect_eq "no round running: exit 0, silent" "$rc [$out]" "0 []"
 expect_eq "no round running: nothing recorded" "$(kinds "$EV")" "(none)"
 henv bash "$KBIN/manager_log.sh" start >/dev/null
 expect_eq "fixture: manager.start opens the scope" "$(kinds "$EV")" "manager.start"
+out=$(SID=s9 pre tu0 "p0" rotation:worker)
+expect_eq "another session of the project: nothing recorded" "$out $(kinds "$EV")" " manager.start"
+out=$(SID=s9 pre tu0 "p0" general-purpose "" "" a-other)
+expect_eq "an agent nobody registered or dispatched: nothing recorded" "$out $(kinds "$EV")" " manager.start"
 
 # ── observe: three dispatches, all recorded, none refused ───────────────
 out=$(DESC="s3#2 fix the parser" pre tu1 "prompt one" rotation:worker)
@@ -127,8 +138,8 @@ expect_eq "mismatch stop: agent.deviation" "$(kinds "$EV" | awk '{print $NF}')" 
 expect_eq "deviation names model and effort" "$(field "$EV" agent.deviation 'e["check"]["diff"], e["check"]["actual"]["model"], e["check"]["expected"]["model"]')" \
   "(['model', 'effort'], 'claude-sonnet-5-5', 'claude-opus-5-5')"
 out=$(henv bash "$KBIN/watchdog.sh" --once); rc=$?
-expect_eq "watchdog after a deviation: DEVIATION (17)" "$rc" 17
-expect_has "the DEVIATION line" "$out" '^DEVIATION n=1 last=a2 type=rotation:worker diff=model,effort expected=claude-opus-5-5/medium actual=claude-sonnet-5-5/low '
+[ "$rc" -ne 17 ] && ok "observe: a deviation is not a watchdog DEVIATION (exit $rc)" || bad "observe: DEVIATION reported" "$out"
+expect_eq "observe: the watchdog line does not mention it" "$(printf '%s' "$out" | grep -c DEVIATION)" "0"
 stop a3
 expect_eq "general-purpose stop: agent.deviation (type)" "$(field "$EV" agent.deviation 'e["check"]["agentId"], e["check"]["diff"]')" "('a3', ['type'])"
 n=$(grep -c . "$EV")
@@ -181,8 +192,8 @@ transcript a9 tx9 "exec prompt" claude-opus-5-5 medium
 stop a9
 expect_eq "executor stop 1: agent.stop then agent.verified" "$(kinds "$EV" | awk '{print $(NF-1), $NF}')" "agent.stop agent.verified"
 expect_eq "agent.stop: dispatch id and tool call id, calls, max context" \
-  "$(field "$EV" agent.stop 'e["dispatch"]["id"][:2], e["dispatch"]["toolUseId"], e["actual"]["calls"], e["actual"]["maxContext"]')" \
-  "('d-', 'tx9', 2, 3015)"
+  "$(field "$EV" agent.stop 'e["dispatch"]["id"], e["dispatch"]["toolUseId"], e["actual"]["calls"], e["actual"]["maxContext"]')" \
+  "('tx9', 'tx9', 2, 3015)"
 stop a9
 expect_eq "executor stop 2 (a later reply): agent.stop only, still naming the dispatch" \
   "$(kinds "$EV" | awk '{print $(NF-1), $NF}') $(field "$EV" agent.stop 'e["dispatch"]["toolUseId"]')" "agent.verified agent.stop tx9"
@@ -191,6 +202,55 @@ ROTATION_AGENT_ID=a10 henv bash "$KBIN/agent_log.sh" start w10 worker m "t" >/de
 rm "$TX/agent-a10.jsonl"
 stop a10
 expect_eq "no transcript: calls and max context null, dispatch null" "$(field "$EV" agent.end 'e["actual"]["calls"], e["actual"]["maxContext"], e["dispatch"]')" "(None, None, None)"
+
+# ── the round's chain: a subagent whose own dispatch was recorded ─────
+# Claude Code keeps a subagent's transcript at <session>/subagents/agent-<id>.jsonl beside the session's <session>.jsonl
+mkdir -p "$TX/s1/subagents"
+printf '{"agentType":"rotation:worker","toolUseId":"tu1"}' > "$TX/s1/subagents/agent-a1.meta.json"
+out=$(TP="$TX/s1.jsonl" DESC="s3#2 sub" pre tc1 "sub prompt" rotation:research "" "" a1)
+expect_eq "a subagent started by a recorded dispatch: its own dispatch recorded" "$(field "$EV" agent.dispatch 'e["dispatch"]["toolUseId"], e["dispatch"]["caller"]["agentId"]')" "('tc1', 'a1')"
+printf '{"agentType":"rotation:worker","toolUseId":"tu-unknown"}' > "$TX/s1/subagents/agent-a-x.meta.json"
+n=$(grep -c . "$EV")
+pre tc2 "x" rotation:research "" "" a-x >/dev/null
+expect_eq "a subagent whose dispatch is not on record: nothing" "$(grep -c . "$EV")" "$n"
+pre - "no tool call id" rotation:research >/dev/null
+expect_has "no tool call id: a 64-bit random dispatch id" "$(field "$EV" agent.dispatch 'e["dispatch"]["id"]')" '^d-[0-9a-f]{16}$'
+
+# ── a project's own type: no expectation, checked as unverified ──────────
+printf 'ROTATION_AGENT_TYPE_WORKER=mywork\n' > "$CONF"
+pre tp1 "own type" mywork >/dev/null
+expect_eq "project type: mapped to the kernel type, no expectation" \
+  "$(field "$EV" agent.dispatch 'e["dispatch"]["subagentType"], e["dispatch"]["type"], e["dispatch"]["expected"], e["dispatch"]["projectType"]')" \
+  "('mywork', 'worker', None, True)"
+transcript ap1 tp1 "own type" claude-sonnet-5-5 low
+stop ap1
+expect_eq "project type: agent.unverified, reason project type" "$(field "$EV" agent.unverified 'e["check"]["agentId"], e["check"]["reason"], e["check"]["diff"]')" "('ap1', 'project type', [])"
+: > "$CONF"
+
+# ── off: no check at the stop of an earlier dispatch ────────────────────
+pre tf1 "off later" rotation:research >/dev/null
+transcript af1 tf1 "off later" claude-sonnet-5-5 low
+mode off
+n=$(grep -c . "$EV")
+stop af1
+expect_eq "off: the stop of a recorded dispatch is not checked" "$(grep -c . "$EV")" "$n"
+: > "$CONF"
+
+# ── payload size and concurrent writes ──────────────────────────────────
+python3 -c '
+import json, sys
+print(json.dumps({"session_id": "s1", "tool_name": "Agent", "tool_use_id": "tbig", "cwd": sys.argv[1],
+                  "tool_input": {"subagent_type": "rotation:worker", "description": "big", "prompt": "x" * 2000000}}))' "$REPO" > "$TMP/big.json"
+henv bash "$KBIN/dispatch_hook.sh" < "$TMP/big.json" >/dev/null
+expect_eq "a 2 MB prompt: recorded" "$(field "$EV" agent.dispatch 'e["dispatch"]["toolUseId"]')" "tbig"
+n=$(grep -c '"agent.dispatch"' "$EV")
+long=$(python3 -c 'print("d" * 6000)')
+for i in 1 2 3 4 5 6 7 8; do DESC="s$i#1 $long" pre "tpar$i" "parallel $i" rotation:worker >/dev/null & done
+wait
+expect_eq "8 hooks at once: 8 more dispatches" "$(grep -c '"agent.dispatch"' "$EV")" "$((n + 8))"
+expect_eq "8 hooks at once: every line parses, each tool call once" \
+  "$(python3 -c 'import json,sys; ids=[json.loads(l)["dispatch"]["toolUseId"] for l in open(sys.argv[1]) if l.strip() and json.loads(l)["kind"] == "agent.dispatch"]; print(sorted(i for i in ids if i and i.startswith("tpar")))' "$EV")" \
+  "['tpar1', 'tpar2', 'tpar3', 'tpar4', 'tpar5', 'tpar6', 'tpar7', 'tpar8']"
 
 # ── enforce ─────────────────────────────────────────────────────────────
 mode enforce
@@ -222,6 +282,12 @@ stop ae5
 expect_eq "permit: actual = the permit's values → verified" "$(field "$EV" agent.verified 'e["check"]["agentId"]')" "ae5"
 out=$(pre te6 "e six" rotation:worker fable medium)
 expect_has "permit spent: the same escalation again is refused" "$out" '"deny"'
+pre te7 "e seven" rotation:worker >/dev/null
+transcript ae7 te7 "e seven" claude-sonnet-5-5 low
+stop ae7
+out=$(henv bash "$KBIN/watchdog.sh" --once); rc=$?
+expect_eq "enforce: watchdog after a deviation: DEVIATION (17)" "$rc" 17
+expect_has "the DEVIATION line" "$out" '^DEVIATION n=[0-9]+ last=ae7 type=rotation:worker diff=model,effort expected=claude-opus-5-5/medium actual=claude-sonnet-5-5/low '
 
 # ── off ─────────────────────────────────────────────────────────────────
 mode off
@@ -231,6 +297,10 @@ expect_eq "off: allowed, nothing recorded" "$out $(grep -c . "$EV")" " $n"
 out=$(henv bash "$KBIN/watchdog.sh" --once); rc=$?
 [ "$rc" -ne 17 ] && ok "off: the watchdog does not read deviations (exit $rc)" || bad "off: DEVIATION still reported" "$out"
 : > "$CONF"
+henv bash "$KBIN/manager_log.sh" stop done >/dev/null
+n=$(grep -c . "$EV")
+pre tz1 "after stop" rotation:worker >/dev/null
+expect_eq "after manager.stop: the session's calls are no longer recorded" "$(grep -c . "$EV")" "$n"
 
 # ── lanes: the caller's lane gets the record ────────────────────────────
 R2="$TMP/repo2"

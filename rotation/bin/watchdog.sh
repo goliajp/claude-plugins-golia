@@ -60,8 +60,9 @@
 #   DEVIATION      (exit 17)  an agent of this round ran on another model or effort than its dispatch expected, or was
 #                             dispatched as general-purpose: an agent.deviation (the SubagentStop hook) recorded since
 #                             this watchdog started (with --once, since the round's start). Checked right after
-#                             MULTI-EXECUTOR; not read when rotation.conf sets ROTATION_DISPATCH_MODE=off. The manager
-#                             reports the line to the operator as is and re-arms
+#                             MULTI-EXECUTOR; read only when rotation.conf sets ROTATION_DISPATCH_MODE=enforce (in
+#                             observe the deviation is an event and nothing more). The manager reports the line to the
+#                             operator as is and re-arms
 #   WINDOW-OVERDUE (exit 16)  a window this lane opened (window.sh) is still open --wake seconds after its
 #                             `until`, with no extend or close since: whoever holds it stopped saying how long
 #                             (checked after QUOTA, before WAKE)

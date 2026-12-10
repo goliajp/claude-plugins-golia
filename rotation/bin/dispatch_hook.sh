@@ -2,8 +2,9 @@
 # PreToolUse hook on the Agent tool. Claude Code runs it before every Agent call, the manager's and every
 # subagent's alike, with the caller's agent_id / agent_type / effort and the call's tool_input on stdin.
 #
-# While a round is running in the lane (the caller is one of its registered agents, manager.active exists, or a
-# manager.start has no manager.stop after it) the call is recorded as agent.dispatch: who dispatched, the
+# A call of the lane's round is recorded as agent.dispatch: one from the manager session (the session id of the last
+# manager.start / manager.spawn, no manager.stop since) or from an agent of its chain (registered by agent.start, or
+# started by a dispatch this log recorded). Other sessions of the project are left alone. The record holds who dispatched, the
 # subagent_type, the model and effort passed explicitly, the expected model and effort (roles.tsv → tier →
 # tiers.tsv, or a one-time permit.issue), and the versions of both tables. The SubagentStop hook later compares
 # the agent's transcript with the expectation (agent.verified / agent.deviation / agent.unverified).
@@ -24,15 +25,15 @@ input=$(cat)
 
 if [ -z "$ROTATION_LANE" ] && [ -z "${ROTATION_STATE_DIR:-}" ] && [ -d "$CLAUDE_DIR/rotation-lanes" ]; then
   . "$SCRIPT_DIR/lane_lib.sh"
-  lane=$(python3 - "$input" "$CLAUDE_DIR" <<'PY'
+  lane=$(printf '%s' "$input" | python3 -c '
 import glob, json, os, sys
-hook = json.loads(sys.argv[1] or "{}")
+hook = json.loads(sys.stdin.read() or "{}")
 caller = hook.get("agent_id")
 if caller:
-    for path in sorted(glob.glob(os.path.join(sys.argv[2], "rotation-state", "lanes", "*", "events.jsonl"))):
+    for path in sorted(glob.glob(os.path.join(sys.argv[1], "rotation-state", "lanes", "*", "events.jsonl"))):
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
-                if caller not in line or '"agent.start"' not in line:
+                if caller not in line or "\"agent.start\"" not in line:
                     continue
                 try:
                     e = json.loads(line)
@@ -41,10 +42,9 @@ if caller:
                 if e.get("kind") == "agent.start" and (e.get("agent") or {}).get("id") == caller:
                     print(os.path.basename(os.path.dirname(path)))
                     raise SystemExit
-PY
-)
+' "$CLAUDE_DIR")
   if [ -z "$lane" ]; then
-    cwd=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1] or "{}").get("cwd") or "")' "$input" 2>/dev/null)
+    cwd=$(printf '%s' "$input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("cwd") or "")' 2>/dev/null)
     [ -n "$cwd" ] && [ -d "$cwd" ] && lane=$(cd "$cwd" && autorun_lane_of_cwd)
   fi
   if [ -n "$lane" ] && [ -d "$CLAUDE_DIR/rotation-lanes/$lane" ]; then
@@ -53,8 +53,8 @@ PY
   fi
 fi
 
-[ -f "$EVENTS_LOG" ] || [ -f "$MANAGER_ACTIVE_FILE" ] || exit 0
-out=$(ROTATION_MANAGER_ACTIVE="$MANAGER_ACTIVE_FILE" python3 "$SCRIPT_DIR/dispatch_lib.py" pre "$input" "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)") || exit 0
+[ -f "$EVENTS_LOG" ] || exit 0
+out=$(printf '%s' "$input" | python3 "$SCRIPT_DIR/dispatch_lib.py" pre - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)") || exit 0
 deny=""
 while IFS= read -r row; do
   case "$row" in

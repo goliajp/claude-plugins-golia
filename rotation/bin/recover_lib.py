@@ -27,7 +27,7 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
   ROTATION_MANAGER_ACTIVE    the manager marker file; FOREIGN-COMMIT is checked only while it exists
   ROTATION_AGENT_ORIGIN_PATTERN  the commit-message pattern of agent-landed commits
   ROTATION_BASE_BRANCH       the branch worktrees are compared against (default: the main tree's branch)
-  ROTATION_DISPATCH_MODE     observe | enforce | off (rotation.conf, default observe); DEVIATION is not read when off
+  ROTATION_DISPATCH_MODE     observe | enforce | off (rotation.conf, default observe); DEVIATION is read only in enforce
   ROTATION_REMOTE_PROBE_CMD  shell command whose output is shown verbatim (processes, lock queue)
   ROTATION_REMOTE_GREP_CMD   command called as `<cmd> <log> <marker> [host]` for a job recorded with a host:
                              exit 0 = marker seen in the remote log, 1 = not seen, anything else = unknown.
@@ -154,6 +154,18 @@ def is_manager_event(e):
     than manager.resume, which records the executor being continued and so counts as the executor's activity"""
     k = e.get('kind') or ''
     return is_manager(e) or (k.startswith('manager.') and k != 'manager.resume')
+
+
+# what the dispatch hooks record about agents being started and checked (and the permits they use): records for
+# the reports, never a sign of the executor's activity. Every reader here drops them first, so WAKE, STALE and the
+# page read the same as without them; only DEVIATION, in enforce mode, reads agent.deviation
+RECORD_ONLY_KINDS = ('agent.dispatch', 'agent.verified', 'agent.deviation', 'agent.unverified', 'permit.issue', 'permit.use')
+
+
+def split_records(events):
+    """(events without the record-only kinds, the record-only ones)"""
+    return ([e for e in events if e.get('kind') not in RECORD_ONLY_KINDS],
+            [e for e in events if e.get('kind') in RECORD_ONLY_KINDS])
 
 
 def executor_events(events):
@@ -930,7 +942,7 @@ def decide(scene):
 
 def build_scene(probe):
     now = clock()
-    events = read_jsonl(EVENTS)
+    events, _ = split_records(read_jsonl(EVENTS))
     rnd = current_round(read_jsonl(ROTATIONS))
     base = base_branch()
     head = git('log', '-1', '--format=%h %s', tip())
@@ -1153,7 +1165,7 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped):
 def watch(stale, wake, dirty_age, floor, stopped=None):
     stopped = wake if stopped is None else stopped
     now = clock()
-    events = read_jsonl(EVENTS)
+    events, records = split_records(read_jsonl(EVENTS))
     rnd = current_round(read_jsonl(ROTATIONS))
     agents = agents_of(events, rnd['ts'])
     ex = executor_of(agents)
@@ -1165,9 +1177,10 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
         return 'MULTI-EXECUTOR', f"MULTI-EXECUTOR n={len(multi)} executors={names} · one rotation executor at a time, end the stale one"
 
     # an agent of this round ran on another model or effort than its dispatch expected (the SubagentStop hook's
-    # agent.deviation), recorded since this watchdog started: the manager passes the line on to the operator as is
-    if (os.environ.get('ROTATION_DISPATCH_MODE') or 'observe') != 'off':
-        devs = [e for e in events if e.get('kind') == 'agent.deviation' and (e.get('ts') or 0) >= max(floor, rnd['ts'] or 0)]
+    # agent.deviation), recorded since this watchdog started: the manager passes the line on to the operator as is.
+    # Only in enforce mode: observe records the deviation and nothing more
+    if os.environ.get('ROTATION_DISPATCH_MODE') == 'enforce':
+        devs = [e for e in records if e.get('kind') == 'agent.deviation' and (e.get('ts') or 0) >= max(floor, rnd['ts'] or 0)]
         if devs:
             c = devs[-1].get('check') if isinstance(devs[-1].get('check'), dict) else {}
             exp, act = c.get('expected') or {}, c.get('actual') or {}

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Dispatch records for the two hooks: what an Agent call asked for, and what the agent actually ran on.
 
-  pre  <payload json> <events log> <kernel dir>
+  pre  - <events log> <kernel dir>      (the hook payload on stdin)
       PreToolUse(Agent). Prints one event line (`agent.dispatch`, and `permit.use` when a one-time permit was
-      taken), then `DENY <reason>` when the call is refused, or nothing at all when the lane has no round running.
-  stop <payload json> <events log> <kernel dir>
+      taken), then `DENY <reason>` when the call is refused, or nothing at all when the call is outside the round.
+  stop - <events log> <kernel dir>
       SubagentStop. Prints the end event of a registered agent (agent.stop / agent.end, as before, now with the
       actual model and effort and the payload's background_tasks), and, when the agent answers an agent.dispatch
       of this log, one check event: agent.verified, agent.deviation or agent.unverified (no evidence).
@@ -12,13 +12,21 @@
 An event line is `<kind>` followed by `key=raw:<json>` fields, tab-separated (json never holds a literal tab).
 
 Environment: ROTATION_DISPATCH_MODE (observe | enforce | off, default observe; rotation.conf), the project's
-ROTATION_AGENT_TYPE_<TYPE> overrides (rotation.conf), ROTATION_MANAGER_ACTIVE (the lane's manager marker).
+ROTATION_AGENT_TYPE_<TYPE> overrides (rotation.conf).
+
+A call belongs to the round when it comes from the manager session (the top-level session whose id the last
+manager.start / manager.spawn recorded, with no manager.stop after it) or from an agent of the round's chain (one
+registered by agent.start, or one whose own dispatch this log recorded and allowed). Every other session of the
+project, and the agents it starts, are outside: nothing is recorded and nothing refused.
+
+A dispatch of a project's own type (ROTATION_AGENT_TYPE_<TYPE>) has no expectation: the project's definition sets its
+model and effort, so its stop is checked as agent.unverified reason="project type".
 
 The expected model and effort of a dispatch come from roles.tsv (type → tier) and the tiers.tsv claude row in force
 for that tier, or from an unused `permit.issue` event of this log that names the type and the explicit model and
 effort the call passes (a one-time escalation; the dispatch that takes it records `permit.use`).
 """
-import hashlib, json, os, random, re, sys, time
+import hashlib, json, os, re, secrets, sys
 
 ALIASES = ("fable", "opus", "sonnet", "haiku")
 CHECK_KINDS = ("agent.verified", "agent.deviation", "agent.unverified")
@@ -92,24 +100,54 @@ def model_matches(given, expected):
     return given in ALIASES and expected.startswith(f"claude-{given}-")
 
 
-def new_id():
-    return f"d-{int(time.time())}-{random.randrange(0x10000):04x}"
+def new_id(tool_use_id):
+    return tool_use_id if isinstance(tool_use_id, str) and tool_use_id else f"d-{secrets.token_hex(8)}"
 
 
 def line(kind, **fields):
     return "\t".join([kind] + [f"{k}=raw:{json.dumps(v, ensure_ascii=False, separators=(',', ':'))}" for k, v in fields.items()])
 
 
-def round_running(events, caller_registered):
-    """a round is running in this lane: the caller is one of its registered agents, the manager marker exists, or
-    the last manager.start is not followed by a manager.stop"""
-    if caller_registered or os.path.exists(os.environ.get("ROTATION_MANAGER_ACTIVE") or "/nonexistent"):
-        return True
-    last = None
+def manager_session(events):
+    """the session the lane's manager runs in: the last manager.start / manager.spawn, unless a manager.stop followed"""
+    session = None
     for e in events:
-        if e.get("kind") in ("manager.start", "manager.stop"):
-            last = e["kind"]
-    return last == "manager.start"
+        k = e.get("kind")
+        if k in ("manager.start", "manager.spawn"):
+            session = e.get("managerSession")
+        elif k == "manager.stop":
+            session = None
+    return session
+
+
+def own_tool_use_id(payload):
+    """the id of the Agent call that started the calling subagent, from its transcript's .meta.json: the payload's
+    transcript_path is the subagent's own transcript, or the session's, beside a <session>/subagents/ directory"""
+    aid, tp = payload.get("agent_id"), payload.get("transcript_path")
+    if not aid or not isinstance(tp, str) or not tp.endswith(".jsonl"):
+        return None
+    for meta in (os.path.join(os.path.dirname(tp), f"agent-{aid}.meta.json"),
+                 os.path.join(tp[:-len(".jsonl")], "subagents", f"agent-{aid}.meta.json")):
+        try:
+            with open(meta, encoding="utf-8") as f:
+                return json.load(f).get("toolUseId")
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def in_round(events, payload):
+    caller = payload.get("agent_id")
+    if not caller:
+        sid = payload.get("session_id")
+        return bool(sid) and sid == manager_session(events)
+    if any(e.get("kind") == "agent.start" and isinstance(e.get("agent"), dict) and e["agent"].get("id") == caller
+           for e in events):
+        return True
+    tid = own_tool_use_id(payload)
+    return bool(tid) and any(e.get("kind") == "agent.dispatch" and isinstance(e.get("dispatch"), dict)
+                             and e["dispatch"].get("toolUseId") == tid and e["dispatch"].get("decision") == "allow"
+                             for e in events)
 
 
 def free_permits(events):
@@ -133,10 +171,7 @@ def pre(payload, log, kdir):
     if mode == "off" or payload.get("tool_name") not in ("Agent", "Task"):
         return []
     events = read_events(log)
-    caller = payload.get("agent_id")
-    registered = bool(caller) and any(e.get("kind") == "agent.start" and (e.get("agent") or {}).get("id") == caller
-                                      for e in events if isinstance(e.get("agent"), dict))
-    if not round_running(events, registered):
+    if not in_round(events, payload):
         return []
     roles, tiers, shas = tables(kdir)
     ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
@@ -144,7 +179,8 @@ def pre(payload, log, kdir):
     ty = kernel_type(st, roles)
     given_model, given_effort = ti.get("model"), ti.get("effort")
     expected, permit = None, None
-    if ty:
+    project_type = ty is not None and not st.startswith("rotation:")
+    if ty and not project_type:
         row = in_force(tiers, roles[ty]["tier"])
         if row:
             expected = {"model": row["model"], "effort": row["effort"], "tier": roles[ty]["tier"], "row": row["id"]}
@@ -166,7 +202,7 @@ def pre(payload, log, kdir):
     prompt = ti.get("prompt") if isinstance(ti.get("prompt"), str) else ""
     m = STEP_RE.match(ti.get("description") or "") if isinstance(ti.get("description"), str) else None
     doc = {
-        "id": new_id(), "mode": mode, "decision": "deny" if refuse else "allow",
+        "id": new_id(payload.get("tool_use_id")), "mode": mode, "decision": "deny" if refuse else "allow",
         "caller": {"agentId": payload.get("agent_id"), "agentType": payload.get("agent_type"),
                    "effort": payload.get("effort"), "session": payload.get("session_id")},
         "subagentType": st, "type": ty, "role": roles[ty]["kernel_role"] if ty else None,
@@ -176,7 +212,7 @@ def pre(payload, log, kdir):
         "step": m.group(1) if m else None, "attempt": int(m.group(2)) if m else None,
         "toolUseId": payload.get("tool_use_id"),
         "promptSha": hashlib.sha256(prompt.encode()).hexdigest()[:16] if prompt else None,
-        "expected": expected, "mismatch": mismatch, "tables": shas,
+        "expected": expected, "projectType": project_type, "mismatch": mismatch, "tables": shas,
     }
     out = [line("agent.dispatch", dispatch=doc)]
     if permit and not refuse:
@@ -188,7 +224,7 @@ def pre(payload, log, kdir):
             why = "; ".join(f"{k} {ti.get(k)!r} is not the {expected[k]!r} {st} runs on" for k in mismatch)
             why += " (the type's definition already sets model and effort: pass neither)"
         out.append(f"DENY rotation dispatch refused ({mode}): {why}. Dispatch one of: {type_list(roles, tiers)}. "
-                   f"`agent_type.sh --list` in the project's .claude/rotation/ prints the same.")
+                   f"`bash \"$(cat .claude/rotation/kernel.path)/bin/agent_type.sh\" --list` prints the same.")
     return out
 
 
@@ -260,7 +296,10 @@ def tool_use_id(path):
         return None
 
 
-def compare(expected, act, subagent_type):
+def compare(dispatch, act):
+    expected, subagent_type = dispatch.get("expected"), dispatch.get("subagentType")
+    if dispatch.get("projectType"):
+        return "agent.unverified", [], "project type"
     if expected is None:
         return ("agent.deviation", ["type"], f"{subagent_type} is not a rotation agent type") if subagent_type == "general-purpose" else (None, [], None)
     diff = []
@@ -295,7 +334,7 @@ def stop(payload, log, kdir):
     linked = next((e["check"] for e in reversed(events) if e.get("kind") in CHECK_KINDS
                    and isinstance(e.get("check"), dict) and e["check"].get("agentId") == agent_id), None)
     dispatch = None
-    if agent_id not in checked:
+    if agent_id not in checked and (os.environ.get("ROTATION_DISPATCH_MODE") or "observe") != "off":
         open_ = [e["dispatch"] for e in events if e.get("kind") == "agent.dispatch" and isinstance(e.get("dispatch"), dict)
                  and e["dispatch"].get("decision") == "allow" and e["dispatch"].get("id") not in checked]
         tid = tool_use_id(path) if open_ else None
@@ -320,7 +359,7 @@ def stop(payload, log, kdir):
                             hook={"event": "SubagentStop", "agentType": payload.get("agent_type"), "transcript": path},
                             actual=act, backgroundTasks=bg if isinstance(bg, list) else None))
     if dispatch is not None:
-        kind, diff, reason = compare(dispatch.get("expected"), act, dispatch.get("subagentType"))
+        kind, diff, reason = compare(dispatch, act)
         if kind:
             out.append(line(kind, check={
                 "dispatch": dispatch["id"], "toolUseId": dispatch.get("toolUseId"), "step": dispatch.get("step"),
@@ -331,13 +370,13 @@ def stop(payload, log, kdir):
 
 
 def main(argv):
-    if len(argv) == 4 and argv[0] in ("pre", "stop"):
-        payload = json.loads(argv[1] or "{}")
+    if len(argv) == 4 and argv[0] in ("pre", "stop") and argv[1] == "-":
+        payload = json.loads(sys.stdin.read() or "{}")
         lines = (pre if argv[0] == "pre" else stop)(payload, argv[2], argv[3])
         if lines:
             print("\n".join(lines))
         return 0
-    print("usage: dispatch_lib.py pre|stop <payload> <events log> <kernel dir>", file=sys.stderr)
+    print("usage: dispatch_lib.py pre|stop - <events log> <kernel dir>   (the payload on stdin)", file=sys.stderr)
     return 2
 
 

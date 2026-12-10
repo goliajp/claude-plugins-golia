@@ -14,7 +14,8 @@
 # by the tool call's id in the transcript's .meta.json, else by the prompt), one check event follows, once per
 # dispatch: agent.verified (actual = expected), agent.deviation (a model or effort that differs, or a
 # general-purpose dispatch), agent.unverified (the transcript holds no actual value: missing evidence, never
-# counted as no deviation).
+# counted as no deviation; or a dispatch of the project's own type, whose definition the kernel does not know:
+# reason="project type"). With ROTATION_DISPATCH_MODE=off no check is made.
 # An id neither the agent.start events nor a dispatch know is somebody else's agent: nothing is written.
 # Always exits 0: a hook failure must never break the session.
 set -u
@@ -30,7 +31,7 @@ if [ -z "$ROTATION_LANE" ] && [ -d "$CLAUDE_DIR/rotation-lanes" ]; then
   done
 fi
 [ -f "$EVENTS_LOG" ] || exit 0
-out=$(python3 "$SCRIPT_DIR/dispatch_lib.py" stop "$input" "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)") || exit 0
+out=$(printf '%s' "$input" | python3 "$SCRIPT_DIR/dispatch_lib.py" stop - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)") || exit 0
 while IFS= read -r row; do
   [ -n "$row" ] || continue
   IFS=$'\t' read -r -a f <<<"$row"
