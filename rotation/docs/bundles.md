@@ -71,7 +71,7 @@ command under `how`; `return` is optional.
 - a reference outside the step ("same as above", "see step", "see the bundle", 同上, 见 bundle…) or a word that
   leaves the decision to the executor ("as needed", "if necessary", "where appropriate", TBD, 视情况, 必要时, 适当, 待定)
 
-Only `bundle.sh` writes `rplan.accept`, `rplan.start` and `bundle.accept`: `event.sh` refuses them from anywhere else. A final acceptance is checked at the lane's head (its own branch in a lane) and records that head (`rplan.head`); `rplan start` checks the plan again when the head has moved since, and refuses it when the check fails there. `rplan.start` names the frozen file (`rplan.file`): the round takes its steps from that file, and `doctor.sh` reports `rplan.drift` when the working `r<n>.plan.md` changed after the start with no acceptance since.
+Only `bundle.sh` writes `rplan.accept`, `rplan.start` and `bundle.accept`: `event.sh` refuses them from anywhere else. The check (`bundle.sh` sets `ROTATION_BUNDLE_WRITER=1` for its own writes) only guards against an executor writing them by mistake, not against someone bypassing it on purpose. A final acceptance is checked at the lane's head (its own branch in a lane) and records that head (`rplan.head`); `rplan start` checks the plan again when the head has moved since, and refuses it when the check fails there. `rplan.start` names the frozen file (`rplan.file`): the round takes its steps from that file, and `doctor.sh` reports `rplan.drift` when the working `r<n>.plan.md` changed after the start with no acceptance since.
 
 ## Control pages
 

@@ -5,6 +5,8 @@ import os
 import subprocess
 import time
 
+import kinds_lib
+
 
 def launcher_state(pid):
     """the local process that held the job's ssh (remote.launcher): alive / gone / unrecorded; a pid this machine
@@ -53,12 +55,25 @@ def live_processes(events):
     return out
 
 
+def worked_since(e):
+    """an event after the manager's verify that says someone works on the lane: a spawn or a resume by the manager,
+    any agent.start, or an event kinds.tsv counts as the executor's activity (the manager's own and its watchdog's aside)"""
+    k = e.get('kind') or ''
+    if k in ('manager.spawn', 'manager.resume', 'agent.start'):
+        return True
+    a = e.get('agent') if isinstance(e.get('agent'), dict) else {}
+    p = e.get('process') if isinstance(e.get('process'), dict) else {}
+    if k.startswith('manager.') or a.get('role') == 'manager' or (p.get('what') or '').startswith('watchdog'):
+        return False
+    return kinds_lib.is_activity(k)
+
+
 def idle_lane(agents, events, now):
     """a lane the manager left idle: no executor running; after the last executor's agent.end a manager.verify with
-    result pass, and since that verify no manager.spawn and no executor started; no remote job and no registered shell
-    of that executor's still open. {'name', 'at', 'for' (seconds since the verify), 'over' (past ROTATION_IDLE_LANE_MAX,
+    result pass, and since that verify nobody working on it (worked_since); no agent of the round still registered as
+    running, no remote job and no registered shell of that executor's still open. {'name', 'at', 'for' (seconds since the verify), 'over' (past ROTATION_IDLE_LANE_MAX,
     default 4 h)} or None"""
-    if any(a['role'] == 'rotation' and a['status'] == 'running' and a['inRound'] for a in agents):
+    if any(a['role'] != 'manager' and a['status'] == 'running' and a['inRound'] for a in agents):
         return None
     marks = [(e.get('ts') or 0, e['kind'], (e.get('agent') or {}).get('name')) for e in events
              if e.get('kind') in ('agent.start', 'agent.end') and isinstance(e.get('agent'), dict) and e['agent'].get('role') == 'rotation']
@@ -68,7 +83,7 @@ def idle_lane(agents, events, now):
     if not v or ((v[-1].get('manager') if isinstance(v[-1].get('manager'), dict) else {}).get('result')) != 'pass':
         return None
     vts = v[-1].get('ts') or 0
-    if any(e.get('kind') == 'manager.spawn' and (e.get('ts') or 0) >= vts for e in events):
+    if any(worked_since(e) for e in events if (e.get('ts') or 0) > vts):
         return None
     began = max((m[0] for m in marks if m[1] == 'agent.start'), default=0)
     since = [e for e in events if (e.get('ts') or 0) >= began]

@@ -173,6 +173,26 @@ ev 4200 remote.start '"remote":{"kind":"bench","log":"~/work/x/b.log","marker":"
 ev 3990 manager.verify '"managerSession":"sess-A","manager":{"checks":{"1":"pass"},"result":"pass"}'
 out=$(watch --stale 1800)
 expect_has "idle: a remote job of the last executor still open is STALE" "$out" "rc=11"
+idle_verified() { idle_base; ev 3990 manager.verify '"managerSession":"sess-A","manager":{"checks":{"1":"pass"},"result":"pass"}'; }
+idle_verified
+ev 3900 step.add '"step":{"id":"s9","text":"x"}'
+ev 3890 step.start '"step":{"id":"s9"}'
+ev 3880 gate.start '"gate":{"sha":"abc1234"}'
+out=$(watch --stale 1800)
+expect_has "idle (S-1): executor activity after the verify (step.add, step.start, gate.start) is STALE" "$out" "rc=11"
+idle_verified
+ev 3900 manager.resume '"managerSession":"sess-A","manager":{"reason":"wake"}'
+out=$(watch --stale 1800)
+expect_has "idle (S-1): a manager.resume after the verify is STALE" "$out" "rc=11"
+idle_verified
+ev 3900 agent.start "$(agent w-z worker '"id":"ag-wz"')"
+out=$(watch --stale 1800)
+expect_not "idle (S-1): a worker registered after the verify and not ended is no idle lane" "$out" "idle:"
+expect_has "…it is judged as an open worker, as in 2.5.1" "$out" "open_workers=w-z"
+idle_verified
+ev 3900 deviation.reported '"deviation":{"n":1}'
+out=$(watch --stale 1800)
+expect_has "idle (S-1): an event kinds.tsv does not count as activity keeps it idle" "$out" "idle: no executor"
 ev 100 agent.start "$(agent rotation-2 rotation '"id":"ag-ex2"'),\"managerSession\":\"sess-A\""
 ev 90 agent.end "$(agent rotation-2 rotation '"id":"ag-ex2","status":"ok"')"
 out=$(watch --stale 10)

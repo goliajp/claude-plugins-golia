@@ -106,6 +106,9 @@
 #  91  its frozen copy changed after acceptance            → exit 1, TRIG-1 FAIL
 #  92  a done step whose evidence is only a sha             → exit 1, TRIG-1 FAIL
 #  93  no bound round plan, 0 commits                      → exit 1, TRIG-1 FAIL, TRIG-3 FAIL as before
+#  94  a done step whose evidence has no number outside a sha → exit 1, TRIG-1 FAIL
+#  95  every step of the bound plan dropped                → exit 1, TRIG-1 FAIL
+#  96  the plan accepted again after the start, not restarted → exit 1, TRIG-1 FAIL
 #
 # Exit: 0 if all cases behave as expected; 1 otherwise.
 
@@ -919,6 +922,18 @@ run_case "91 the frozen copy no longer has the accepted sha256: TRIG-1 enforces"
 cp "$MB/r1.plan.md" "$MB/r1.plan.${MSHA:0:8}.md"
 mk_measured "$(g rev-parse --short HEAD)"
 run_case "92 a done step with no reading (only a sha): not complete" 1 'TRIG-1 FAIL commits=0'
+mk_measured "ok"
+run_case "94 a done step whose evidence has no number (ok): not complete" 1 'TRIG-1 FAIL commits=0'
+mk_measured "commit 105c312"
+run_case "94b a number only inside a sha: not complete" 1 'TRIG-1 FAIL commits=0'
+mk_measured "reading 1 (log /tmp/m.log)"
+sed -i.bak 's/"kind":"step.done","rotationId":"r-x","step":{"id":"s1","evidence":"reading 1 (log \/tmp\/m.log)"}/"kind":"step.drop","rotationId":"r-x","step":{"id":"s1","reason":"not needed"}/' "$TMP/events.jsonl"
+run_case "95 every step dropped: not complete (N1)" 1 'TRIG-1 FAIL commits=0'
+mk_measured "reading 1 (log /tmp/m.log)"
+printf '# r1 of m1\n\n## step s1\n- accept: `cat x`\n- expect: 1\n\n## step s2\n- accept: `cat y`\n- expect: 2\n' > "$MB/r1.plan.v2.md"
+MSHA2=$(shasum -a 256 "$MB/r1.plan.v2.md" | cut -d' ' -f1)
+printf '{"id":"%s-aaaa0005","ts":%d,"kind":"rplan.accept","rotationId":"r-x","rplan":{"bundle":"m1","n":1,"stage":"final","sha256":"%s","file":".claude/bundles/main/m1/r1.plan.v2.md"}}\n' "$(date +%s)" "$(( $(date +%s) - 700 ))" "$MSHA2" >> "$TMP/events.jsonl"
+run_case "96 the plan accepted again after the start, no new start: not complete (S-2)" 1 'TRIG-1 FAIL commits=0'
 : > "$TMP/events.jsonl"
 run_case "93 no bound round plan, 0 commits: TRIG-1 fails as before" 1 'TRIG-1 FAIL commits=0'
 run_case "93b …and TRIG-3 cannot verify closed:" 1 'TRIG-3 FAIL .*rev-list .* returned nothing'

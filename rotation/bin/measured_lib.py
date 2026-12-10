@@ -3,8 +3,9 @@
 finished work when the plan it was bound to says so. The round counts as complete only when
   - its last rplan.start (in this lane) names the last final acceptance of that round plan,
   - the frozen copy that acceptance names still has the accepted sha256,
-  - every `## step <id>` section of that frozen copy is a step of this round that is done or dropped, and
-  - every done step's step.done carries a reading (evidence that is not only a commit sha).
+  - the round plan was not accepted again after that start,
+  - every `## step <id>` section of that frozen copy is a step of this round that is done or dropped, at least one done,
+  - every done step's step.done carries a reading: a number in its evidence outside any commit sha.
 usage: measured_lib.py <rotation id> <lane label>   (ROTATION_CLAUDE_DIR, ROTATION_WINDOW_LOGS as bundle.sh sets them)
 prints `COMPLETE <bundle> <n> <version> <steps> <step.done event id>,…` or `NO <why>`; exit 0 either way
 """
@@ -18,7 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import step_lib  # noqa: E402
 from bundle_lib import all_events  # noqa: E402
 
-SHA_ONLY = re.compile(r'[0-9a-f]{7,40}')
+# a commit sha: 7 to 40 hex digits with at least one letter; a reading is a number anywhere else in the evidence
+SHA = re.compile(r'\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b')
 
 
 def obj(e, key):
@@ -35,10 +37,11 @@ def judge(events, rid, lane, root):
     r = obj(starts[-1], 'rplan')
     b, n, sha = r.get('bundle'), str(r.get('n')), r.get('sha256')
     acc = [obj(e, 'rplan') for e in events if e.get('kind') == 'rplan.accept' and obj(e, 'rplan').get('bundle') == b
-           and str(obj(e, 'rplan').get('n')) == n and obj(e, 'rplan').get('stage') == 'final'
-           and (e.get('ts') or 0) <= (starts[-1].get('ts') or 0)]
-    if not acc or acc[-1].get('sha256') != sha:
-        return None, f'r{n} of {b} bound at a version that is not its last final acceptance'
+           and str(obj(e, 'rplan').get('n')) == n and obj(e, 'rplan').get('stage') == 'final']
+    if not acc:
+        return None, f'r{n} of {b} has no final acceptance'
+    if acc[-1].get('sha256') != sha:
+        return None, f'r{n} of {b} was accepted again since the start: run rplan start'
     try:
         text = open(os.path.join(root, acc[-1].get('file') or ''), encoding='utf-8').read()
     except OSError:
@@ -55,12 +58,14 @@ def judge(events, rid, lane, root):
         if st['state'] == 'done':
             last = [e for e in events if e.get('kind') == 'step.done' and e.get('rotationId') == rid
                     and str(obj(e, 'step').get('id')) == i][-1]
-            ev = (obj(last, 'step').get('evidence') or '').strip()
-            if not ev or SHA_ONLY.fullmatch(ev):
-                return None, f'step {i} is done with no reading recorded (step.done evidence)'
+            ev = obj(last, 'step').get('evidence') or ''
+            if not re.search(r'\d', SHA.sub(' ', ev)):
+                return None, f'step {i} is done with no reading recorded (step.done evidence has no number outside a sha)'
             done.append(last.get('id') or '')
     if not ids:
         return None, f'r{n} of {b} has no step section'
+    if not done:
+        return None, f'every step of r{n} of {b} was dropped: nothing was measured'
     return {'bundle': b, 'n': n, 'version': sha[:8], 'steps': len(ids), 'done': done}, None
 
 

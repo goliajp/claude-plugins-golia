@@ -238,5 +238,12 @@ run bash "$BIN/state.sh" bundle b9 --write >/dev/null 2>&1
 doc=$(run bash "$BIN/doctor.sh" 2>&1)
 expect_not "S2: the main lane's doctor does not report the biz lane's page as stale" "$doc" "WARN state.stale $B9"
 
+# ── S-3: an event with no lane field belongs to the unnamed first lane only ──
+expect_has "S-3: biz starts its round plan" "$(lbs rplan start b9 1)" "rc=0"
+expect_has "…then the first lane starts one (its events carry no lane)" "$(bs rplan start b2 1)" "rc=0"
+echo "- note: biz edited after its start" >> "$B9/r1.plan.md"
+doc=$(lrun bash "$BIN/doctor.sh" 2>&1)
+expect_has "S-3: biz's doctor reports biz's own changed round plan, not the first lane's" "$doc" "WARN rplan.drift $B9/r1.plan.md changed since rplan.start"
+
 echo "bundles_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

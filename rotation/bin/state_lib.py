@@ -231,7 +231,7 @@ def render(v):
 def target(argv, events):
     layer, opts = argv[0], argv[1:]
     get = lambda o: opts[opts.index(o) + 1] if o in opts and opts.index(o) + 1 < len(opts) else None  # noqa: E731
-    starts = [e for e in events if e.get('kind') == 'rplan.start' and (e.get('lane') or LANE) == LANE]
+    starts = [e for e in events if e.get('kind') == 'rplan.start' and (e.get('lane') or 'main') == LANE]
     if layer == 'rotation':
         b, n = get('--bundle'), get('--n')
         if not b and starts:
@@ -295,7 +295,7 @@ def drift():
     """the round plan this lane is bound to (its last rplan.start) whose working file no longer has the sha256 it was
     started at, with no acceptance since: '<file> …' lines"""
     events = all_events()
-    starts = [e for e in events if e.get('kind') == 'rplan.start' and (e.get('lane') or LANE) == LANE]
+    starts = [e for e in events if e.get('kind') == 'rplan.start' and (e.get('lane') or 'main') == LANE]
     if not starts:
         return []
     r = obj(starts[-1], 'rplan')
