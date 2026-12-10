@@ -53,10 +53,13 @@ Natural-language content in handoff.md and in any plan file you write uses **the
 
 2. **Git pointer** — if `<project-root>` is a git repo: `git -C <project-root> rev-parse --abbrev-ref HEAD` and `git -C <project-root> log -1 --pretty=format:"%h %s"`. The handoff points at `git log` / `git status` for detail rather than copying it.
 
+   In an alt checkout use the project's installed alt command to record the branch, HEAD and workspace. Use the same checkout on resume.
+
 3. **Land the plan (the important step).** Resolve the plan file location (see defaults above), then:
    - **Plan file exists** → update it: advance "how far it got" (status) and "next step".
    - **No plan file, work unfinished** → create one at the default path (or the project's overridden path) and tell the user where.
    - **Trivial one-off** → skip the file; next steps go inline in handoff.md.
+   For an active executor or remote job, record the lane, executor name and thread ID, worktree, runner, job ID or PID, log and terminal marker in the plan, or link its existing registration. Include the last verified check and its exit status. A job awaiting results stays open across a CLI switch.
    Keep what you write concrete: file:line, command, or a precise question — never vague verbs ("refactor X"), never narration ("the user wants…"), never invented umbrella terms not used in the actual session. Don't copy what `git log` already says.
 
 4. **Write the thin handoff.md pointer** (heading levels exact — one `#` H1, `##` sections):
@@ -78,7 +81,7 @@ Natural-language content in handoff.md and in any plan file you write uses **the
 5. **Tell the user** in two or three lines (don't restate anything):
    - **Plan** updated/created at `<path>` *(or "no plan file — next steps inline")*
    - **Handoff** at `<absolute path>` — one sentence naming the next move
-   - **To switch sessions**: `/clear`, then `/handoff resume` in the fresh session.
+   - **To switch clients**, open the same project in the destination CLI and request “handoff resume”. In Claude Code, `/clear` starts a fresh conversation in the current client.
 
 ## resume
 
@@ -92,7 +95,7 @@ Deliver the pointer, then **get out of the way**. resume restates where the work
 
    Multiple → newest by mtime, mention the others.
 
-2. **Follow the pointer.**
+2. **Follow the pointer.** Check the recorded branch, HEAD, worktree and job markers against their current state. For rotation use the project’s recovery page to identify running executors and open jobs. Collect a finished job’s existing result before considering a retry.
    - **handoff.md found** → print its `## Plan` and `## Next` **verbatim** (character-for-character, no paraphrase, no translation). Then, if `## Plan` names a plan file, open it and surface — verbatim — its "how far it got" and "next" sections, so the user sees *done so far / where it's recorded / how to continue*. Don't summarize; the plan file was written to be read directly.
    - **No handoff.md** → degrade gracefully: probe `.claude/rfcs|tasks|plans|specs/` for the most recent plan file (and/or `git log`) and report where the work stands. Say plainly there was no handoff card, so you're reconstructing from the plan file + git.
 
@@ -115,4 +118,4 @@ Handoff (and the plan file) = **transient state** of an unfinished task, overwri
 /handoff save [note]   land the plan in a .claude/ plan file + write a thin .claude/handoff.md pointer
 /handoff resume        follow the pointer: restate where the work is + how to pick up, then end the turn
 ```
-To switch sessions: `/handoff save`, then `/clear`, then `/handoff resume` in the fresh session.
+To switch clients, save the handoff, open the same project in the destination CLI and request “handoff resume”.

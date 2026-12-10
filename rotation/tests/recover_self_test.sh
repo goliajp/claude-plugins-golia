@@ -81,6 +81,40 @@ reset
 ev 3000 agent.start "$(agent rotation-1 rotation)"
 expect_eq "an executor registered without an id cannot be resumed: RESPAWN" "$(action)" "RESPAWN executor leftover=executor:rotation-1(no-id)"
 
+# Codex sessions use the same lifecycle and a per-thread rollout.
+(
+  TMP="$TMP/codex-fixture"
+  mkdir -p "$TMP"
+  EV="$TMP/events.jsonl"
+  export SESSION='' CODEX_THREAD_ID=manager-a CODEX_HOME="$TMP/codex"
+  aid=01234567-1234-4567-abcd-0123456789ab
+  run "$BIN/manager_log.sh" start >/dev/null || exit 1
+  ROTATION_AGENT_ID="$aid" run "$BIN/agent_log.sh" start codex-ex rotation gpt-6.2-astra > /dev/null || exit 1
+  [ "$(action)" = "RESUME $aid" ] || exit 1
+  case "$(CODEX_THREAD_ID=manager-b action)" in RESPAWN*) ;; *) exit 1 ;; esac
+  export HOME="$TMP/home"
+  rollout="$HOME/.codex-profile-2/sessions/2026/12/05/rollout-now-$aid.jsonl"
+  mkdir -p "$(dirname "$rollout")"
+  echo '{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{}"}}' > "$rollout"
+  ROTATION_REPO="$REPO" ROTATION_EVENTS_LOG="$EV" ROTATION_ROTATIONS_LOG="$ROT" python3 -B - "$BIN" "$aid" "$rollout" <<'PYTEST' || exit 1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import recover_lib as recovery
+
+events = recovery.read_jsonl(recovery.EVENTS)
+for kind in ('manager.start', 'agent.start', 'rotation.start'):
+    assert next(e for e in events if e['kind'] == kind)['managerSession'] == 'codex:manager-a'
+aid, path = sys.argv[2:]
+executor = {'name': 'codex-ex', 'id': aid, 'managerSession': recovery.CURRENT_SESSION}
+assert recovery.executor_turn(executor, events)['openTool'] == 'exec_command'
+with open(path, 'a') as out:
+    print(json.dumps({'type': 'event_msg', 'payload': {'type': 'task_complete'}}), file=out)
+assert recovery.executor_turn(executor, events)['state'] == 'stopped'
+PYTEST
+  run "$BIN/agent_log.sh" end codex-ex >/dev/null || exit 1
+  [ "$(action)" = IDLE ]
+) && ok "Codex start, attached rollout, same-thread resume, foreign respawn and end" || bad "Codex lifecycle"
+
 # ── recover: RESUME only from the session that registered the executor ──
 # an agent.start without the managerSession field predates it: taken as this session, and the page says so
 reset
@@ -287,6 +321,44 @@ watch >/dev/null; expect_eq "no WAKE while a listed worker is still running" "$?
 ev 400 agent.end "$(agent w2 worker '"status":"ok"')"
 out=$(watch); expect_eq "WAKE: every listed worker ended → exit 10" "$?" "10"
 expect_has "WAKE workers line" "$out" "WAKE workers=w1,w2"
+
+# ── the dispatch hooks' records are not executor activity: WAKE and STALE read the same with them ──
+# inject <seconds ago>: one of each record-only kind, naming the round's agents the way the hooks do
+inject() {
+  local chk='"check":{"dispatch":"tu-x","agentId":"w2","subagentType":"rotation:worker","expected":{"model":"a","effort":"medium"},"actual":{"model":"b","effort":"low"},"diff":["model"]}'
+  ev "$1" agent.dispatch '"dispatch":{"id":"tu-x","decision":"allow","subagentType":"rotation:worker","toolUseId":"tu-x","caller":{"agentId":"ex1"}}'
+  ev "$1" agent.verified "$chk"
+  ev "$1" agent.deviation "$chk"
+  ev "$1" agent.unverified "$chk"
+  ev "$1" permit.issue '"permit":{"id":"p1","type":"worker","model":"a","effort":"high"}'
+  ev "$1" permit.use '"permit":{"id":"p1","dispatch":"tu-x"}'
+}
+# same_with_records <label> <expected exit>: watchdog --once and the recover page, before and after inject, byte for byte
+same_with_records() {
+  local w1 w2 r1 r2 rc1 rc2
+  w1=$(ROTATION_NOW=$NOW watch); rc1=$?; r1=$(ROTATION_NOW=$NOW run "$BIN/recover.sh" --no-probe)
+  inject 60
+  w2=$(ROTATION_NOW=$NOW watch); rc2=$?; r2=$(ROTATION_NOW=$NOW run "$BIN/recover.sh" --no-probe)
+  expect_eq "$1: watchdog exit $2 with and without the records" "$rc1/$rc2" "$2/$2"
+  expect_eq "$1: watchdog line unchanged by the records" "$w2" "$w1"
+  expect_eq "$1: recover page unchanged by the records" "$r2" "$r1"
+}
+reset
+ev 400 executor.waiting "\"remote\":{\"log\":\"$TMP/gate-abc.log\",\"marker\":\"[0-9]+ pass\"}"
+same_with_records "records after a remote executor.waiting" 10
+reset
+ev 900 agent.start "$(agent w1 worker)"
+ev 900 agent.start "$(agent w2 worker)"
+ev 800 executor.waiting '"workers":["w1","w2"]'
+ev 700 agent.end "$(agent w1 worker '"status":"ok"')"
+ev 400 agent.end "$(agent w2 worker '"status":"ok"')"
+same_with_records "records after a workers executor.waiting" 10
+reset
+ev 400 remote.end "\"remote\":{\"kind\":\"close.checks\",\"sha\":\"abc\",\"log\":\"$TMP/seg.log\",\"status\":\"ok\"}"
+same_with_records "records after a remote.end" 10
+reset
+ev 2000 preflight.end '"preflight":{"result":"PASS"}'
+same_with_records "records in a silent round" 11
 
 reset
 ev 2000 preflight.end '"preflight":{"result":"PASS"}'
@@ -588,8 +660,9 @@ echo "other=\$(alive \$other) watchdog=\$(alive \$wd)"
 down() { local c; for c in \$(pgrep -P "\$1"); do down "\$c"; done; kill "\$1" 2>/dev/null; }
 down "\$mine"; down "\$other"; down "\$wd"
 EOF
-tree2=$("$RT/claude-sim" "$RT/tree2.sh" 2>/dev/null)
-expect_eq "reaper: manager mode — the registered shell dies, the other agent's shell and the watchdog live" \
+ln -s /bin/bash "$RT/codex"
+tree2=$("$RT/codex" "$RT/tree2.sh" 2>/dev/null)
+expect_eq "reaper: Codex manager mode — the registered shell dies, the other agent's shell and the watchdog live" \
   "$tree2" "$(printf 'mine=dead other=alive watchdog=alive\nother=alive watchdog=alive')"
 expect_has "reaper: manager mode skips the remote reap and says so" "$(cat "$RT/reaper2.out")" "SKIP remote reap: manager mode"
 expect_eq "reaper: manager mode did not run the remote reap command" "$([ -e "$RT/remote-reaped" ] && echo ran || echo no)" "no"
@@ -656,6 +729,9 @@ expect_not "--no-probe: the marker is unknown, no command is offered" "$(COLLECT
 run sh -c "$(printf '%s\n' "$out" | sed -n 's/^    collect: //p' | head -1)" >/dev/null
 expect_eq "running the offered command records the end" "$(action)" "RESPAWN executor leftover=remote:close.plan@abc(seen);remote:sweep@abc(not-seen)"
 
+# ages below are measured against a pinned clock (ROTATION_NOW = NOW, the time the fixtures are dated from), so
+# they do not grow while a loaded machine runs the test slowly
+export ROTATION_NOW="$NOW"
 # ── a worker registered as running whose transcript stopped (dead?) ───────
 # transcripts live in config dirs as <dir>/projects/<project>/<session>/subagents/agent-<id>.jsonl; the worker's
 # start event carries no session, so the round's executor's managerSession (sess-A) is where it is looked for
@@ -821,6 +897,8 @@ ev 100 agent.end "$(agent w7 worker '"id":"ag-w7"')"
 expect_not "an ended worker has no transcript state" "$(run "$BIN/recover.sh" --no-probe)" "transcript="
 rm -rf "$TMP/cfg-a"
 
+unset ROTATION_NOW
+
 # ── runner jobs end only by their registered pid (remote.pid) and its descendants, never by a pattern ──
 # A fake ssh runs its last argument here with /bin/sh, so "the runner" is this machine and its process
 # table; the trees below stand in for jobs there.
@@ -944,6 +1022,9 @@ ev 900 remote.start "\"remote\":{\"kind\":\"gate\",\"sha\":\"o4\",\"log\":\"$TMP
 expect_eq "recover: no launcher on record → not marked" "$(run "$BIN/recover.sh" --no-probe | tail -1)" "RESPAWN executor leftover=remote:gate@o4(unknown)"
 { kill "$victim" "$live"; wait "$victim" "$live"; } 2>/dev/null
 
+# ages below are measured against a pinned clock (ROTATION_NOW = NOW, the time the fixtures are dated from), so
+# they do not grow while a loaded machine runs the test slowly
+export ROTATION_NOW="$NOW"
 # ── a running worker whose transcript is being written: the executor is waiting on it, not stopped ──
 # the executor polls its workers in one foreground tool call, which records no event and leaves its own
 # transcript alone; a worker / reviewer / research transcript written within --wake seconds answers both WAKEs
@@ -1021,6 +1102,8 @@ open_round 2400
 out=$(CONF="$TMP/open1800.conf" watch); expect_eq "ROTATION_OPEN_WORKER_STALE=1800 in the conf: 40 min open is STALE" "$?" "11"
 expect_has "and the line says over 1800 s" "$out" " s (over 1800 s) since "
 printf '%s\n' "$ROT_SAVED" > "$ROT"
+
+unset ROTATION_NOW
 
 # ── windows: window.sh records them, status derives them from the events, the watchdog reads them ──
 win_round() {

@@ -7,6 +7,17 @@ description: MANDATORY for any session or subagent that executes a rotation roun
 
 The round: read `.claude/handoff.md` in full → ship the next items in order → pre-flight every commit, gate every batch → close by the plan → write the handoff → `bash .claude/rotation/trigger.sh self` → report. Full text: `docs/protocol.md`, `docs/gates.md`, `docs/close.md`, `docs/roles.md`, `docs/recovery.md` in the plugin directory (`cat .claude/rotation/kernel.path`).
 
+
+A Claude `Agent` call names a rotation type (the second column of `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" --list`), passes no model or effort, and starts its `description` with `<step>#<attempt>` (`s3#2 …`).
+
+## Running in Codex
+
+Use the same project shims, lane, gate and close report. When a project assigns a Fable or Opus role, read its exact `spawn_agent` model and effort with `hardev agent codex-model best|main|lean` (`fable` = best, `opus` = main), from the tiers table. Pass every returned field through to the launcher.
+
+Use `fork_turns="none"` for a model override. Include the project path, lane, role and full task in the prompt. For a worktree worker create its worktree first and give the child that path. For a marspot helper, pass the same model and any explicit effort through its launcher, verify the effective settings and keep the pane address for messages. Register the child's thread UUID as `ROTATION_AGENT_ID` and its actual model in `agent_log.sh start`. If the launcher returns a task path, obtain the child's `CODEX_THREAD_ID` from the child and keep its task path for messaging. Use `send_message` for an active child and `followup_task` for an idle one. Record the end explicitly. The Codex thread ID in the shell identifies the manager to recovery. At session startup run recovery explicitly. Run the watchdog in a shell tool session, retaining its session ID for polling.
+
+After a successful trigger or lane close, run `hardev hook stop` from the project root (export `ROTATION_LANE` for a lane). Confirm the intent was consumed before reporting a closed round. A retained intent means fix the reported invariant and repeat the hook for the existing round.
+
 ## What differs from a normal session
 
 - **You do not decide when to stop.** `trigger.sh self` runs TRIG-1..11 and either writes the row or blocks. A block registers you as running again (an `agent.start` with `reopened`), so the commits you make after it are yours, not foreign. A FAIL means keep shipping — not "ask whether to continue", not `trigger.sh manual` (operator-only; refuses without a terminal). Observe-mode lines (`TRIG-n OBSERVE`) do not block.

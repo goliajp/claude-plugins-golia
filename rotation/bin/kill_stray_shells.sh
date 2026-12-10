@@ -18,7 +18,7 @@
 # pre-flight chain and three workers' remote links.
 #
 # Guards: a registered pid is ended only when it is alive and a descendant of
-# the Claude Code process this script runs under — a pid another process took
+# the CLI process this script runs under — a pid another process took
 # after the shell exited is reported STALE and left alone — and the chain this
 # script runs under is never a victim. A registration whose label starts with
 # "watchdog" is the manager's watchdog: it spans rounds and is never ended here.
@@ -42,7 +42,7 @@
 #
 # Exit 0 + "CLEAN" when no registered process is alive; exit 0 + KILL lines
 # and a REAPED count otherwise; STALE lines for registrations that no longer
-# name a process of this session. Exit 1 only when no claude ancestor is
+# name a process of this session. Exit 1 only when no supported CLI ancestor is
 # found (not run from within a session — refuse rather than guess), unless
 # ROTATION_REAP_OPERATOR=1 (the operator's manual close): then LEFT lines for the
 # registrations still alive, nothing killed, exit 0.
@@ -59,12 +59,15 @@ manager=0
 
 me=$$
 ancestors=" $me "
-claude_pid=""
+session_pid=""
 p=$me
 while [ -n "$p" ] && [ "$p" != "0" ] && [ "$p" != "1" ]; do
   cmd=$(ps -p "$p" -o comm= 2>/dev/null)
+  case "${cmd##*/}" in
+    codex) session_pid=$p; break ;;
+  esac
   case "$cmd" in
-    *claude*) claude_pid=$p; break ;;
+    *claude*) session_pid=$p; break ;;
   esac
   p=$(ps -p "$p" -o ppid= 2>/dev/null | tr -d ' ')
   ancestors="$ancestors$p "
@@ -75,9 +78,9 @@ done
 # close goes on. `manual` needs a terminal and this script needed a session, so no manual close could
 # pass (2026-11-11). Without the variable the refusal stands.
 operator=0
-if [ -z "$claude_pid" ]; then
+if [ -z "$session_pid" ]; then
   if [ "${ROTATION_REAP_OPERATOR:-0}" != 1 ]; then
-    echo "NO_CLAUDE_ANCESTOR — not inside a Claude Code session, refusing"
+    echo "NO_SESSION_ANCESTOR — not inside a Claude Code or Codex session, refusing"
     exit 1
   fi
   operator=1
@@ -126,7 +129,7 @@ if [ "$operator" -eq 1 ]; then
   done <<EOF_REG
 $registered
 EOF_REG
-  echo "OPERATOR — not inside a Claude Code session: nothing reaped, $left registered process(es) left alone"
+  echo "OPERATOR — outside a CLI session: nothing reaped, $left registered process(es) left alone"
   exit 0
 fi
 
@@ -141,7 +144,7 @@ descendants() {
 under_session() {
   local p=$1
   while [ -n "$p" ] && [ "$p" != "0" ] && [ "$p" != "1" ]; do
-    [ "$p" = "$claude_pid" ] && return 0
+    [ "$p" = "$session_pid" ] && return 0
     p=$(ps -p "$p" -o ppid= 2>/dev/null | tr -d ' ')
   done
   return 1
@@ -153,7 +156,7 @@ while IFS=$'\t' read -r pid what; do
   case "$ancestors" in *" $pid "*) continue ;; esac
   kill -0 "$pid" 2>/dev/null || continue
   if ! under_session "$pid"; then
-    echo "STALE $pid: registered as '$what' but not under claude pid $claude_pid, left alone"
+    echo "STALE $pid: registered as '$what' but not under session pid $session_pid, left alone"
     continue
   fi
   for victim in $pid $(descendants "$pid"); do
@@ -170,7 +173,7 @@ EOF
 
 [ -z "${ROTATION_REAP_REMOTE_CMD:-}" ] || echo "IGNORED ROTATION_REAP_REMOTE_CMD: runner jobs are ended only by their registered remote.pid"
 if [ "$manager" -eq 1 ]; then
-  echo "SKIP remote reap: manager mode ($state_dir/manager.active): the Claude process is shared, only registered pids were reaped"
+  echo "SKIP remote reap: manager mode ($state_dir/manager.active): the session process is shared, only registered pids were reaped"
 else
   # best-effort: an unreachable runner or a pid that is no longer the job's never blocks the close
   while IFS= read -r cmd; do
@@ -182,8 +185,8 @@ EOF
 fi
 
 if [ "$killed" -eq 0 ]; then
-  echo "CLEAN: no registered process of this round alive under claude pid $claude_pid"
+  echo "CLEAN: no registered process of this round alive under session pid $session_pid"
 else
-  echo "REAPED $killed registered process(es) under claude pid $claude_pid"
+  echo "REAPED $killed registered process(es) under session pid $session_pid"
 fi
 exit 0

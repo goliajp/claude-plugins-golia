@@ -65,6 +65,15 @@ if [ -d "$TEMPLATE/plugins" ] && [ ! -L "$TEMPLATE/plugins" ] && [ ! -e "$DEST/p
   echo "plugins copied from $(basename "$TEMPLATE")"
 fi
 
+# One-time prompts (onboarding, the auto-mode default offer, …) are answered per
+# profile in .claude.json; carry the template's answers so a new account does
+# not ask them again. Only boolean hasSeen*/hasCompleted*/hasReset* flags move.
+if command -v jq >/dev/null 2>&1 && [ -f "$TEMPLATE/.claude.json" ] && [ ! -e "$DEST/.claude.json" ]; then
+  jq '. as $t | reduce (keys[] | select(test("^has(Seen|Completed|Reset)")) | select($t[.] == true)) as $k ({}; .[$k] = true)' \
+    "$TEMPLATE/.claude.json" > "$DEST/.claude.json"
+  echo "one-time prompt answers copied: $(jq 'length' "$DEST/.claude.json")"
+fi
+
 # The keychain service name is derived from the absolute path, not configured.
 # Printing it lets you confirm a login landed in the right place.
 if command -v shasum >/dev/null 2>&1; then

@@ -27,6 +27,8 @@ claim	add	claim.sh	add	no	env	conf	claim.sh	GLOB [--reason R]	claim a path glob 
 claim	drop	claim.sh	drop	no	env	conf	-	[GLOB] [--rid RID] [--reason R]	drop a claim, or every claim of this lane's round (claim.drop)
 claim	list	claim.sh	list	yes	env	conf	-	[GLOB]	the claims in force of every lane
 event	add	event.sh	-	no	env	conf	event.sh	KIND [key=value]...	append one event to events.jsonl
+agent	codex-model	codex_model.sh	-	no	env	cwd	-	best|main|lean	Codex spawn_agent model and effort of a tier (JSON; fable = best, opus = main)
+agent	type	agent_type.sh	-	no	env	conf	agent_type.sh	TYPE | --list	the subagent_type to dispatch for a rotation agent type, or every type with its tier, model and effort
 agent	start	agent_log.sh	start	no	env	conf	agent_log.sh	NAME ROLE MODEL [TASK] [REPORT]	record an agent's start
 agent	end	agent_log.sh	end	no	env	conf	-	NAME ROLE MODEL [TASK] [REPORT]	record an agent's end
 manager	start	manager_log.sh	start	no	env	conf	manager_log.sh		manager.start
@@ -57,6 +59,7 @@ stats	effect	stats.sh	--effect	yes	env	conf	-	[--tail N]	the effect readings
 stats	suggest	stats.sh	--suggest	no	env	conf	-		proposed thresholds
 hook	stop	stop_hook.sh	-	no	env	cwd	-		the Stop hook (hooks.json only)
 hook	subagent-stop	subagent_stop_hook.sh	-	no	env	cwd	-		the SubagentStop hook (hooks.json only)
+hook	dispatch	dispatch_hook.sh	-	no	env	cwd	-		the PreToolUse hook on Agent calls (hooks.json only)
 hook	session-start	session_start_hook.sh	-	no	env	cwd	-		the SessionStart hook (hooks.json only)
 self	version	-	-	no	env	cwd	-		the hardev version (= the kernel version)
 self	path	-	-	no	env	cwd	-		the plugin root

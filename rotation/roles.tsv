@@ -1,0 +1,14 @@
+# rotation agent types. bin/gen_agents.sh writes agents/<type>.md from this file, tiers.tsv and roles/<type>.md;
+# doctor.sh fails when agents/ no longer matches. A plugin agent is dispatched as rotation:<type>; a project
+# replaces one with its own type through ROTATION_AGENT_TYPE_<TYPE> in rotation.conf (TYPE upper-cased, - as _).
+# columns: type, kernel role (agent_log.sh), tier (tiers.tsv), tools (comma-separated; - = every tool),
+#          claude_md (keep | omit), note, description (the Agent tool's type list)
+type	kernel_role	tier	tools	claude_md	note	description
+executor	rotation	main	-	keep	-	The executor of one rotation round, started by the manager on the main tree with the round's prompt.
+worker	worker	main	-	keep	-	An implementation step of a rotation round, ordinary or hard, in its own worktree.
+worker-mech	worker	main	-	keep	lean once T1 passes	A mechanical step of a rotation round: renames, formatting, edits by a list, tests of an existing shape.
+collector	worker	lean	Bash,Read	omit	-	Collect remote results, run the gate and close segments through the adapter commands, assemble the report, clean up.
+reviewer	reviewer	main	Bash,Read,Grep	omit	-	Read-only review of one commit or change in a rotation round, against a fixed standard.
+reviewer-plan	reviewer	best	Bash,Read,Grep	omit	-	Read-only review of a plan, an execution plan, or a whole round before its close.
+research	research	main	Bash,Read,Grep,Glob	omit	lean once T1 passes	Read-only lookup for a rotation round; the answer is in its final message.
+debug	worker	best	-	keep	-	After the same step failed twice: reproduce, find the root cause, and say whether the plan must go back to design.

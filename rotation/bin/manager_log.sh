@@ -3,7 +3,7 @@
 # The manager session's own events in events.jsonl: when it started managing,
 # which executor it spawned or continued, how the report verification went,
 # and when it stopped. Every event carries managerSession = the caller's
-# CLAUDE_CODE_SESSION_ID (null when unset): a subagent can be continued by
+# session id (null when unset): a subagent can be continued by
 # SendMessage only from the session that spawned it, and recover.sh compares
 # this id with the one the executor was registered under before offering RESUME.
 # The watchdog takes `resume` as the executor having been dealt with (QUOTA /
@@ -20,6 +20,7 @@
 # exit: 0 recorded · 2 usage
 
 set -u
+session_id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:+codex:$CODEX_THREAD_ID}}
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 usage() {
@@ -30,7 +31,7 @@ usage() {
 VERB=$1
 shift
 
-session="managerSession=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "${CLAUDE_CODE_SESSION_ID:-}")"
+session="managerSession=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "$session_id")"
 agent_json() {
   python3 -c 'import json,sys; d={"id": sys.argv[1]}; sys.argv[2] and d.update(name=sys.argv[2]); print(json.dumps(d))' "$1" "${2:-}"
 }

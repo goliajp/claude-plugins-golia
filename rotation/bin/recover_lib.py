@@ -6,7 +6,7 @@ Two entry points, both read-only:
   watch --stale S --wake S --dirty S --floor TS
                                   one watchdog pass: prints `OK` (exit 0) or one reason line
                                   WAKE (10) / STALE (11) / QUOTA (12) / DIRTY (13) / FOREIGN-COMMIT (14) /
-                                  MULTI-EXECUTOR (15) / WINDOW-OVERDUE (16). --wake is the one wait for both WAKEs on a silent executor:
+                                  MULTI-EXECUTOR (15) / WINDOW-OVERDUE (16) / DEVIATION (17). --wake is the one wait for both WAKEs on a silent executor:
                                   after a satisfied executor.waiting, and after a remote.end of this round with no
                                   executor event since (a manager.resume after it restarts that clock), the
                                   latter only while no executor.waiting is in force and still unmet and no other
@@ -27,6 +27,7 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
   ROTATION_MANAGER_ACTIVE    the manager marker file; FOREIGN-COMMIT is checked only while it exists
   ROTATION_AGENT_ORIGIN_PATTERN  the commit-message pattern of agent-landed commits
   ROTATION_BASE_BRANCH       the branch worktrees are compared against (default: the main tree's branch)
+  ROTATION_DISPATCH_MODE     observe | enforce | off (rotation.conf, default observe); DEVIATION is read only in enforce
   ROTATION_REMOTE_PROBE_CMD  shell command whose output is shown verbatim (processes, lock queue)
   ROTATION_REMOTE_GREP_CMD   command called as `<cmd> <log> <marker> [host]` for a job recorded with a host:
                              exit 0 = marker seen in the remote log, 1 = not seen, anything else = unknown.
@@ -57,6 +58,8 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
                              mini_heavy\\.sh|firefly_slot\\.sh wait`; empty = none): a worker past ROTATION_WORKER_STALE whose
                              transcript ends on an unanswered call whose command matches is `waiting` (the page shows the
                              matched part), no WAKE; from 3 × ROTATION_WORKER_STALE it is `dead?` again
+  ROTATION_NOW               epoch seconds taken as the current time instead of the clock (the self-tests pin it, so
+                             an age is the same however slowly the test runs); unset in normal use
   ROTATION_CLAUDE_CONFIG_DIRS
                              `:`-separated Claude Code config directories searched for that transcript; default
                              $CLAUDE_CONFIG_DIR, ~/.claude and every ~/.claude-* directory (several accounts may run
@@ -85,6 +88,11 @@ PROBE_CMD = os.environ.get('ROTATION_REMOTE_PROBE_CMD', '')
 GREP_CMD = os.environ.get('ROTATION_REMOTE_GREP_CMD', '')
 COLLECT_CMD = os.environ.get('ROTATION_REMOTE_COLLECT_CMD', '')
 WORKER_STALE = int(os.environ.get('ROTATION_WORKER_STALE') or 1200)
+
+
+def clock():
+    return int(os.environ.get('ROTATION_NOW') or time.time())
+
 # a dead? worker that may only be waiting (its last tool call is still open, or the executor recorded it is waiting
 # on it) makes the watchdog WAKE only after this long, and the WAKE asks rather than prescribes a re-dispatch
 WORKER_WAIT_STALE = 3 * WORKER_STALE
@@ -98,9 +106,10 @@ ORIGIN = os.environ.get('ROTATION_AGENT_ORIGIN_PATTERN') or os.environ.get('HARD
 # the manager marker: while it exists a rotation is being managed, and every commit on the main tree must come
 # from a registered, running executor (FOREIGN-COMMIT checks only then)
 MANAGER_ACTIVE = os.environ.get('ROTATION_MANAGER_ACTIVE', '')
-CURRENT_SESSION = os.environ.get('CLAUDE_CODE_SESSION_ID') or None
+CODEX_THREAD = os.environ.get('CODEX_THREAD_ID')
+CURRENT_SESSION = os.environ.get('CLAUDE_CODE_SESSION_ID') or (f'codex:{CODEX_THREAD}' if CODEX_THREAD else None)
 WINDOW_LOGS = [p for p in (os.environ.get('ROTATION_WINDOW_LOGS') or '').split(':') if p]
-EXIT = {'WAKE': 10, 'STALE': 11, 'QUOTA': 12, 'DIRTY': 13, 'FOREIGN-COMMIT': 14, 'MULTI-EXECUTOR': 15, 'WINDOW-OVERDUE': 16}
+EXIT = {'WAKE': 10, 'STALE': 11, 'QUOTA': 12, 'DIRTY': 13, 'FOREIGN-COMMIT': 14, 'MULTI-EXECUTOR': 15, 'WINDOW-OVERDUE': 16, 'DEVIATION': 17}
 
 
 def read_jsonl(path):
@@ -145,6 +154,18 @@ def is_manager_event(e):
     than manager.resume, which records the executor being continued and so counts as the executor's activity"""
     k = e.get('kind') or ''
     return is_manager(e) or (k.startswith('manager.') and k != 'manager.resume')
+
+
+# what the dispatch hooks record about agents being started and checked (and the permits they use): records for
+# the reports, never a sign of the executor's activity. Every reader here drops them first, so WAKE, STALE and the
+# page read the same as without them; only DEVIATION, in enforce mode, reads agent.deviation
+RECORD_ONLY_KINDS = ('agent.dispatch', 'agent.verified', 'agent.deviation', 'agent.unverified', 'permit.issue', 'permit.use')
+
+
+def split_records(events):
+    """(events without the record-only kinds, the record-only ones)"""
+    return ([e for e in events if e.get('kind') not in RECORD_ONLY_KINDS],
+            [e for e in events if e.get('kind') in RECORD_ONLY_KINDS])
 
 
 def executor_events(events):
@@ -433,7 +454,7 @@ def parse_resets(value, event_ts):
         return int(v)
     m = re.fullmatch(r'(\d{1,2}):(\d{2})', v)
     if m:
-        base = datetime.datetime.fromtimestamp(event_ts or time.time())
+        base = datetime.datetime.fromtimestamp(event_ts or clock())
         t = base.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
         if t < base:
             t += datetime.timedelta(days=1)
@@ -465,6 +486,16 @@ def find_transcript(aid, session):
     """the newest <config>/projects/*/<session>/subagents/agent-<aid>.jsonl under any config directory, else None"""
     if not aid or not session:
         return None
+    if session.startswith('codex:'):
+        # A Codex child has its own rollout named after its thread UUID.
+        if not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', aid):
+            return None
+        home = os.environ.get('CODEX_HOME') or os.path.expanduser('~/.codex')
+        # A helper can run under a different local account from its manager.
+        roots = [home, os.path.expanduser('~/.codex'), *glob.glob(os.path.expanduser('~/.codex-profile-[0-9]*'))]
+        paths = [path for root in {os.path.realpath(d) for d in roots}
+                 for path in glob.glob(os.path.join(root, 'sessions', '*', '*', '*', f'rollout-*-{aid}.jsonl'))]
+        return max(paths, key=os.path.getmtime, default=None)
     found = {}
     for d in config_dirs():
         for path in glob.glob(os.path.join(d, 'projects', '*', session, 'subagents', f'agent-{aid}.jsonl')):
@@ -496,6 +527,8 @@ def open_tool_call(path):
     a worker blocked in one long foreground call (polling a remote job, say) writes nothing until it returns, so its
     transcript ends on that call; a worker whose session died mid-turn looks the same, which is why this only
     softens a dead? and never clears it"""
+    if os.path.basename(path).startswith('rollout-'):
+        return last_turn(path)[1]
     try:
         with open(path, 'rb') as f:
             f.seek(0, os.SEEK_END)
@@ -537,6 +570,22 @@ def last_turn(path):
         except ValueError:
             continue
         kind = entry.get('type') if isinstance(entry, dict) else None
+        payload = entry.get('payload', {}) if isinstance(entry, dict) else {}
+        if kind == 'event_msg' and payload.get('type') in ('task_complete', 'turn_aborted'):
+            return 'assistant', None
+        if kind == 'response_item':
+            item = payload.get('type')
+            if item in ('function_call', 'custom_tool_call'):
+                try:
+                    args = json.loads(payload.get('arguments', ''))
+                except (TypeError, ValueError):
+                    args = {}
+                cmd = args.get('cmd') if isinstance(args, dict) else None
+                return 'assistant', {'name': payload.get('name'), 'input': {'command': cmd or payload.get('input')}}
+            if item in ('function_call_output', 'custom_tool_call_output'):
+                return 'user', None
+            if item == 'message' and payload.get('role') in ('assistant', 'user'):
+                return payload['role'], None
         if kind not in ('user', 'assistant'):
             continue
         if kind == 'user':
@@ -740,7 +789,7 @@ def waiting_state(events, probe=True):
         state['pending'] = all(ended_job(e) for e in after) if (window or manager) else not after
         state['satisfied'] = True if manager else None
     if window:
-        ws = window_states(int(time.time())).get(window)
+        ws = window_states(clock()).get(window)
         state['windowOpen'] = bool(ws and ws['open'])
         if state['windowOpen']:
             state['satisfied'] = False
@@ -892,8 +941,8 @@ def decide(scene):
 
 
 def build_scene(probe):
-    now = int(time.time())
-    events = read_jsonl(EVENTS)
+    now = clock()
+    events, _ = split_records(read_jsonl(EVENTS))
     rnd = current_round(read_jsonl(ROTATIONS))
     base = base_branch()
     head = git('log', '-1', '--format=%h %s', tip())
@@ -931,7 +980,7 @@ def ago(ts, now):
 
 
 def print_scene(s):
-    now = int(time.time())
+    now = clock()
     p = print
     p(f"== rotation recover · {os.path.basename(os.path.realpath(s['repo']))} · {s['now']} ==")
     p(f"head: {s['head']}  (branch {s['branch']})")
@@ -1115,8 +1164,8 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped):
 
 def watch(stale, wake, dirty_age, floor, stopped=None):
     stopped = wake if stopped is None else stopped
-    now = int(time.time())
-    events = read_jsonl(EVENTS)
+    now = clock()
+    events, records = split_records(read_jsonl(EVENTS))
     rnd = current_round(read_jsonl(ROTATIONS))
     agents = agents_of(events, rnd['ts'])
     ex = executor_of(agents)
@@ -1126,6 +1175,18 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
     if len(multi) > 1:
         names = ','.join(f"{a['name']}({a.get('id') or 'no-id'})" for a in multi)
         return 'MULTI-EXECUTOR', f"MULTI-EXECUTOR n={len(multi)} executors={names} · one rotation executor at a time, end the stale one"
+
+    # an agent of this round ran on another model or effort than its dispatch expected (the SubagentStop hook's
+    # agent.deviation), recorded since this watchdog started: the manager passes the line on to the operator as is.
+    # Only in enforce mode: observe records the deviation and nothing more
+    if os.environ.get('ROTATION_DISPATCH_MODE') == 'enforce':
+        devs = [e for e in records if e.get('kind') == 'agent.deviation' and (e.get('ts') or 0) >= max(floor, rnd['ts'] or 0)]
+        if devs:
+            c = devs[-1].get('check') if isinstance(devs[-1].get('check'), dict) else {}
+            exp, act = c.get('expected') or {}, c.get('actual') or {}
+            return 'DEVIATION', (f"DEVIATION n={len(devs)} last={c.get('agentId')} type={c.get('subagentType')} diff={','.join(c.get('diff') or []) or '-'} "
+                                 f"expected={exp.get('model') or '-'}/{exp.get('effort') or '-'} actual={act.get('model') or '-'}/{act.get('effort') or '-'} "
+                                 f"at {devs[-1].get('at')} · report this line to the operator as is · agent={who}")
 
     q = quota_state(events, now)
     if q and q['pending'] and q['due']:
@@ -1260,7 +1321,7 @@ def main(argv):
         if len(rest) > 1:
             print('usage: recover_lib.py windows [NAME] [--json]', file=sys.stderr)
             return 2
-        st = window_states(int(time.time()))
+        st = window_states(clock())
         if rest:
             s = st.get(rest[0]) or {'name': rest[0], 'open': False}
             rows, is_open = [s], s['open']

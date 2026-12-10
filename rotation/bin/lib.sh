@@ -25,7 +25,7 @@ set -u
 # (lane_lib.sh autorun_run_all) start each lane from it, or a lane would inherit the previous lane's exports
 : "${_ROTATION_ENTRY_EXPORTS=$(export -p)}"
 
-ROTATION_KERNEL_VERSION="2.3.6"
+ROTATION_KERNEL_VERSION="2.4.0"
 # The rotation.conf format this kernel reads; a conf states it as
 # ROTATION_CONF_KERNEL. Independent of the product version: it rises only
 # when an existing key changes meaning incompatibly, never for a release or
@@ -98,13 +98,15 @@ PROJECT_SH="${ROTATION_PROJECT_SH:-$PROJECT_ROTATION_DIR/project.sh}"
 # first, so a value cannot be slipped in from a shell. trigger.sh writes the
 # effective values and the file's sha256 into every rotations.jsonl row.
 ROTATION_CONF_FILE="${ROTATION_CONF:-$PROJECT_ROTATION_DIR/rotation.conf}"
-ROTATION_CONF_ONLY_KEYS="ROTATION_TRIG1_MIN_COMMITS ROTATION_TRIG1_MIN_CLOSED ROTATION_TRIG2_MIN_WALL_SEC ROTATION_TRIG2_MAX_WALL_SEC ROTATION_TRIG2_MEASURE ROTATION_TRIG5_SAME_AXIS_MAX ROTATION_TRIG5_BENCH_MAX_AGE_DAYS ROTATION_COLD_START_WINDOW ROTATION_AXES ROTATION_BLACKLIST_EXTRA ROTATION_STAMPS ROTATION_AXIS_STAMP ROTATION_SWEEP_STAMP ROTATION_TRIGGER_SECTION ROTATION_TRIG8_GATE_COVERAGE ROTATION_TRIG1A_MODE ROTATION_TRIG2_MODE ROTATION_BOOTSTRAP_ROUNDS ROTATION_MESSAGES ROTATION_CONF_KERNEL ROTATION_CLOSE_CHECKS_OFF ROTATION_WORKER_STALE ROTATION_OPEN_WORKER_STALE ROTATION_TRIG9_VERDICT_RED ROTATION_LANE_SHARED_DIRS ROTATION_LANE_NAME ROTATION_PLAN_FILE ROTATION_VISION_FILE ROTATION_QUEUE_HEADER ROTATION_QUEUE_STATES ROTATION_QUEUE_FINAL_STATES ROTATION_LANES_DOC ROTATION_MERGE_FROM ROTATION_INBOX_FILE ROTATION_INBOX_INSERT_LINE ROTATION_TRACE_PATTERN ROTATION_HANDOFF_SECTIONS ROTATION_PREFLIGHT_PER_COMMIT ROTATION_BATCH_MAX ROTATION_WAIT_COMMANDS ROTATION_WORKTREE_CHECK ROTATION_LANE_CLOSE_PRECHECK ROTATION_VCS"
+ROTATION_CONF_ONLY_KEYS="ROTATION_TRIG1_MIN_COMMITS ROTATION_TRIG1_MIN_CLOSED ROTATION_TRIG2_MIN_WALL_SEC ROTATION_TRIG2_MAX_WALL_SEC ROTATION_TRIG2_MEASURE ROTATION_TRIG5_SAME_AXIS_MAX ROTATION_TRIG5_BENCH_MAX_AGE_DAYS ROTATION_COLD_START_WINDOW ROTATION_AXES ROTATION_BLACKLIST_EXTRA ROTATION_STAMPS ROTATION_AXIS_STAMP ROTATION_SWEEP_STAMP ROTATION_TRIGGER_SECTION ROTATION_TRIG8_GATE_COVERAGE ROTATION_TRIG1A_MODE ROTATION_TRIG2_MODE ROTATION_BOOTSTRAP_ROUNDS ROTATION_MESSAGES ROTATION_CONF_KERNEL ROTATION_CLOSE_CHECKS_OFF ROTATION_WORKER_STALE ROTATION_OPEN_WORKER_STALE ROTATION_TRIG9_VERDICT_RED ROTATION_LANE_SHARED_DIRS ROTATION_LANE_NAME ROTATION_PLAN_FILE ROTATION_VISION_FILE ROTATION_QUEUE_HEADER ROTATION_QUEUE_STATES ROTATION_QUEUE_FINAL_STATES ROTATION_LANES_DOC ROTATION_MERGE_FROM ROTATION_INBOX_FILE ROTATION_INBOX_INSERT_LINE ROTATION_TRACE_PATTERN ROTATION_HANDOFF_SECTIONS ROTATION_PREFLIGHT_PER_COMMIT ROTATION_BATCH_MAX ROTATION_WAIT_COMMANDS ROTATION_WORKTREE_CHECK ROTATION_LANE_CLOSE_PRECHECK ROTATION_VCS ROTATION_DISPATCH_MODE"
 ROTATION_CONF_SHA256=""
 ROTATION_CONF_ERROR=""
 
 autorun_load_conf() {
   local k line key val
   for k in $ROTATION_CONF_ONLY_KEYS; do unset "$k"; done
+  # ROTATION_AGENT_TYPE_<TYPE> (agent_type.sh) is a conf key too, one per type
+  for k in $(compgen -e | grep '^ROTATION_AGENT_TYPE_'); do unset "$k"; done
   if [ ! -f "$ROTATION_CONF_FILE" ]; then
     ROTATION_CONF_ERROR="no rotation.conf at $ROTATION_CONF_FILE"
     return
@@ -260,9 +262,11 @@ autorun_gate_triple_now() {
 # guarantees correct escaping for the handoff sha / project name / etc.
 # Args are key=value pairs; values are emitted as strings unless they
 # match an explicit `int:` / `null:` / `raw:` prefix.
+# With AUTORUN_APPEND_TO=<file> the line is appended to that file instead of printed: one write under an exclusive
+# flock, so lines written at the same moment (parallel agents ending, parallel dispatches) never interleave.
 autorun_emit_jsonl() {
   python3 - "$@" <<'PY'
-import json, sys
+import fcntl, json, os, sys
 out = {}
 for arg in sys.argv[1:]:
     if "=" not in arg:
@@ -283,7 +287,17 @@ for arg in sys.argv[1:]:
             out[k] = v[4:]
     else:
         out[k] = v
-print(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
+line = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+dest = os.environ.get("AUTORUN_APPEND_TO")
+if not dest:
+    print(line)
+    raise SystemExit
+data = (line + "\n").encode()
+fd = os.open(dest, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+fcntl.flock(fd, fcntl.LOCK_EX)
+while data:
+    data = data[os.write(fd, data):]
+os.close(fd)
 PY
 }
 
@@ -333,23 +347,21 @@ autorun_after_write() {
 autorun_record_event() {
   local kind=$1
   shift
-  local line
   # every lane's events say which lane they belong to. Lanes are peers: the one without a directory
   # (the project's first) is named by ROTATION_LANE_NAME in its rotation.conf; unnamed, its rows stay
   # exactly as they were before lanes existed
   local -a lane_kv=()
   local lane_name="${ROTATION_LANE:-${ROTATION_LANE_NAME:-}}"
   [ -z "$lane_name" ] || lane_kv=("lane=$lane_name")
-  line=$(autorun_emit_jsonl \
+  mkdir -p "$(dirname "$EVENTS_LOG")"
+  AUTORUN_APPEND_TO="$EVENTS_LOG" autorun_emit_jsonl \
     "at=$(autorun_now_iso)" \
     "ts=int:$(date +%s)" \
     "kind=$kind" \
     "rotationId=$(autorun_current_rotation_id)" \
     "head=$(autorun_git_head)" \
     ${lane_kv[@]+"${lane_kv[@]}"} \
-    "$@")
-  mkdir -p "$(dirname "$EVENTS_LOG")"
-  printf '%s\n' "$line" >> "$EVENTS_LOG"
+    "$@"
   autorun_after_write
 }
 
