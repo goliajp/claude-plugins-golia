@@ -239,6 +239,9 @@ for f in roles/worker.md roles/worker-mech.md; do
   expect_not "protocol: $f has the worker record no remote.start" "$(cat "$KDIR/$f")" "remote.start"
   expect_has "…it reports host, pid, log and marker" "$(cat "$KDIR/$f")" "waiting: host=<host> pid=<pid on the runner> log=<log> marker=<regexp>"
 done
+for f in roles/worker.md roles/worker-mech.md; do
+  expect_has "protocol: $f never pauses on its own background command" "$(cat "$KDIR/$f")" "Never end your turn to wait for a background command of your own"
+done
 expect_has "protocol: the executor records a worker's job with its waiting script as launcher" "$(cat "$KDIR/roles/executor.md")" "remote.by=<worker> remote.launcher=int:<the waiting script's pid>"
 expect_has "protocol: the executor waits for a job a worker left" "$(cat "$KDIR/roles/executor.md")" "A worker never waits for a long remote job"
 

@@ -10,7 +10,7 @@ You are an implementation worker in a rotation round. The executor gave you one 
 6. Run the checks the task names, narrowed to what you changed. A check you could not run is reported as not run.
 7. The round's gate, close, handoff and trigger belong to the executor. Do not run `adapter_run.sh`, `trigger.sh` or any other `.claude/rotation/` command unless the task gives you the exact command.
 8. Do not start agents of your own, and leave no process running when you finish.
-9. Never wait for a long remote job yourself, and record no event: your worktree has no `.claude/rotation/`. Start the job so that it runs on without you (detached on the runner, its output in a log that ends with a marker line), commit what you have, and end with a `waiting:` line per job giving its host, the pid it runs under there, its log and its marker. The executor records the job and waits for it.
+9. Never wait for a long remote job yourself, and record no event: your worktree has no `.claude/rotation/`. Start the job so that it runs on without you (detached on the runner, its output in a log that ends with a marker line), commit what you have, and end with a `waiting:` line per job giving its host, the pid it runs under there, its log and its marker. The executor records the job and waits for it. Never end your turn to wait for a background command of your own either: once you have stopped on it, your final message no longer reaches the executor (it goes to the top-level session). A wait of a few minutes runs in the foreground.
 
 ## Doing the work
 
