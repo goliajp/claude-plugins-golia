@@ -27,7 +27,7 @@
 #                     spawn and resume need manager.agent=raw:{"id":…[,"name":…]}; resume needs
 #                     manager.reason=quota|restart|wake; verify needs manager.checks=raw:{"1":"pass",…}
 #                     and manager.result=pass|fail. manager_log.sh builds these; call it, not this.
-#   permit.issue      permit.id=<[A-Za-z0-9._-]> permit.type=<a type of roles.tsv> permit.model=<full name>
+#   permit.issue      permit.id=<[A-Za-z0-9._-], not issued before in this log> permit.type=<a type of roles.tsv> permit.model=<full name>
 #                     permit.effort= permit.step=<the step of the dispatch it allows> [permit.attempt=int: permit.tier=]
 #                     — one escalated dispatch of that type and step, in the round it is issued in (the event's
 #                     rotationId). Anyone who can run this script can issue one: who may is not checked yet
@@ -54,9 +54,9 @@ fi
 KIND=$1
 shift
 
-pairs=$(python3 - "$SCRIPT_DIR/../roles.tsv" "$KIND" "$@" <<'PY'
+pairs=$(python3 - "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@" <<'PY'
 import json, re, sys
-roles_tsv, kind, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+roles_tsv, events_log, kind, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 def fail(msg):
     print(f"event.sh: {msg}", file=sys.stderr)
     raise SystemExit(2)
@@ -142,6 +142,20 @@ if kind == 'permit.issue':
         fail(f"permit.type '{pm['type']}' is not a type of roles.tsv ({', '.join(types)})")
     if 'attempt' in pm and (not isinstance(pm['attempt'], int) or isinstance(pm['attempt'], bool)):
         fail('permit.attempt must be int:<n>')
+    # a permit is used once, by its id: a second permit.issue of an id the log already has could never be used
+    try:
+        with open(events_log, encoding='utf-8', errors='replace') as f:
+            for l in f:
+                if pm['id'] not in l or '"permit.issue"' not in l:
+                    continue
+                try:
+                    e = json.loads(l)
+                except ValueError:
+                    continue
+                if e.get('kind') == 'permit.issue' and (e.get('permit') or {}).get('id') == pm['id']:
+                    fail(f"permit.id '{pm['id']}' was issued before ({e.get('at')}): give this permit a new id")
+    except OSError:
+        pass
 for k, v in doc.items():
     print(f"{k}=raw:{json.dumps(v, ensure_ascii=False)}")
 PY
