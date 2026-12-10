@@ -18,4 +18,13 @@ mkdir -p "$T/sub"; (cd "$T/sub" && bash "$T/.claude/rotation/event.sh" harness.n
 ok "event from a subdirectory lands in the project's state" "$(grep -c '"subdir"' "$T/.claude/rotation-state/events.jsonl")" "1"
 (cd "$T/.claude/worktrees/w" && ROTATION_PROJECT_DIR="$T/elsewhere" bash -c '. "$1/.claude/rotation/lib.sh"; echo "$PROJECT_DIR"' _ "$T" > "$T/pd.txt" 2>/dev/null)
 ok "an explicit ROTATION_PROJECT_DIR is kept by the lib.sh shim" "$(cat "$T/pd.txt")" "$T/elsewhere"
+# a kernel.path naming a release (kernel_release.sh) survives init --force; any other is replaced
+mkdir -p "$T/khome/releases/9.9.9"; printf 'version=9.9.9\n' > "$T/khome/releases/9.9.9/.rotation-release"
+ln -s releases/9.9.9 "$T/khome/current"
+echo "$T/khome/current" > "$T/.claude/rotation/kernel.path"
+(cd "$T" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$ROOT/bin/init.sh" --force >/dev/null 2>&1)
+ok "init --force keeps a kernel.path that names a release" "$(cat "$T/.claude/rotation/kernel.path")" "$T/khome/current"
+echo "/old/plugin" > "$T/.claude/rotation/kernel.path"
+(cd "$T" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$ROOT/bin/init.sh" --force >/dev/null 2>&1)
+ok "init --force replaces any other kernel.path" "$(cat "$T/.claude/rotation/kernel.path")" "$ROOT"
 echo "init_self_test: $pass passed, $fail failed"; [ "$fail" -eq 0 ]

@@ -310,6 +310,38 @@ bash "$K2/bin/gen_agents.sh" >/dev/null
 out=$(env ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="$R/rotation.conf" ROTATION_PROJECT_SH="$R/project.sh" ROTATION_STATE_DIR="$STATE" bash "$K2/bin/doctor.sh" 2>&1); rc=$?
 expect_eq "16 regenerated: exit 0" "$rc" 0
 expect_has "16 regenerated definition carries the new effort" "$(cat "$K2/agents/executor.md")" '^effort: high$'
+# the read-only types: research looks things up on the web too, and no read-only type can write
+expect_has "16 research: its tools, the web lookups included" "$(cat "$KBIN/../agents/research.md")" '^tools: Bash, Read, Grep, Glob, WebSearch, WebFetch$'
+for ty in research reviewer reviewer-plan; do
+  expect_not "16 $ty: no tool that writes" "$(sed -n 's/^tools: //p' "$KBIN/../agents/$ty.md")" '(^|, )(Edit|Write|NotebookEdit|Agent)(,|$)'
+  expect_has "16 $ty: a tools line (not every tool)" "$(cat "$KBIN/../agents/$ty.md")" '^tools: '
+done
+K3="$TMP/kernel3"
+cp -R "$KBIN/.." "$K3"
+cp "$K3/roles.tsv" "$K3/roles.tsv.bak"
+# set_tools <type> <tools>: the tools column of one roles.tsv row of the copy
+set_tools() {
+  python3 -c '
+import sys
+p, ty, tools = sys.argv[1:4]
+rows = open(p).read().split("\n")
+for i, l in enumerate(rows):
+    c = l.split("\t")
+    if c[0] == ty and len(c) == 7:
+        c[3] = tools
+        rows[i] = "\t".join(c)
+open(p, "w").write("\n".join(rows))' "$K3/roles.tsv" "$1" "$2"
+}
+set_tools research Bash,Read,Grep,Glob,WebSearch,WebFetch,Write
+out=$(bash "$K3/bin/gen_agents.sh" 2>&1); rc=$?
+expect_eq "16 research given Write: the generator refuses (exit 2)" "$rc" 2
+expect_has "16 …and names the type and the tool" "$out" 'research has the read-only role research and may not have Write'
+expect_eq "16 …and wrote nothing" "$(cat "$K3/agents/research.md")" "$(cat "$KBIN/../agents/research.md")"
+cp "$K3/roles.tsv.bak" "$K3/roles.tsv"
+set_tools reviewer -
+out=$(bash "$K3/bin/gen_agents.sh" --check 2>&1); rc=$?
+expect_eq "16 reviewer with every tool (-): a table error (exit 2)" "$rc" 2
+expect_has "16 …must list its tools" "$out" 'reviewer has the read-only role reviewer and must list its tools'
 set_key _ ROTATION_AGENT_TYPE_WORKER_MECH mech
 out=$(doctor); rc=$?
 expect_has "16 override without a project definition: WARN" "$out" '^WARN agent\.override worker-mech → mech: no '
@@ -322,6 +354,33 @@ expect_eq "16 an override from the environment is ignored" "$(env ROTATION_AGENT
 set_key _ ROTATION_AGENT_TYPE_NOPE x
 out=$(doctor); rc=$?
 expect_has "16 an override for a type roles.tsv lacks: FAIL" "$out" '^FAIL agent\.override ROTATION_AGENT_TYPE_NOPE: no type nope'
+
+# ── 17. kernel.path: a release, or a working tree on a branch ──────────
+setup kpath
+out=$(doctor); rc=$?
+expect_not "17 no kernel.path: no kernel.path line" "$out" 'kernel\.path'
+KT="$R/kernel-tree"
+mkdir -p "$KT/rotation/bin" "$REPO/.claude/rotation"
+git -C "$KT" init -q -b develop
+git -C "$KT" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m 'chore: seed'
+echo "$KT/rotation" > "$REPO/.claude/rotation/kernel.path"
+out=$(doctor); rc=$?
+expect_has "17 kernel.path in a working tree on a branch: WARN naming the branch" "$out" "^WARN kernel\.path $KT/rotation is in a git working tree on branch develop"
+expect_has "…and the migration that fixes it" "$out" "kernel_release\.sh migrate $REPO"
+expect_eq "17 a WARN does not fail the run" "$rc" 0
+git -C "$KT" checkout -q --detach
+out=$(doctor)
+expect_not "17 the same tree detached (a tag checkout): no WARN" "$out" '^WARN kernel\.path'
+echo "/nonexistent/kernel" > "$REPO/.claude/rotation/kernel.path"
+out=$(doctor)
+expect_not "17 a path that is no git tree: no kernel.path line" "$out" 'kernel\.path'
+RELD="$R/home/releases/9.9.9"
+mkdir -p "$RELD/bin"
+printf 'version=9.9.9\ntag=rotation--v9.9.9\ncommit=0123456789abcdef\n' > "$RELD/.rotation-release"
+ln -s releases/9.9.9 "$R/home/current"
+echo "$R/home/current" > "$REPO/.claude/rotation/kernel.path"
+out=$(doctor)
+expect_has "17 the release pointer: PASS with version and commit" "$out" "^PASS kernel\.path $R/home/current → release 9\.9\.9 \(0123456789ab\)$"
 
 # ── 15. usage ───────────────────────────────────────────────────────────
 setup usage

@@ -88,7 +88,7 @@ The plugin ships one agent definition per kernel role and kind of work, dispatch
 | `collector` | worker | remote results, the gate and close segments through the adapter commands, the report, clean-up (no project CLAUDE.md) |
 | `reviewer` | reviewer | the diff of one commit or change (read-only, no project CLAUDE.md) |
 | `reviewer-plan` | reviewer | a plan, an execution plan, a whole round before its close (read-only, no project CLAUDE.md) |
-| `research` | research | read-only lookup (no project CLAUDE.md) |
+| `research` | research | read-only lookup in the repository and on the web (`WebSearch`, `WebFetch`; no project CLAUDE.md) |
 | `debug` | worker | the same step failed twice: reproduction, root cause, back to design when the plan is wrong |
 | `designer` | manager | a bundle page or a round plan, for the manager ([bundles.md](bundles.md)); dispatched by the manager, registered under `manager`, so a running designer never holds the round's WAKE, STALE or close |
 
