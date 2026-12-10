@@ -30,6 +30,9 @@
 #   rules         the close rules table parses (close_lib.py load_rules) and is not empty
 #   executors     running rotation executors of this round ≤ 1 (recover.sh's reading)
 #   git           a work tree; the base branch (ROTATION_BASE_BRANCH, else the current branch) exists
+#   kernel.path   PASS when the project's kernel.path names a release (kernel_release.sh); WARN when it names a
+#                 directory of a git working tree on a branch, which changes with every checkout there (printed
+#                 only in these two cases)
 #   agents        the kernel's agents/*.md equal what bin/gen_agents.sh writes from roles.tsv and tiers.tsv
 #                 (printed only when they differ)
 #   agent.override  each ROTATION_AGENT_TYPE_<TYPE> of the conf names a type of roles.tsv and a definition the
@@ -294,6 +297,15 @@ else
   done <<PLAN
 $plan_out
 PLAN
+fi
+
+# ── kernel.path: a release, not a working tree on a branch ──
+# the main lane's file (a lane's shims read it too); silent when it is absent or names neither
+kpath=$(head -1 "$CLAUDE_DIR/rotation/kernel.path" 2>/dev/null)
+if [ -n "$kpath" ] && [ -f "$kpath/.rotation-release" ]; then
+  pass kernel.path "$kpath → release $(sed -n 's/^version=//p' "$kpath/.rotation-release") ($(sed -n 's/^commit=//p' "$kpath/.rotation-release" | cut -c1-12))"
+elif [ -n "$kpath" ] && [ -d "$kpath" ] && kbranch=$(git -C "$kpath" symbolic-ref -q --short HEAD 2>/dev/null); then
+  warn kernel.path "$kpath is in a git working tree on branch $kbranch ($(git -C "$kpath" rev-parse --show-toplevel)): a checkout, merge or edit there reaches this project at the next shim call · point it at the release: kernel_release.sh migrate $PROJECT_DIR"
 fi
 
 # ── agent types: the kernel's generated definitions, the project's overrides ──

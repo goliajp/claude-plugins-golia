@@ -355,6 +355,33 @@ set_key _ ROTATION_AGENT_TYPE_NOPE x
 out=$(doctor); rc=$?
 expect_has "16 an override for a type roles.tsv lacks: FAIL" "$out" '^FAIL agent\.override ROTATION_AGENT_TYPE_NOPE: no type nope'
 
+# ── 17. kernel.path: a release, or a working tree on a branch ──────────
+setup kpath
+out=$(doctor); rc=$?
+expect_not "17 no kernel.path: no kernel.path line" "$out" 'kernel\.path'
+KT="$R/kernel-tree"
+mkdir -p "$KT/rotation/bin" "$REPO/.claude/rotation"
+git -C "$KT" init -q -b develop
+git -C "$KT" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m 'chore: seed'
+echo "$KT/rotation" > "$REPO/.claude/rotation/kernel.path"
+out=$(doctor); rc=$?
+expect_has "17 kernel.path in a working tree on a branch: WARN naming the branch" "$out" "^WARN kernel\.path $KT/rotation is in a git working tree on branch develop"
+expect_has "…and the migration that fixes it" "$out" "kernel_release\.sh migrate $REPO"
+expect_eq "17 a WARN does not fail the run" "$rc" 0
+git -C "$KT" checkout -q --detach
+out=$(doctor)
+expect_not "17 the same tree detached (a tag checkout): no WARN" "$out" '^WARN kernel\.path'
+echo "/nonexistent/kernel" > "$REPO/.claude/rotation/kernel.path"
+out=$(doctor)
+expect_not "17 a path that is no git tree: no kernel.path line" "$out" 'kernel\.path'
+RELD="$R/home/releases/9.9.9"
+mkdir -p "$RELD/bin"
+printf 'version=9.9.9\ntag=rotation--v9.9.9\ncommit=0123456789abcdef\n' > "$RELD/.rotation-release"
+ln -s releases/9.9.9 "$R/home/current"
+echo "$R/home/current" > "$REPO/.claude/rotation/kernel.path"
+out=$(doctor)
+expect_has "17 the release pointer: PASS with version and commit" "$out" "^PASS kernel\.path $R/home/current → release 9\.9\.9 \(0123456789ab\)$"
+
 # ── 15. usage ───────────────────────────────────────────────────────────
 setup usage
 out=$(doctor --bogus); rc=$?
