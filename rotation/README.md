@@ -52,7 +52,7 @@ In a session whose working directory is inside the project's git or alt reposito
 
 | Path | What |
 |---|---|
-| `.claude/rotation/kernel.path` | the plugin's install root; rewritten by the SessionStart hook at every session start, so a plugin update is picked up without editing anything |
+| `.claude/rotation/kernel.path` | the plugin's install root; rewritten by the SessionStart hook at every session start, so a plugin update is picked up without editing anything. A kernel.path that names a release checkout (`bin/kernel_release.sh`, see [Update](#update)) is left alone by the hook and by `init.sh --force` |
 | `.claude/rotation/<script>` | two-line shims for every kernel entry point (`trigger.sh`, `doctor.sh`, `recover.sh`, `watchdog.sh`, `agent_log.sh`, `event.sh`, `close_plan.sh`, …): `exec "$(cat kernel.path)/bin/<script>" "$@"`. Documents and adapter scripts keep calling `.claude/rotation/<script>`; `lib.sh` is a one-line source shim |
 | `.claude/rotation/project.sh` | from `templates/project.sh.example`, written once, never overwritten: directories and the adapter commands |
 | `.claude/rotation/rotation.conf` | from `templates/rotation.conf.example`, written once: thresholds, axes, stamp list, switches |
@@ -94,7 +94,7 @@ Last line `DOCTOR PASS kernel=<x.y.z> conf=<sha256 prefix>` means the project ca
 `hooks/hooks.json` registers four hooks; all run in the session's working directory and find the project root with `git rev-parse --show-toplevel`.
 
 - `Stop` → `bin/stop_hook.sh`: runs the project's after-write hook, then the INV-1..6 gate while an intent is pending. Always exits 0.
-- `SessionStart` (`startup` and `resume`) → `bin/session_start_hook.sh`: writes `kernel.path`; on `resume`, while `manager.active` exists, prints the recovery page into the session.
+- `SessionStart` (`startup` and `resume`) → `bin/session_start_hook.sh`: writes `kernel.path` unless it names a release checkout; on `resume`, while `manager.active` exists, prints the recovery page into the session.
 - `PreToolUse` on `Agent` → `bin/dispatch_hook.sh`: records an `Agent` call of the round (from the manager session or an agent of its chain) as `agent.dispatch` with the model and effort its type's tier expects; with `ROTATION_DISPATCH_MODE=enforce` it refuses `general-purpose` and a model or effort other than the tier's. Calls from other sessions are left alone.
 - `SubagentStop` → `bin/subagent_stop_hook.sh`: when the stopping subagent's id is one the session registered through `agent_log.sh`, records `agent.stop` for the round's executor or one `agent.end` for a worker — the mechanical event the watchdog's WAKE reads — with the model and effort read from its transcript; when it answers a recorded dispatch, one check event (`agent.verified`, `agent.deviation`, `agent.unverified`). Unknown ids write nothing.
 
@@ -120,6 +120,19 @@ claude plugin update rotation
 ```
 
 Then `bash .claude/rotation/doctor.sh`: a changed major means the conf needs a change; a changed minor is a WARN naming the keys added since.
+
+### Release checkouts
+
+A project's shims read `kernel.path` at every call. When the plugin is installed from a local directory marketplace, the hook writes that directory, so a branch switched or a file edited in that working tree reaches every wired project at its next shim call. `bin/kernel_release.sh` keeps release checkouts apart from it, under `ROTATION_KERNEL_HOME` (default `~/.local/share/rotation-kernel`):
+
+```
+bash <repo>/rotation/bin/kernel_release.sh install <version> [--repo <repo>] [--no-switch]   # tag rotation--v<version> → releases/<version>, then switch
+bash <repo>/rotation/bin/kernel_release.sh rollback [<version>]                              # back to the release the last switch replaced
+bash <repo>/rotation/bin/kernel_release.sh switch <version> | status
+bash <repo>/rotation/bin/kernel_release.sh migrate [--dry-run] [--force] <project>…           # kernel.path → <home>/current
+```
+
+`install` extracts the tag's `rotation/` with `git archive` into `releases/<version>/` (read-only, with `.rotation-release` naming version, tag and commit; a version is never re-extracted from another commit) and replaces the `current` symlink in one rename. Each switch is a line of `history.tsv`; the releases other than current and the two last switched away from are removed. `migrate` prints `<project>: <old> → <new> · <verdict>` per project and refuses a project with a rotation executor running when the code at its old path differs from the release, since the round's next shim call would run the other code (`--force` overrides). Switch and migrate between rounds: a script that is running when the pointer moves opens its later files from the new release. `doctor.sh` reports `kernel.path` as PASS on a release and WARN on a working tree on a branch. The plugin's hooks still run from the installed plugin root, and a `hardev` on PATH from wherever it links.
 
 ## Uninstall
 

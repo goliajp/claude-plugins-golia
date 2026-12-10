@@ -148,6 +148,6 @@ claude plugin update rotation
 bash .claude/rotation/doctor.sh
 ```
 
-`kernel.path` is rewritten by the SessionStart hook, so the shims follow the new install without an edit. `claude plugin uninstall rotation` leaves `.claude/rotation/` and `.claude/rotation-state/` in the project; remove them by hand when the project leaves the protocol.
+`kernel.path` is rewritten by the SessionStart hook, so the shims follow the new install without an edit; a kernel.path that names a release checkout (`bin/kernel_release.sh`, README › Release checkouts) changes only when a release is switched in. `claude plugin uninstall rotation` leaves `.claude/rotation/` and `.claude/rotation-state/` in the project; remove them by hand when the project leaves the protocol.
 
 Appendix: [history.md](history.md) — how the first adopter arrived at its thresholds, and the incidents behind each gate.

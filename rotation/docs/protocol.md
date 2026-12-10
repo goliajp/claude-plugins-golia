@@ -62,7 +62,7 @@ The protocol exists for five properties. Each is held up by a mechanical clause,
 |---|---|---|
 | kernel code | the plugin directory (`bin/`) | the plugin; replaced on update, never edited in place |
 | project configuration | `.claude/rotation/project.sh`, `rotation.conf`, `close_rules.tsv` | the project; written once by `init.sh`, never overwritten |
-| shims | `.claude/rotation/<script>` → `$(cat kernel.path)/bin/<script>` | written by `init.sh`, refreshed by `--force`; `kernel.path` rewritten at every session start |
+| shims | `.claude/rotation/<script>` → `$(cat kernel.path)/bin/<script>` | written by `init.sh`, refreshed by `--force`; `kernel.path` rewritten at every session start unless it names a release checkout (`bin/kernel_release.sh`) |
 | state | `.claude/rotation-state/`: `rotations.jsonl`, `events.jsonl`, `manager.active`, `handoff/<rid>.md` | append-only; the kernel never rewrites a row |
 | stamps and verdicts | `ROTATION_STAMP_DIR`, `ROTATION_VERDICT_DIR` (project.sh; the template proposes `.dev/rotation/…`) | written by the project's checks and the close planner |
 | the handoff and the intent | `.claude/handoff.md`, `.claude/autorun-intent` | the executor writes the handoff; the trigger writes the intent, the Stop hook consumes it |
