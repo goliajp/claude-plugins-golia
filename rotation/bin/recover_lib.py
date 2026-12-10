@@ -252,12 +252,49 @@ def current_round(rows):
     return {'rotationId': last.get('rotationId'), 'ts': last.get('ts') or 0, 'at': last.get('at'), 'prevHead': prev, 'commits': count}
 
 
+def supersede_reopened(open_by_name, done, e):
+    """a registration trigger.sh reopened after a block is the kernel's, not the manager's, so the manager never ends
+    it: once the manager starts another executor (manager.spawn of another id, or the new executor's agent.start or
+    rotation.start under another name) it ends here, as superseded"""
+    k = e.get('kind')
+    a = e.get('agent') if isinstance(e.get('agent'), dict) else {}
+    if k == 'manager.spawn':
+        m = (e.get('manager') or {}).get('agent') if isinstance(e.get('manager'), dict) else None
+        new_id, new_name = (m or {}).get('id'), None
+    elif k == 'rotation.start':
+        new_id, new_name = a.get('id'), e.get('rotationAgent') or a.get('name')
+    elif k == 'agent.start' and a.get('role') == 'rotation' and not a.get('reopened'):
+        new_id, new_name = a.get('id'), a.get('name')
+    else:
+        return
+    if not new_id and not new_name:
+        return
+    for name, r in list(open_by_name.items()):
+        if r['role'] != 'rotation' or not r.get('reopened') or name == new_name or (new_id and r.get('id') == new_id):
+            continue
+        done.append(dict(open_by_name.pop(name), status='superseded', lastTs=e.get('ts')))
+
+
+def reopened_report(r):
+    """the transcript's last entry, when it is a finished reply whose first line is ROTATION-OPEN: (mtime, line);
+    else None"""
+    path = find_transcript(r.get('id'), r.get('managerSession'))
+    if not path:
+        return None
+    text = final_text(path)
+    first = text.lstrip().split('\n', 1)[0] if text else ''
+    return (int(os.path.getmtime(path)), first) if first.startswith('ROTATION-OPEN') else None
+
+
 def agents_of(events, round_ts):
     """agent.start paired with the next agent.end of the same name; an unpaired start is running. listed: every
-    agent of the current round, plus older ones still open (their end was never recorded)"""
+    agent of the current round, plus older ones still open (their end was never recorded). an executor trigger.sh
+    reopened after a block (it had recorded its agent.end before the trigger) ends again when another executor
+    supersedes it, or when its transcript, written after the reopening, ends on its ROTATION-OPEN report"""
     open_by_name, done = {}, []
     for e in events:
         k = e.get('kind')
+        supersede_reopened(open_by_name, done, e)
         if k not in ('agent.start', 'agent.end'):
             continue
         a = e.get('agent') if isinstance(e.get('agent'), dict) else {}
@@ -271,6 +308,8 @@ def agents_of(events, round_ts):
                                   'task': a.get('task'), 'rotationId': e.get('rotationId'), 'status': 'running',
                                   'startedTs': e.get('ts'), 'lastTs': e.get('ts'),
                                   'managerSession': e.get('managerSession'), 'sessionRecorded': 'managerSession' in e}
+            if a.get('reopened'):
+                open_by_name[name]['reopened'] = a['reopened']
         else:
             rec = open_by_name.pop(name, None) or {'name': name, 'role': a.get('role'), 'model': a.get('model'), 'id': a.get('id'),
                                                     'worktree': None, 'scratch': None, 'gateLog': None, 'task': a.get('task'),
@@ -280,6 +319,12 @@ def agents_of(events, round_ts):
             rec['status'] = a.get('status') or 'ok'
             rec['lastTs'] = e.get('ts')
             done.append(rec)
+    for name, r in list(open_by_name.items()):
+        if r['role'] != 'rotation' or not r.get('reopened'):
+            continue
+        rep = reopened_report(r)
+        if rep and rep[0] > (r.get('startedTs') or 0):
+            done.append(dict(open_by_name.pop(name), status='ok', lastTs=rep[0], report=rep[1]))
     rows = [r for r in done if (r.get('lastTs') or 0) >= round_ts and r['status'] != 'superseded'] + list(open_by_name.values())
     for r in rows:
         r['inRound'] = (r.get('startedTs') or r.get('lastTs') or 0) >= round_ts
@@ -594,6 +639,44 @@ def last_turn(path):
         calls = [c for c in content if isinstance(c, dict) and c.get('type') == 'tool_use'] if isinstance(content, list) else []
         return 'assistant', ({'name': calls[-1].get('name') or 'tool', 'input': calls[-1].get('input')} if calls else None)
     return None, None
+
+
+def final_text(path):
+    """the text of the transcript's last user / assistant entry when it is a finished reply (an assistant entry with
+    no tool call), else None; read like last_turn"""
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 262144))
+            tail = f.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return None
+    for line in reversed(tail):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        kind = entry.get('type') if isinstance(entry, dict) else None
+        payload = entry.get('payload', {}) if isinstance(entry, dict) else {}
+        if kind == 'response_item':
+            item = payload.get('type')
+            if item == 'message' and payload.get('role') == 'assistant':
+                parts = payload.get('content') or []
+                return '\n'.join(c.get('text') or '' for c in parts if isinstance(c, dict) and c.get('type') in ('output_text', 'text'))
+            if item in ('function_call', 'custom_tool_call', 'function_call_output', 'custom_tool_call_output', 'message'):
+                return None
+            continue
+        if kind == 'user':
+            return None
+        if kind != 'assistant':
+            continue
+        content = (entry.get('message') or {}).get('content') or []
+        if isinstance(content, str):
+            return content
+        if any(isinstance(c, dict) and c.get('type') == 'tool_use' for c in content):
+            return None
+        return '\n'.join(c.get('text') or '' for c in content if isinstance(c, dict) and c.get('type') == 'text')
+    return None
 
 
 def executor_turn(ex, events):
