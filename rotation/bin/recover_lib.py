@@ -420,7 +420,7 @@ def open_remotes(events, probe):
         o['terminal'] = {True: 'seen', False: 'not-seen', None: 'unknown'}[seen]
         o['collect'] = collect_commands(o) if seen else []
         o['local'] = launcher_state(o['launcher'])
-        o['orphan'] = o['local'] == 'gone' and not o['by']
+        o['orphan'] = o['local'] == 'gone'
         o['cleanup'], o['cleanupNote'] = cleanup_hint(o) if o['orphan'] else (None, None)
     return opened
 
@@ -1007,7 +1007,7 @@ def print_scene(s):
     p(f"remote jobs with no recorded end: {len(s['remotes'])}")
     for o in s['remotes']:
         p(f"  kind={o['kind']} sha={o['sha']} log={o['log']} host={o['host'] or '—'} started={o['startedAt']} terminal={o['terminal']}"
-          + (f" · left by worker {o['by']}: the executor waits for it" if o['by'] else ''))
+          + (f" · a worker's job ({o['by']}), the executor waits for it" if o['by'] else ''))
         if o.get('pid') is not None or o['local'] != 'unrecorded':
             p(f"    registered pid={o['pid'] if o.get('pid') is not None else '—'} · local launcher {o['launcher'] or '—'} {o['local']}"
               + (' · orphan?' if o['orphan'] else ''))
@@ -1086,7 +1086,8 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
     """the executor's reply ended (or cannot be seen and it recorded nothing) and nothing of this round that could
     still answer it is running: no registered agent writing its transcript within `stopped` seconds or sitting in an
     unanswered tool call, none the hook ended that writes again, no remote job of the round whose local launcher is
-    alive or unrecorded or that a worker left (remote.by) for less than 3 × ROTATION_WORKER_STALE, no window it waits for still open, and, while the last executor.waiting is not seen to hold,
+    alive or unrecorded (a worker's job, remote.by: alive, for less than 3 × ROTATION_WORKER_STALE), no window it
+    waits for still open, and, while the last executor.waiting is not seen to hold,
     no shell it registered with process.start still running as that process, no remote marker the last executor.waiting
     names still unseen (held_remote), no registered worker whose transcript cannot be found for less than
     3 × ROTATION_WORKER_STALE since its start (running and stopped cannot be told apart), and, when only the hook's
@@ -1117,8 +1118,8 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
         if r['age'] < stopped or (r['openTool'] and r['age'] < WORKER_WAIT_STALE):
             running.append(f"{r['agent']['name']}(written {r['age']} s ago after its hook end)")
     for o in open_remotes([e for e in events if (e.get('ts') or 0) >= rnd['ts']], probe=False):
-        if o['local'] != 'gone' or worker_remote(o, now, WORKER_WAIT_STALE):
-            running.append(f"remote {o['kind']}(" + (f"left by worker {o['by']})" if o['by'] else f"launcher {o['local']})"))
+        if (o['local'] != 'gone' and not o['by']) or worker_remote(o, now, WORKER_WAIT_STALE):
+            running.append(f"remote {o['kind']}(" + (f"worker {o['by']}, launcher alive)" if o['by'] else f"launcher {o['local']})"))
     if w and w['pending'] and w.get('windowOpen'):
         running.append(f"window {w['window']}")
     held = held_remote(w, events, rnd, now)
@@ -1287,9 +1288,9 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
         marks.append((f"window {ws['name']} open until {ws['untilAt']}", min(now, ws['until'] if ws['until'] is not None else now)))
     what, last = max(marks, key=lambda m: m[1])
     ref = max(last, floor)
-    idle = None if ex else idle_lane(agents, events)
-    if idle:
-        return None, f"OK {iso(now)} idle: no executor; the manager verified {idle} · agent=—"
+    idle = None if ex else idle_lane(agents, events, now)
+    if idle and not idle['over']:
+        return None, f"OK {iso(now)} idle: no executor; the manager verified {idle['name']} at {idle['at']} · agent=—"
     if ref and now - ref >= stale:
         # an agent of this round started and not ended: the executor is waiting on it in a foreground call, silent by
         # design; quiet up to OPEN_WORKER_STALE after the oldest one's start, then that one is the line
@@ -1309,7 +1310,9 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
                              f"{iso(a['startedTs'])} with no agent.end; no event and no commit for {now - ref} s "
                              f"(last: {what if last >= floor else 'watchdog start'} at {iso(ref)}) · agent={who}")
         what = what if last >= floor else 'watchdog start'
-        return 'STALE', f"STALE no event and no commit for {now - ref} s (last: {what} at {iso(ref)}) · agent={who}"
+        return 'STALE', (f"STALE no event and no commit for {now - ref} s (last: {what} at {iso(ref)})"
+                         + (f" · idle since the manager verified {idle['name']} at {idle['at']}, {idle['for']} s ago (over "
+                            f"ROTATION_IDLE_LANE_MAX)" if idle else '') + f" · agent={who}")
     turn = executor_turn(ex, events) if ex else None
     return None, (f"OK {iso(now)} last_activity={iso(last) if last else None}" + (f" live_workers={','.join(a['name'] for a in live)}" if live else '')
                   + (f" executor_reply=unseen(id {ex.get('id')})" if turn and turn['state'] == 'unknown' else ''))

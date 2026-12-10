@@ -13,7 +13,7 @@
 #              younger than 3 × ROTATION_WORKER_STALE
 #   call       the executor's transcript ending on an unanswered Agent call is a foreground wait for STALE, up to
 #              ROTATION_OPEN_WORKER_STALE
-#   agent_log  a worker registered without its id before 2.6.0 is ended by its name; an executor without one is refused
+#   agent_log  a worker registered without its id (an executor following the text before 2.5.0) is recorded, warned
 #   paused     the executor's text and the recovery doc say who ends an agent that paused and answered
 #   permit     a permit id already issued cannot be issued again
 #   deviation  the deviation.reported ids are the watch pass's own
@@ -178,11 +178,12 @@ out=$(watch --stopped 100000000); rc=$?
 expect_has "call: past ROTATION_OPEN_WORKER_STALE: STALE naming the call" "$rc $out" "11 STALE call rotation-1's Agent call open for 7300 s"
 
 # ── agent_log: a worker without its id ──────────────────────────────────
-# 2.5.0 recorded it with a warning; 2.6.0 refuses it (designer_self_test); an end by name still works
 fresh
-ev 100 agent.start "$(agent w-old worker)"
+out=$(run bash "$BIN/agent_log.sh" start w-old worker m "t" 2>&1); rc=$?
+expect_eq "agent_log: start of a worker without ROTATION_AGENT_ID is recorded" "$rc $(tail -1 "$EV" | python3 -c 'import json,sys; e=json.load(sys.stdin); print(e["kind"], e["agent"]["name"], e["agent"].get("id"))')" "0 agent.start w-old None"
+expect_has "…with a warning" "$out" "warning: worker w-old registered without ROTATION_AGENT_ID"
 out=$(run bash "$BIN/agent_log.sh" end w-old 2>&1); rc=$?
-expect_eq "agent_log: the end of a worker registered without its id (before 2.6.0), by name" "$rc" "0"
+expect_eq "…and its end by name" "$rc" "0"
 out=$(run bash "$BIN/agent_log.sh" start rotation-2 rotation m "t" 2>&1); rc=$?
 expect_eq "agent_log: an executor without its id is still refused" "$rc" "2"
 

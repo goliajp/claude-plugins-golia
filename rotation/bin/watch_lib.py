@@ -53,9 +53,11 @@ def live_processes(events):
     return out
 
 
-def idle_lane(agents, events):
-    """a lane the manager left idle: no executor running, and a manager.verify after the last executor's agent.end
-    with no executor started since (the manager took its report and started none); '<name> at <verify time>', else None"""
+def idle_lane(agents, events, now):
+    """a lane the manager left idle: no executor running; after the last executor's agent.end a manager.verify with
+    result pass, and since that verify no manager.spawn and no executor started; no remote job and no registered shell
+    of that executor's still open. {'name', 'at', 'for' (seconds since the verify), 'over' (past ROTATION_IDLE_LANE_MAX,
+    default 4 h)} or None"""
     if any(a['role'] == 'rotation' and a['status'] == 'running' and a['inRound'] for a in agents):
         return None
     marks = [(e.get('ts') or 0, e['kind'], (e.get('agent') or {}).get('name')) for e in events
@@ -63,10 +65,27 @@ def idle_lane(agents, events):
     if not marks or marks[-1][1] != 'agent.end':
         return None
     v = [e for e in events if e.get('kind') == 'manager.verify' and (e.get('ts') or 0) >= marks[-1][0]]
-    return f"{marks[-1][2]} at {v[-1].get('at')}" if v else None
+    if not v or ((v[-1].get('manager') if isinstance(v[-1].get('manager'), dict) else {}).get('result')) != 'pass':
+        return None
+    vts = v[-1].get('ts') or 0
+    if any(e.get('kind') == 'manager.spawn' and (e.get('ts') or 0) >= vts for e in events):
+        return None
+    began = max((m[0] for m in marks if m[1] == 'agent.start'), default=0)
+    since = [e for e in events if (e.get('ts') or 0) >= began]
+    logs = []
+    for e in since:
+        r = (e.get('remote') or e.get('gate') or {}) if isinstance(e.get('remote') or e.get('gate') or {}, dict) else {}
+        if e.get('kind') == 'remote.start':
+            logs.append(r.get('log'))
+        elif e.get('kind') in ('remote.end', 'gate.end') and r.get('log') in logs:
+            logs.remove(r.get('log'))
+    if logs or live_processes(since):
+        return None
+    cap = int(os.environ.get('ROTATION_IDLE_LANE_MAX') or 14400)
+    return {'name': marks[-1][2], 'at': v[-1].get('at'), 'for': now - vts, 'over': now - vts >= cap}
 
 
 def worker_remote(o, now, bound):
-    """a remote job a worker started and left to the executor (remote.by=<worker>): no local process of the round
-    holds it, so it counts as the round's running job until its remote.end, for at most `bound` seconds"""
-    return bool(o.get('by')) and now - (o.get('startedTs') or 0) < bound
+    """a remote job a worker started and the executor recorded for it (remote.by=<worker>, remote.launcher=<the
+    executor's waiting script>): the round's running job while that script is alive, for at most `bound` seconds"""
+    return bool(o.get('by')) and o.get('local') == 'alive' and now - (o.get('startedTs') or 0) < bound

@@ -56,6 +56,7 @@ Two files the project owns, written once by `init.sh` from the templates and nev
 | `ROTATION_STEP_CLASS` | no | `warn` | `step.sh add` without `--class`: `warn` records `class: null` with a warning; `require` refuses it |
 | `ROTATION_ARBITER_MODE` | no | `observe` | `observe`: the arbiter suggests and records (`arbiter.suggest`), an escalation names `wouldPermit`; `enforce`: an escalation also issues its permit; `off`: nothing |
 | `ROTATION_LADDER_BUDGETS` | no | — | `<action>=<n>[,…]`: that rung's budget for every class, over `ladder.tsv` |
+| `ROTATION_IDLE_LANE_MAX` | no | `14400` | seconds a lane may stay idle without STALE: its last executor ended, the manager's `manager.verify` after it passed, and no `manager.spawn`, executor, remote job or registered shell of that executor is open since. Past it the watchdog reports STALE, saying how long the lane has been idle |
 
 `ROTATION_CONF_KERNEL` names the conf format, not a kernel version. From 2.0.0 it is independent of the product version (`hardev self version` prints both: `hardev 2.0.0 (conf format 1)`); the kernel declares the format it reads as `ROTATION_CONF_FORMAT` in `bin/lib.sh`. The format is still `1`: no key has changed meaning, and a key added with a default does not change the format. It rises only when an existing key's meaning changes incompatibly, and then the release notes say what to rewrite. A value written before 2.0.0 with a dot (`1.1`) is still read; only the part before the dot is compared.
 

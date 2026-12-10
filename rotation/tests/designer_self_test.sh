@@ -6,16 +6,16 @@
 #   designer  roles.tsv has the designer type (tier best, kernel role manager); registered and running it holds
 #             nothing of the round: the executor's stop is still a WAKE, its dispatch with no check yet does not
 #             hold that WAKE, its open registration is no open worker for STALE, its events are no executor activity
-#   agent_log a worker, reviewer or research start without ROTATION_AGENT_ID is refused (exit 2, nothing written);
+#   agent_log a worker, reviewer or research start without ROTATION_AGENT_ID is recorded with a warning (still not refused);
 #             with the id it is recorded; the manager role needs none
 #   by id     a worker registered with its id is found by that id when no session is on record (its executor was
 #             registered without managerSession): alive while its transcript is written, dead? once it stopped
 #   protocol  the executor's texts dispatch every agent in the background; the manager's texts pass a stray
 #             completion notice to the executor and record notice.relayed (text checks only)
-#   remote    a remote job a worker started and left to the executor (remote.by) is the round's running job until its
-#             remote.end, for at most 3 × ROTATION_WORKER_STALE; recover shows it as the worker's, not as an orphan
-#   idle      a lane whose executor ended and whose manager verified it since, with no executor started after, is
-#             idle: no STALE however long it is quiet; without the verify it is still STALE
+#   remote    a worker's remote job the executor recorded (remote.by, launcher = its waiting script) is the round's
+#             running job while that script is alive, for at most 3 × ROTATION_WORKER_STALE; otherwise the stop is a WAKE
+#   idle      a lane whose executor ended, verified pass by the manager since, with no spawn, executor, remote job or
+#             registered shell open after, is idle: no STALE for up to ROTATION_IDLE_LANE_MAX; otherwise STALE as in 2.5.0
 #
 # exit: 0 every case passed · 1 otherwise
 
@@ -112,13 +112,13 @@ tx ag-ex sess-A 700
 out=$(watch --stale 100000)
 expect_has "designer: its end after the executor's waiting is no executor activity" "$out" "WAKE workers=w-a is done"
 
-# ── agent_log: a start without the id ─────────────────────────────────
+# ── agent_log: a start without the id is warned about ─────────────────────────────────
 for role in worker reviewer research; do
   : > "$EV"
   out=$(run bash "$BIN/agent_log.sh" start "x-$role" "$role" m 2>&1); rc=$?
-  expect_eq "agent_log: $role start without ROTATION_AGENT_ID is refused" "$rc" "2"
-  expect_has "…saying how to register it" "$out" "dispatch it in the background"
-  expect_eq "…and records nothing" "$(grep -c . "$EV")" "0"
+  expect_eq "agent_log: $role start without ROTATION_AGENT_ID is recorded (warned, not refused, in 2.6.0)" "$rc" "0"
+  expect_has "…with a warning saying how to register it" "$out" "warning: $role x-$role registered without ROTATION_AGENT_ID"
+  expect_eq "…one agent.start" "$(grep -c '"agent.start"' "$EV")" "1"
 done
 : > "$EV"
 ROTATION_AGENT_ID=ag-9 run bash "$BIN/agent_log.sh" start x-w worker m >/dev/null 2>&1
@@ -151,37 +151,66 @@ out=$(watch --stale 1800)
 expect_has "idle: verified by the manager, no STALE" "$out" "OK"
 expect_has "…it says why" "$out" "idle: no executor; the manager verified rotation-1"
 expect_has "…exit 0" "$out" "rc=0"
+out=$(ROTATION_NOW=$((NOW + 14400)) watch --stale 1800)
+expect_has "idle: past ROTATION_IDLE_LANE_MAX (4 h) it is STALE again" "$out" "rc=11"
+expect_has "…saying how long it has been idle" "$out" "idle since the manager verified rotation-1"
+idle_base() {
+  fresh
+  ev 4500 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+  ev 4000 agent.end "$(agent rotation-1 rotation '"id":"ag-ex","status":"ok"')"
+}
+idle_base
+ev 3990 manager.verify '"managerSession":"sess-A","manager":{"checks":{"1":"fail"},"result":"fail"}'
+out=$(watch --stale 1800)
+expect_has "idle: a verify that failed is no idle lane (STALE)" "$out" "rc=11"
+idle_base
+ev 3990 manager.verify '"managerSession":"sess-A","manager":{"checks":{"1":"pass"},"result":"pass"}'
+ev 3980 manager.spawn '"managerSession":"sess-A","manager":{"agent":{"id":"ag-ex2","name":"rotation-2"}}'
+out=$(watch --stale 1800)
+expect_has "idle: a manager.spawn after the verify with no executor registered is STALE" "$out" "rc=11"
+idle_base
+ev 4200 remote.start '"remote":{"kind":"bench","log":"~/work/x/b.log","marker":"^DONE"}'
+ev 3990 manager.verify '"managerSession":"sess-A","manager":{"checks":{"1":"pass"},"result":"pass"}'
+out=$(watch --stale 1800)
+expect_has "idle: a remote job of the last executor still open is STALE" "$out" "rc=11"
 ev 100 agent.start "$(agent rotation-2 rotation '"id":"ag-ex2"'),\"managerSession\":\"sess-A\""
 ev 90 agent.end "$(agent rotation-2 rotation '"id":"ag-ex2","status":"ok"')"
 out=$(watch --stale 10)
 expect_not "idle: a later executor not verified yet is no idle lane" "$out" "idle:"
 
 # ── a remote job a worker left to the executor ────────────────────────
+# the worker records nothing; the executor records the job with remote.by and launcher = its own waiting script
 DEADPID=$(sh -c 'echo $$')
-left() {  # left <by field or empty> [<job age>]: the executor stopped, a worker started a job, ended, and its launcher is gone
+sleep 900 & LIVEPID=$!
+left() {  # left <launcher json member or empty> [<job age>]: a worker ended, the executor recorded its job and stopped
   fresh
   ev 4800 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
   ev 4700 agent.start "$(agent w-a worker '"id":"ag-wa"')"
-  ev "${2:-1500}" remote.start "\"remote\":{\"kind\":\"bench\",\"log\":\"~/work/x/bench.log\",\"marker\":\"^DONE\",\"host\":\"u@h\",\"pid\":4242,\"launcher\":$DEADPID$1}"
-  ev 1400 agent.end "$(agent w-a worker '"id":"ag-wa","status":"ok"')"
+  ev 4000 agent.end "$(agent w-a worker '"id":"ag-wa","status":"ok"')"
+  ev "${2:-1400}" remote.start "\"remote\":{\"kind\":\"bench\",\"log\":\"~/work/x/bench.log\",\"marker\":\"^DONE\",\"host\":\"u@h\",\"pid\":4242,\"by\":\"w-a\"$1}"
   tx ag-ex sess-A 1300
 }
-left ',"by":"w-a"'
+left ",\"launcher\":$LIVEPID"
 out=$(watch --stale 100000)
-expect_not "worker remote: a job a worker left (remote.by) holds the executor's stop WAKE" "$out" "WAKE executor stopped"
+expect_not "worker remote: a worker's job with the executor's waiting script alive holds the stop WAKE" "$out" "WAKE executor stopped"
 expect_has "…exit 0" "$out" "rc=0"
 page=$(run bash "$BIN/recover.sh" --no-probe 2>&1)
-expect_has "worker remote: recover names the worker and that the executor waits for it" "$page" "left by worker w-a: the executor waits for it"
-expect_not "…and does not mark it orphan" "$page" "orphan?"
+expect_has "worker remote: recover names the worker and that the executor waits for it" "$page" "a worker's job (w-a), the executor waits for it"
 ev 1350 remote.end '"remote":{"log":"~/work/x/bench.log","status":"ok"}'
 out=$(watch --stale 100000)
 expect_has "worker remote: after its remote.end the executor is woken to collect it" "$out" "WAKE remote.end"
+left ",\"launcher\":$DEADPID"
+out=$(watch --stale 100000)
+expect_has "worker remote: the executor's waiting script gone, the stop is a WAKE" "$out" "WAKE executor stopped"
 left ''
 out=$(watch --stale 100000)
-expect_has "worker remote: the same job without remote.by and its launcher gone does not hold" "$out" "WAKE executor stopped"
-left ',"by":"w-a"' 3700
+expect_has "worker remote: no launcher on record (a worker writing it itself), the stop is a WAKE" "$out" "WAKE executor stopped"
+out=$(ROTATION_NOW=$((NOW + 864000)) watch --stale 100000000)
+expect_has "…ten days on, still a WAKE" "$out" "WAKE executor stopped"
+left ",\"launcher\":$LIVEPID" 3700
 out=$(watch --stale 100000)
-expect_has "worker remote: held at most 3 × ROTATION_WORKER_STALE (3600 s)" "$out" "WAKE executor stopped"
+expect_has "worker remote: held at most 3 × ROTATION_WORKER_STALE (3600 s), its script alive" "$out" "WAKE executor stopped"
+kill "$LIVEPID" 2>/dev/null; wait "$LIVEPID" 2>/dev/null
 
 # ── recover: a worker paused on its own background task ──────────────
 fresh
@@ -207,8 +236,10 @@ for f in skills/rotation-manager/SKILL.md docs/roles.md templates/manager-start.
 done
 
 for f in roles/worker.md roles/worker-mech.md; do
-  expect_has "protocol: $f records a remote job it leaves with remote.by" "$(cat "$KDIR/$f")" "remote.by=<your agent name>"
+  expect_not "protocol: $f has the worker record no remote.start" "$(cat "$KDIR/$f")" "remote.start"
+  expect_has "…it reports host, pid, log and marker" "$(cat "$KDIR/$f")" "waiting: host=<host> pid=<pid on the runner> log=<log> marker=<regexp>"
 done
+expect_has "protocol: the executor records a worker's job with its waiting script as launcher" "$(cat "$KDIR/roles/executor.md")" "remote.by=<worker> remote.launcher=int:<the waiting script's pid>"
 expect_has "protocol: the executor waits for a job a worker left" "$(cat "$KDIR/roles/executor.md")" "A worker never waits for a long remote job"
 
 echo "designer_self_test: $pass passed, $fail failed"
