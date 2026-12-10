@@ -10,7 +10,7 @@ prev: rotationId=<r-…> head=<sha> at=<iso>            ← last row of rotation
 verified:
 <the manager's verification block, verbatim: {{VERIFY_COMMANDS}}>
 next:
-<the handoff's "{{HANDOFF_NEXT_HEADING}}" section, verbatim; in a project run as plan → bundle → round plan (`ROTATION_PLAN_MODE=bundles`): the line `hardev rplan start <bundle> <n>` the manager ran and "read `hardev state rotation` first; your steps are its `## step` sections">
+<the handoff's "{{HANDOFF_NEXT_HEADING}}" section, verbatim; in a project run as plan → bundle → round plan (`ROTATION_PLAN_MODE=bundles`): the line `hardev rplan start <bundle> <n>` the manager ran and "read `hardev state rotation` first; your steps are the `## step` sections of the frozen file it names (`rplan.file`, `r<n>.plan.<sha8>.md`), never of the working `r<n>.plan.md`">
 inbox: <the operator's interjections, verbatim, or "none">
 leftover: <what the previous round left behind: dirty paths, an uncollected gate log, a worktree, a scratch directory on the runner — or "none">
 

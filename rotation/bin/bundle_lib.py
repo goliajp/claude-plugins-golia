@@ -70,7 +70,8 @@ def freeze(path):
 
 def record(kind, **fields):
     args = [f'{k}={v}' for k, v in fields.items() if v is not None]
-    r = subprocess.run(['bash', os.environ['ROTATION_EVENT_SH'], kind] + args, capture_output=True, text=True)
+    r = subprocess.run(['bash', os.environ['ROTATION_EVENT_SH'], kind] + args, capture_output=True, text=True,
+                       env={**os.environ, 'ROTATION_BUNDLE_WRITER': '1'})
     sys.stderr.write(r.stderr)
     if r.returncode:
         raise SystemExit(r.returncode)
@@ -156,14 +157,15 @@ def cmd_rplan(args, events):
             die(f'{plan} does not exist')
         # final acceptance re-resolves the references at today's HEAD (the round before it has landed); pre at the
         # plan's own base
-        base = None if stage == 'pre' else 'HEAD'
+        head = os.environ.get('ROTATION_HEAD') or 'HEAD'
+        base = None if stage == 'pre' else head
         out = plan_check.check(open(plan, encoding='utf-8').read(), os.environ.get('ROTATION_REPO') or '.', base)
         if out:
             print('\n'.join(out))
             die(f'r{n} of {b} fails the mechanical check: not accepted', 1)
         sha, frozen = freeze(plan)
         record('rplan.accept', **{'rplan.bundle': b, 'rplan.n': f'int:{n}', 'rplan.stage': stage, 'rplan.sha256': sha,
-                                  'rplan.file': rel(frozen)})
+                                  'rplan.file': rel(frozen), 'rplan.head': None if stage == 'pre' else head})
     elif verb == 'start':
         acc = accepts(events, b, n)
         if not acc:
@@ -173,8 +175,15 @@ def cmd_rplan(args, events):
             die(f'r{n} of {b} is only pre-accepted: run bundle.sh rplan accept {b} {n} on the current HEAD first')
         if not os.path.isfile(plan) or sha256(plan) != last.get('sha256'):
             die(f"r{n}.plan.md is not the accepted version {str(last.get('sha256'))[:8]}: accept it again or restore it")
+        # the head moved since the final acceptance (a round landed after it): the references are checked again there
+        head = os.environ.get('ROTATION_HEAD') or 'HEAD'
+        if last.get('head') and last['head'] != head:
+            out = plan_check.check(open(plan, encoding='utf-8').read(), os.environ.get('ROTATION_REPO') or '.', head)
+            if out:
+                print('\n'.join(out))
+                die(f"r{n} of {b} was accepted at {last['head'][:9]} and fails the check at {head[:9]}: accept it again")
         record('rplan.start', **{'rplan.bundle': b, 'rplan.n': f'int:{n}', 'rplan.version': last['sha256'][:8],
-                                 'rplan.sha256': last['sha256']})
+                                 'rplan.sha256': last['sha256'], 'rplan.file': last.get('file')})
     elif verb == 'revise':
         basis, text = take_basis(rest)
         record('rplan.revise', **{'rplan.bundle': b, 'rplan.n': f'int:{n}', 'rplan.basis': basis, 'rplan.text': text})

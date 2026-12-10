@@ -10,9 +10,12 @@
 #   bundle.sh close <bundle> met|unmet <reading…>        bundle.close
 #   bundle.sh rplan check <bundle> <n> [--base <sha>]    the mechanical check of r<n>.plan.md
 #   bundle.sh rplan accept <bundle> <n> [--pre]          check, freeze, rplan.accept (stage pre: at the plan's base;
-#                                                        final: at HEAD, after the round before it landed)
+#                                                        final: at the lane's head, after the round before it landed)
 #   bundle.sh rplan start <bundle> <n>                   rplan.start binding this round to the plan; refused unless
-#                                                        the file's sha256 equals the last final acceptance
+#                                                        the file's sha256 equals the last final acceptance and, when
+#                                                        the head moved since that acceptance, the check passes again
+#
+# rplan.accept, rplan.start and bundle.accept are written only through here: event.sh refuses them otherwise.
 #   bundle.sh rplan revise <bundle> <n> --basis <why> <text…>
 #   bundle.sh plan revise --basis <why> <text…>          plan.revise (freezes bundles/plan.md when it exists)
 #   bundle.sh account switch <text…>                     account.switch: an announced account change
@@ -22,6 +25,8 @@
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
-ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" \
+# the head the lane is judged at: its own branch in a lane, not the main tree's HEAD
+ROTATION_HEAD=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse "$(autorun_git_head)" 2>/dev/null) || ROTATION_HEAD=HEAD
+ROTATION_HEAD="$ROTATION_HEAD" ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" \
   ROTATION_EVENT_SH="$SCRIPT_DIR/event.sh" ROTATION_WINDOW_LOGS="$(autorun_window_logs)" \
   ROTATION_REPO="${ROTATION_REPO:-$PROJECT_DIR}" exec python3 "$SCRIPT_DIR/bundle_lib.py" "$@"

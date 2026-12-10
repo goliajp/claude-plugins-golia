@@ -166,6 +166,10 @@ if kinds_lib.row(kind) is None:
 gone = kinds_lib.missing(kind, doc)
 if gone:
     fail(f"{kind} needs " + ' '.join(f'{k}=' for k in gone))
+# an acceptance or a round's binding carries a sha256 bundle.sh computed after the mechanical check; written by hand
+# it would bind a plan nobody checked
+if kind in ('rplan.accept', 'rplan.start', 'bundle.accept') and os.environ.get('ROTATION_BUNDLE_WRITER') != '1':
+    fail(f"{kind} is written only by bundle.sh (hardev rplan|bundle …), which checks and freezes the plan first")
 if kind in ('review.result', 'debug.result'):
     import arbiter_lib
     bad = arbiter_lib.verdict_problem(kind, doc, arbiter_lib.read_events(events_log))

@@ -42,7 +42,7 @@ g add -A; g commit -q -m "feat: first"
 BASE=$(g rev-parse HEAD)
 run() {
   ROTATION_PROJECT_DIR="$REPO" ROTATION_PROJECT_SH=/dev/null ROTATION_CONF=/dev/null ROTATION_REPO="$REPO" \
-    ROTATION_BASE_BRANCH=develop "$@"
+    ROTATION_BASE_BRANCH="${ROTATION_BASE_BRANCH:-develop}" "$@"
 }
 B="$REPO/.claude/bundles/main/b1"
 mkdir -p "$B"
@@ -134,14 +134,14 @@ out=$(run bash "$BIN/state.sh" rotation 2>&1)
 expect_has "state rotation: header with version and revisions" "$out" "# rotation b1 r1 · lane main · version ${PSHA:0:8} (final) · revisions 1"
 expect_has "state rotation: the accepted plan text" "$out" "- intent: add the x line; one commit \"feat: add x\""
 expect_has "state rotation: the bound round" "$out" "round r-1-aaaa bound"
-expect_has "state rotation: the step's state and branch head" "$out" "| s1 | general | failed | develop | $(g rev-parse --short develop) |"
+expect_has "state rotation: the step's state as step.sh shows it (a failed try that is not final: started) and branch head" "$out" "| s1 | general | started (last try failed) | develop | $(g rev-parse --short develop) |"
 expect_has "state rotation: the issue with its event id" "$out" "\`$FAIL_ID\` step.fail: gate log /tmp/g.log"
 expect_has "state rotation: the revision with its event id and basis" "$out" "\`$REV_ID\` rplan.revise: move s2 to r2 (basis: the gate log)"
 json=$(run bash "$BIN/state.sh" rotation --json 2>&1)
-expect_eq "state rotation --json: the same data" "$(printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["version"], d["revisions"], d["steps"][0]["state"], len(d["issues"]))')" "${PSHA:0:8} 1 failed 1"
+expect_eq "state rotation --json: the same data" "$(printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["version"], d["revisions"], d["steps"][0]["state"], len(d["issues"]))')" "${PSHA:0:8} 1 started 1"
 out=$(run bash "$BIN/state.sh" bundle b1 2>&1)
 expect_has "state bundle: state and goal" "$out" "# bundle b1 · lane main · accepted · version ${SHA:0:8}"
-expect_has "state bundle: its rplans" "$out" "| r1 | ${PSHA:0:8} | final | 1 | r-1-aaaa | failed=1 |"
+expect_has "state bundle: its rplans" "$out" "| r1 | ${PSHA:0:8} | final | 1 | r-1-aaaa | started=1 |"
 expect_has "state bundle: the rplan's issue" "$out" "r1: gate log /tmp/g.log"
 
 # ── write, regenerate, doctor ─────────────────────────────────────────
@@ -172,6 +172,71 @@ expect_has "state plan: the open bundle" "$out" "| b2 | main | open |"
 expect_has "state plan: the frozen plan" "$out" "version ${PL:0:8}"
 expect_has "account switch: recorded" "$(bs account switch to account 3)" "rc=0"
 expect_eq "account switch: the text" "$(last "e['kind'] + ' ' + e['account']['text']")" "account.switch to account 3"
+
+# ── S4: the step's state is step.sh's ─────────────────────────────────
+run bash "$BIN/event.sh" step.done step.id=s1 "step.evidence=x count 1" >/dev/null 2>&1
+run bash "$BIN/event.sh" step.try step.id=s1 step.try=int:2 step.attempt=int:2 >/dev/null 2>&1
+json=$(run bash "$BIN/state.sh" rotation --bundle b1 --n 1 --json 2>&1)
+expect_eq "state: a done step tried again is started, as step.sh lists it" "$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["steps"][0]["state"])')" "started"
+
+# ── S1: acceptances only through bundle.sh ────────────────────────────
+n0=$(grep -c . "$EV")
+out=$(run bash "$BIN/event.sh" rplan.accept rplan.bundle=b1 rplan.n=int:1 rplan.stage=final "rplan.sha256=$PSHA" 2>&1); rc=$?
+expect_eq "S1 direct write: rplan.accept through event.sh is refused" "$rc" "2"
+expect_has "…naming bundle.sh" "$out" "written only by bundle.sh"
+out=$(run bash "$BIN/event.sh" rplan.start rplan.bundle=b1 rplan.n=int:1 rplan.version=x rplan.sha256=x 2>&1); rc=$?
+expect_eq "S1 direct write: rplan.start through event.sh is refused" "$rc" "2"
+out=$(run bash "$BIN/event.sh" bundle.accept bundle.id=b1 bundle.sha256=x 2>&1); rc=$?
+expect_eq "S1 direct write: bundle.accept through event.sh is refused" "$rc" "2"
+expect_eq "…and nothing is written" "$(grep -c . "$EV")" "$n0"
+
+# ── S1: the head moved since the final acceptance ─────────────────────
+B2="$REPO/.claude/bundles/main/b2"; mkdir -p "$B2"
+good_plan | sed 's/^# r1 of b1/# r1 of b2/' > "$B2/r1.plan.md"
+bs rplan accept b2 1 >/dev/null
+expect_eq "S1 head: the final acceptance records the head it was checked at" "$(last "e['rplan']['head']")" "$(g rev-parse HEAD)"
+g rm -q src/a.rs; g commit -q -m "chore: drop a"
+out=$(bs rplan start b2 1)
+expect_has "S1 head: a start after a commit that breaks the plan's references is refused" "$out" "fails the check at"
+expect_has "…exit 2" "$out" "rc=2"
+g revert --no-edit HEAD >/dev/null || bad "fixture: revert" "$(g status --short)"
+out=$(bs rplan start b2 1)
+expect_has "S1 head: the head moved but the check passes there: it starts" "$out" "rc=0"
+R2SHA=$(shasum -a 256 "$B2/r1.plan.md" | cut -d' ' -f1)
+expect_eq "S1 head: rplan.start names the frozen file" "$(last "e['rplan']['file']")" ".claude/bundles/main/b2/r1.plan.${R2SHA:0:8}.md"
+
+# ── S1: the working file changed after the start ──────────────────────
+doc=$(run bash "$BIN/doctor.sh" 2>&1)
+expect_not "S1 drift: the file as started is not reported" "$doc" "rplan.drift"
+echo "- note: edited after the start" >> "$B2/r1.plan.md"
+doc=$(run bash "$BIN/doctor.sh" 2>&1)
+expect_has "S1 drift: a change after the start is a doctor WARN" "$doc" "WARN rplan.drift $B2/r1.plan.md changed since rplan.start"
+good_plan | sed 's/^# r1 of b1/# r1 of b2/' > "$B2/r1.plan.md"
+
+# ── S3: a frozen file changed after acceptance ────────────────────────
+F="$B2/r1.plan.${R2SHA:0:8}.md"
+chmod u+w "$F"; echo "TAMPERED" >> "$F"
+out=$(run bash "$BIN/state.sh" rotation --bundle b2 --n 1 2>&1)
+expect_not "S3: the page does not print a frozen file whose sha256 changed" "$out" "TAMPERED"
+expect_has "…it says so" "$out" "changed since it was accepted: its sha256 is not ${R2SHA:0:8}"
+
+# ── M4 / S2: a lane's bundle ──────────────────────────────────────────
+g checkout -q -b lane/biz; echo l > "$REPO/src/l.rs"; g add -A; g commit -q -m "feat: l"; g checkout -q develop
+mkdir -p "$REPO/.claude/rotation-lanes/biz" "$REPO/.claude/rotation-state/lanes/biz"
+lrun() { ROTATION_LANE=biz ROTATION_BASE_BRANCH=lane/biz run "$@"; }
+lbs() { lrun bash "$BIN/bundle.sh" "$@" 2>&1 | tr '\n' ' '; echo "rc=${PIPESTATUS[0]}"; }
+lbs open b9 lane work >/dev/null
+B9="$REPO/.claude/bundles/biz/b9"; mkdir -p "$B9"
+good_plan | sed -e 's/^# r1 of b1/# r1 of b9/' -e 's#`src/a.rs`#`src/l.rs`#' -e 's#src/a.rs:3#src/l.rs:1#' > "$B9/r1.plan.md"
+out=$(lbs rplan accept b9 1)
+expect_has "M4: in a lane the final acceptance checks at the lane's head (a file only the lane has)" "$out" "rc=0"
+expect_eq "…and records the lane's head" "$(tail -1 "$REPO/.claude/rotation-state/lanes/biz/events.jsonl" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["rplan"]["head"])' 2>/dev/null || last "e['rplan']['head']")" "$(g rev-parse lane/biz)"
+lrun bash "$BIN/state.sh" bundle b9 --write >/dev/null 2>&1
+[ -f "$B9/bundle.state.md" ] && ok "S2: the lane's page is written under its own lane" || bad "S2: the lane's page" "$(find "$REPO/.claude/bundles" -name '*.state.md')"
+run bash "$BIN/state.sh" bundle b9 --write >/dev/null 2>&1
+[ ! -e "$REPO/.claude/bundles/main/b9" ] && ok "S2: written from the main lane, it still goes under biz" || bad "S2: main wrote under main/b9" "$(ls "$REPO/.claude/bundles/main")"
+doc=$(run bash "$BIN/doctor.sh" 2>&1)
+expect_not "S2: the main lane's doctor does not report the biz lane's page as stale" "$doc" "WARN state.stale $B9"
 
 echo "bundles_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

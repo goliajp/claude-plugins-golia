@@ -11,6 +11,7 @@ usage: state_lib.py rotation [--bundle B --n N] | bundle [B] | plan   [--json | 
 exit: 0 · 1 nothing to show (no such rplan / bundle) · 2 usage
 Environment: as bundle_lib.py, plus ROTATION_EVENTS_LOG (this lane's log).
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -21,7 +22,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bundle_lib import LANE, ROOT, all_events  # noqa: E402
 
 ISSUE_KINDS = ('step.fail', 'step.drop')
-STEP_KINDS = ('step.add', 'step.start', 'step.note', 'step.done', 'step.drop', 'step.fail', 'step.replan', 'step.try')
 
 
 def obj(e, key):
@@ -49,39 +49,38 @@ def branch_head(branch):
 
 
 def steps_of(events, rids):
-    """the steps recorded in the rounds the rplan was bound to, in order, with their state"""
-    steps, order = {}, []
+    """the steps recorded in the rounds the rplan was bound to, in order, with the state step.sh shows for them
+    (step_lib.steps); a step whose last try failed and is not final says so in `lastTry`"""
+    import step_lib
+    out = []
+    for (rid, i), st in step_lib.steps(events).items():
+        if rid not in rids:
+            continue
+        last = st['tries'][-1] if st['tries'] else {}
+        out.append({'id': i, 'state': st['state'], 'class': st['class'], 'text': st['text'], 'branch': st['branch'],
+                    'evidence': st['evidence'], 'note': st['note'], 'rotationId': rid, 'tries': len(st['tries']),
+                    'lastTry': 'failed' if st['state'] == 'started' and (last.get('fail') or {}) else None,
+                    'head': branch_head(st['branch'])})
+    return out
+
+
+def lane_of(events, b):
+    """the lane a bundle was opened in (bundle.open's bundle.lane), whichever lane asks"""
     for e in events:
-        k = e.get('kind') or ''
-        if k not in STEP_KINDS or e.get('rotationId') not in rids:
-            continue
-        s = obj(e, 'step')
-        i = str(s.get('id') or '')
-        if not i:
-            continue
-        if i not in steps:
-            steps[i] = {'id': i, 'state': 'planned', 'class': None, 'text': None, 'branch': None, 'evidence': None,
-                        'note': None, 'rotationId': e.get('rotationId')}
-            order.append(i)
-        st = steps[i]
-        if k == 'step.add':
-            st['class'], st['text'] = s.get('class'), s.get('text')
-        elif k in ('step.start', 'step.try'):
-            st['state'] = 'started' if st['state'] in ('planned', 'failed') else st['state']
-            st['branch'] = s.get('branch') or st['branch']
-        elif k == 'step.note':
-            st['note'] = s.get('text')
-            st['state'] = 'started' if st['state'] == 'planned' else st['state']
-        elif k == 'step.done':
-            st['state'], st['evidence'] = 'done', s.get('evidence')
-        elif k == 'step.drop':
-            st['state'], st['evidence'] = 'dropped', s.get('reason')
-        elif k == 'step.fail':
-            st['state'] = 'final-fail' if s.get('final') else 'failed'
-            st['evidence'] = s.get('evidence')
-    for st in steps.values():
-        st['head'] = branch_head(st['branch'])
-    return [steps[i] for i in order]
+        if e.get('kind') == 'bundle.open' and obj(e, 'bundle').get('id') == b:
+            return obj(e, 'bundle').get('lane') or e.get('lane') or LANE
+    return LANE
+
+
+def frozen_text(frozen, sha):
+    """the frozen file's text when its sha256 is the one accepted; (None, why) when it is missing or changed since"""
+    path = os.path.join(os.path.dirname(ROOT), '..', frozen)
+    text = read(path)
+    if text is None:
+        return None, 'unreadable'
+    if sha and hashlib.sha256(text.encode('utf-8')).hexdigest() != sha:
+        return None, f'changed since it was accepted: its sha256 is not {sha[:8]}'
+    return text, None
 
 
 def workers_of(events, rids):
@@ -135,10 +134,11 @@ def rplan_view(events, b, n):
     rulings += [entry(e, f"accepted ({obj(e, 'rplan').get('stage')}) {str(obj(e, 'rplan').get('sha256'))[:8]}") for e in acc]
     rulings.sort(key=lambda x: x['at'] or '')
     frozen = last.get('file')
-    return {'layer': 'rotation', 'bundle': b, 'n': int(n), 'lane': LANE,
+    text, why = frozen_text(frozen, last.get('sha256')) if frozen else (None, None)
+    return {'layer': 'rotation', 'bundle': b, 'n': int(n), 'lane': lane_of(events, b),
             'version': (last.get('sha256') or '')[:8] or None, 'stage': last.get('stage'), 'revisions': len(revs),
             'rounds': [{'rotationId': e.get('rotationId'), 'at': e.get('at'), 'version': obj(e, 'rplan').get('version')} for e in starts],
-            'plan': read(os.path.join(os.path.dirname(ROOT), '..', frozen)) if frozen else None, 'planFile': frozen,
+            'plan': text, 'planFile': frozen, 'planProblem': why,
             'steps': steps, 'remotes': remotes_of(events, rids), 'issues': issues, 'rulings': rulings}
 
 
@@ -149,7 +149,7 @@ def bundle_view(events, b):
     acc = [e for e in evs if e['kind'] == 'bundle.accept']
     close = [e for e in evs if e['kind'] == 'bundle.close']
     opened = [e for e in evs if e['kind'] == 'bundle.open']
-    lane = obj(opened[0], 'bundle').get('lane') if opened else LANE
+    lane = lane_of(events, b)
     ns = sorted({int(obj(e, 'rplan').get('n')) for e in events if (e.get('kind') or '').startswith('rplan.')
                  and obj(e, 'rplan').get('bundle') == b and str(obj(e, 'rplan').get('n')).isdigit()})
     rplans = [rplan_view(events, b, n) for n in ns]
@@ -159,15 +159,16 @@ def bundle_view(events, b):
     rulings += [dict(x, text=f"r{r['n']}: {x['text']}") for r in rplans for x in r['rulings'] if x['kind'] == 'rplan.revise']
     rulings.sort(key=lambda x: x['at'] or '')
     frozen = obj(acc[-1], 'bundle').get('file') if acc else None
+    text, why = frozen_text(frozen, obj(acc[-1], 'bundle').get('sha256')) if frozen else (None, None)
     state = ('closed:' + obj(close[-1], 'bundle').get('result')) if close else 'accepted' if acc else 'open'
     return {'layer': 'bundle', 'bundle': b, 'lane': lane, 'state': state,
             'goal': obj(opened[0], 'bundle').get('text') if opened else None,
             'version': (obj(acc[-1], 'bundle').get('sha256') or '')[:8] if acc else None, 'revisions': len(revs),
-            'plan': read(os.path.join(os.path.dirname(ROOT), '..', frozen)) if frozen else None, 'planFile': frozen,
+            'plan': text, 'planFile': frozen, 'planProblem': why,
             'reading': obj(close[-1], 'bundle').get('reading') if close else None,
             'rplans': [{'n': r['n'], 'version': r['version'], 'stage': r['stage'], 'revisions': r['revisions'],
                         'rounds': [x['rotationId'] for x in r['rounds']],
-                        'steps': {s: sum(1 for x in r['steps'] if x['state'] == s) for s in ('done', 'started', 'planned', 'failed', 'final-fail', 'dropped')}}
+                        'steps': {s: sum(1 for x in r['steps'] if x['state'] == s) for s in ('done', 'started', 'planned', 'failed', 'dropped')}}
                        for r in rplans],
             'issues': sorted([dict(x, text=f"r{r['n']}: {x['text']}") for r in rplans for x in r['issues']], key=lambda x: x['at'] or ''),
             'rulings': rulings}
@@ -176,14 +177,15 @@ def bundle_view(events, b):
 def plan_view(events):
     revs = [e for e in events if e.get('kind') == 'plan.revise']
     frozen = next((obj(e, 'plan').get('file') for e in reversed(revs) if obj(e, 'plan').get('file')), None)
+    fr = next((obj(e, 'plan') for e in reversed(revs) if obj(e, 'plan').get('file')), {})
+    text, why = frozen_text(frozen, fr.get('sha256')) if frozen else (None, None)
     ids = []
     for e in events:
         i = obj(e, 'bundle').get('id') if (e.get('kind') or '').startswith('bundle.') else None
         if i and i not in ids:
             ids.append(i)
     return {'layer': 'plan', 'version': (next((obj(e, 'plan').get('sha256') for e in reversed(revs) if obj(e, 'plan').get('sha256')), '') or '')[:8] or None,
-            'revisions': len(revs), 'plan': read(os.path.join(os.path.dirname(ROOT), '..', frozen)) if frozen else None,
-            'planFile': frozen,
+            'revisions': len(revs), 'plan': text, 'planFile': frozen, 'planProblem': why,
             'bundles': [{k: v[k] for k in ('bundle', 'lane', 'state', 'goal', 'version', 'revisions', 'reading')}
                         for v in (bundle_view(events, i) for i in ids)],
             'issues': [], 'rulings': [entry(e, obj(e, 'plan').get('text'), obj(e, 'plan').get('basis')) for e in revs]}
@@ -199,7 +201,7 @@ def log_lines(title, items):
 def plan_section(v):
     out = ['## Design and acceptance', '']
     if v.get('plan') is None:
-        return out + [f"- no accepted plan file{' (' + v['planFile'] + ' unreadable)' if v.get('planFile') else ''}", '']
+        return out + [f"- no accepted plan file{' (' + v['planFile'] + ' ' + (v.get('planProblem') or 'unreadable') + ': its text is not shown)' if v.get('planFile') else ''}", '']
     return out + [f"version {v['version']} · {v['planFile']}", '', '````markdown', v['plan'].rstrip('\n'), '````', '']
 
 
@@ -209,7 +211,7 @@ def render(v):
         out += plan_section(v) + ['## Status', '']
         out += [f"- round {r['rotationId']} bound at {r['at']} (version {r['version']})" for r in v['rounds']] or ['- not started']
         out += ['', '| step | class | state | branch | head | workers | evidence / last note |', '|---|---|---|---|---|---|---|']
-        out += [f"| {s['id']} | {s['class'] or '-'} | {s['state']} | {s['branch'] or '-'} | {s['head'] or '-'} | "
+        out += [f"| {s['id']} | {s['class'] or '-'} | {s['state'] + (' (last try failed)' if s.get('lastTry') else '')} | {s['branch'] or '-'} | {s['head'] or '-'} | "
                 f"{','.join(s['workers']) or '-'} | {(s['evidence'] or s['note'] or '-').replace('|', '/')} |" for s in v['steps']]
         out += [''] + ([f"- remote {j['kind']} {j['host'] or ''}:{j['log']} {j['status']}" for j in v['remotes']] or ['- no remote job']) + ['']
     elif v['layer'] == 'bundle':
@@ -234,10 +236,10 @@ def target(argv, events):
         b, n = get('--bundle'), get('--n')
         if not b and starts:
             b, n = obj(starts[-1], 'rplan').get('bundle'), obj(starts[-1], 'rplan').get('n')
-        return (rplan_view(events, b, n), os.path.join(ROOT, LANE, b or '-', f'r{n}.state.md')) if b and n is not None else (None, None)
+        return (rplan_view(events, b, n), os.path.join(ROOT, lane_of(events, b), b or '-', f'r{n}.state.md')) if b and n is not None else (None, None)
     if layer == 'bundle':
         b = next((o for o in opts if not o.startswith('--')), None) or (obj(starts[-1], 'rplan').get('bundle') if starts else None)
-        return (bundle_view(events, b), os.path.join(ROOT, LANE, b, 'bundle.state.md')) if b else (None, None)
+        return (bundle_view(events, b), os.path.join(ROOT, lane_of(events, b), b, 'bundle.state.md')) if b else (None, None)
     return plan_view(events), os.path.join(ROOT, 'plan.state.md')
 
 
@@ -288,7 +290,30 @@ def stale_pages():
     return out
 
 
+
+def drift():
+    """the round plan this lane is bound to (its last rplan.start) whose working file no longer has the sha256 it was
+    started at, with no acceptance since: '<file> …' lines"""
+    events = all_events()
+    starts = [e for e in events if e.get('kind') == 'rplan.start' and (e.get('lane') or LANE) == LANE]
+    if not starts:
+        return []
+    r = obj(starts[-1], 'rplan')
+    b, n = r.get('bundle'), r.get('n')
+    if any(e.get('kind') == 'rplan.accept' and obj(e, 'rplan').get('bundle') == b and str(obj(e, 'rplan').get('n')) == str(n)
+           and (e.get('ts') or 0) > (starts[-1].get('ts') or 0) for e in events):
+        return []
+    path = os.path.join(ROOT, lane_of(events, b), b, f'r{n}.plan.md')
+    text = read(path)
+    if text is not None and hashlib.sha256(text.encode('utf-8')).hexdigest() == r.get('sha256'):
+        return []
+    return [f"{path} {'is gone' if text is None else 'changed'} since rplan.start {starts[-1].get('id') or starts[-1].get('at')} "
+            f"bound version {str(r.get('sha256'))[:8]}; the round works from {r.get('file') or 'the frozen copy'}"]
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['drift']:
+        print('\n'.join(drift()))
+        sys.exit(0)
     if sys.argv[1:] == ['stale']:
         for p, why in stale_pages():
             print(f'{p}\t{why}')

@@ -38,6 +38,8 @@
 #                 (printed only then)
 #   state.stale   WARN for each written control page (.claude/bundles/**/*.state.md, hardev state --write) whose body
 #                 differs from a recomputation from the events (printed only then)
+#   rplan.drift   WARN when the working file of the round plan this lane is bound to (rplan.start) changed after the
+#                 start with no acceptance since: the round must work from the frozen copy (printed only then)
 #   plan.*        onboard_check.sh's steps 3, 5 and 7: plan.queue (the queue table), plan.l4 (the L4 trigger
 #                 predicates, no percentage), plan.handoff (the trigger section's axis: / closed: / gate:); a plan
 #                 file or handoff that does not exist yet is a WARN
@@ -329,6 +331,15 @@ if [ -d "$CLAUDE_DIR/bundles" ]; then
   done <<EOF
 $(ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" ROTATION_WINDOW_LOGS="$(autorun_window_logs)" \
   ROTATION_REPO="${ROTATION_REPO:-$PROJECT_DIR}" python3 "$SCRIPT_DIR/state_lib.py" stale)
+EOF
+fi
+
+if [ -d "$CLAUDE_DIR/bundles" ]; then
+  while IFS= read -r line; do
+    [ -n "$line" ] && warn rplan.drift "$line"
+  done <<EOF
+$(ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" ROTATION_WINDOW_LOGS="$(autorun_window_logs)" \
+  ROTATION_REPO="${ROTATION_REPO:-$PROJECT_DIR}" python3 "$SCRIPT_DIR/state_lib.py" drift)
 EOF
 fi
 
