@@ -304,6 +304,16 @@ fi
 kpath=$(head -1 "$CLAUDE_DIR/rotation/kernel.path" 2>/dev/null)
 if [ -n "$kpath" ] && [ -f "$kpath/.rotation-release" ]; then
   pass kernel.path "$kpath → release $(sed -n 's/^version=//p' "$kpath/.rotation-release") ($(sed -n 's/^commit=//p' "$kpath/.rotation-release" | cut -c1-12))"
+  # the plugin's hooks re-exec into the release (hook_release.sh) for each script it holds
+  khooks_missing=""
+  for h in stop_hook session_start_hook dispatch_hook subagent_stop_hook; do
+    [ -f "$kpath/bin/$h.sh" ] || khooks_missing="$khooks_missing $h.sh"
+  done
+  if [ -z "$khooks_missing" ]; then
+    pass hooks "run from $kpath/bin (the plugin root's hooks exec the release's copy)"
+  else
+    warn hooks "the release lacks${khooks_missing}: those hooks run from the plugin root (CLAUDE_PLUGIN_ROOT) in place"
+  fi
 elif [ -n "$kpath" ] && [ -d "$kpath" ] && kbranch=$(git -C "$kpath" symbolic-ref -q --short HEAD 2>/dev/null); then
   warn kernel.path "$kpath is in a git working tree on branch $kbranch ($(git -C "$kpath" rev-parse --show-toplevel)): a checkout, merge or edit there reaches this project at the next shim call · point it at the release: kernel_release.sh migrate $PROJECT_DIR"
 fi

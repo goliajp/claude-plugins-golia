@@ -31,6 +31,8 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# a project on a release runs the release's copy of this hook (exec, nothing below runs here)
+. "$SCRIPT_DIR/hook_release.sh"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"
 # every turn end refreshes whatever the project derives from the state (dashboard)
