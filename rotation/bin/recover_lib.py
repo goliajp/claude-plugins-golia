@@ -958,6 +958,10 @@ def print_scene(s):
             p(f"  waiting {a['name']}: its transcript has not been written for {t['age'] // 60} min, and the executor waits "
               f"for window {t['window']}, still open: not dead?")
             continue
+        if t['state'] == 'waiting' and not t.get('waitingOn'):
+            p(f"  waiting {a['name']}: its transcript has not been written for {t['age'] // 60} min; it paused to wait on its "
+              f"own background task(s) {t.get('pausedOn')}: not dead? until {WORKER_WAIT_STALE // 60} min")
+            continue
         if t['state'] == 'waiting':
             cmd = t['openCommand'] if len(t['openCommand']) <= 160 else t['openCommand'][:157] + '...'
             p(f"  waiting {a['name']}: its transcript has not been written for {t['age'] // 60} min, and its open "

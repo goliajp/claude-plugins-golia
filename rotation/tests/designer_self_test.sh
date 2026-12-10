@@ -183,6 +183,18 @@ left ',"by":"w-a"' 3700
 out=$(watch --stale 100000)
 expect_has "worker remote: held at most 3 × ROTATION_WORKER_STALE (3600 s)" "$out" "WAKE executor stopped"
 
+# ── recover: a worker paused on its own background task ──────────────
+fresh
+ev 3000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+tx ag-ex sess-A 60
+ev 2000 agent.start "$(agent w-p worker '"id":"ag-wp"')"
+ev 1500 agent.stop "$(agent w-p worker '"id":"ag-wp","paused":["bg1"]')"
+tx ag-wp sess-A 1500
+page=$(run bash "$BIN/recover.sh" --no-probe 2>&1); rc=$?
+expect_eq "recover: a worker paused on its own background task prints the page" "$rc" "0"
+expect_has "…naming the task it waits on" "$page" "it paused to wait on its own background task(s) bg1"
+expect_not "…without a traceback" "$page" "Traceback"
+
 # ── protocol: background dispatch, the manager relays a stray notice ──
 KDIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 for f in roles/executor.md skills/rotation/SKILL.md docs/roles.md templates/rotation-agent-prompt.md; do
