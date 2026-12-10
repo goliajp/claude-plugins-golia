@@ -3,8 +3,8 @@
 
   unverified <events log> <rotation id>
       The round's dispatches that were allowed, have no check event (agent.verified / agent.deviation /
-      agent.unverified), and whose caller has ended (an agent with an agent.end after the call, or a manager session
-      followed by a manager.stop or another manager session): one agent.unverified line each, reason "no stop
+      agent.unverified), and whose caller has ended (an agent with an agent.end after the call, the round's executor, or a
+      manager session followed by a manager.stop or another manager session): one agent.unverified line each, reason "no stop
       matched", in dispatch_lib.py's line format. trigger.sh records them as the round closes; recover.sh lists the
       same dispatches before that.
 """
@@ -77,9 +77,13 @@ def round_start(events, rotation_id):
     return min(ts) if ts else 0
 
 
-def unmatched(events, since):
-    """the dispatches allowed at or after `since`, with no check event, whose caller has ended"""
-    return [d for d in open_dispatches(events, since) if caller_ended(d, events)]
+def unmatched(events, since, closing=False):
+    """the dispatches allowed at or after `since`, with no check event, whose caller has ended. closing: the round
+    is being closed, so its executors count as ended whether or not they recorded an agent.end"""
+    executors = {(e.get("agent") or {}).get("id") for e in events if e.get("kind") == "agent.start"
+                 and isinstance(e.get("agent"), dict) and e["agent"].get("role") == "rotation" and (e.get("ts") or 0) >= since} if closing else set()
+    return [d for d in open_dispatches(events, since)
+            if (closing and (d.get("caller") or {}).get("agentId") in executors - {None}) or caller_ended(d, events)]
 
 
 def unverified_lines(log, rotation_id):
@@ -88,7 +92,7 @@ def unverified_lines(log, rotation_id):
         "dispatch": d.get("id"), "toolUseId": d.get("toolUseId"), "step": d.get("step"), "attempt": d.get("attempt"),
         "agentId": None, "subagentType": d.get("subagentType"), "type": d.get("type"), "expected": d.get("expected"),
         "actual": None, "diff": [], "reason": "no stop matched", "transcript": None})
-        for d in unmatched(events, round_start(events, rotation_id))]
+        for d in unmatched(events, round_start(events, rotation_id), closing=True)]
 
 def main(argv):
     if len(argv) == 3 and argv[0] == "unverified":
