@@ -19,7 +19,8 @@
 #   written into the event when set (what a restarted session needs to
 #   continue the agent or take over its work):
 #     ROTATION_AGENT_ID        the id the Agent call returned (SendMessage target)
-#                              REQUIRED for `start` of rotation | worker | reviewer | research: an
+#                              REQUIRED for `start` of rotation; expected for worker | reviewer |
+#                              research (a start without it is recorded with a warning): an
 #                              executor registered without an id cannot be resumed after a restart,
 #                              and the watchdog finds an agent's transcript only by its id (without
 #                              one it cannot tell a running worker from a stopped one). Dispatch the
@@ -29,7 +30,7 @@
 #     ROTATION_AGENT_SCRATCH   its scratch directory on the runner
 #     ROTATION_AGENT_GATE_LOG  the log of the gate it runs
 #
-# exit: 0 recorded · 2 usage (including a start without ROTATION_AGENT_ID, manager segments aside)
+# exit: 0 recorded · 2 usage (including an executor's start without ROTATION_AGENT_ID, or any start whose id is its name)
 
 set -u
 session_id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:+codex:$CODEX_THREAD_ID}}
@@ -74,10 +75,10 @@ if [ "$ROLE" = rotation ] && [ "$PHASE" = start ] && [ -z "${ROTATION_AGENT_ID:-
   exit 2
 fi
 # a worker registered without its id is invisible to the watchdog: no transcript can be found for it, so a worker
-# still running and one that stopped read the same
+# still running and one that stopped read the same. Recorded all the same, with a warning: an executor started
+# before 2.5.0 registers before the call, with no id, and a refusal would leave its whole round unregistered
 if [ "$ROLE" != rotation ] && [ "$ROLE" != manager ] && [ "$PHASE" = start ] && [ -z "${ROTATION_AGENT_ID:-}" ]; then
-  echo "agent_log.sh: a $ROLE must be registered with ROTATION_AGENT_ID=<the id the Agent call returned>: dispatch it in the background (run_in_background) and register it when the call returns; a foreground call returns the id only at the agent's end, so register such an agent after it returns" >&2
-  exit 2
+  echo "agent_log.sh: warning: $ROLE $NAME registered without ROTATION_AGENT_ID; register it with the id the Agent call returned: dispatch it in the background (run_in_background) and register it when the call returns; a foreground call returns the id only at the agent's end, so register such an agent after it returns" >&2
 fi
 # its name is no id: the SubagentStop hook (agent.stop) and the watchdog (its transcript) find the agent only by
 # the id the Agent call returned
