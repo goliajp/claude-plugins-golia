@@ -30,6 +30,10 @@
 #   rules         the close rules table parses (close_lib.py load_rules) and is not empty
 #   executors     running rotation executors of this round ≤ 1 (recover.sh's reading)
 #   git           a work tree; the base branch (ROTATION_BASE_BRANCH, else the current branch) exists
+#   plan.*        onboard_check.sh's steps 3, 5 and 7: plan.queue (the queue table), plan.l4 (the L4 trigger
+#                 predicates, no percentage), plan.handoff (the trigger section's axis: / closed: / gate:); a plan
+#                 file or handoff that does not exist yet is a WARN
+#   (the checks below print only in the cases named, after the plan rows and before the verdict)
 #   kernel.path   PASS when the project's kernel.path names a release (kernel_release.sh); WARN when it names a
 #                 directory of a git working tree on a branch, which changes with every checkout there (printed
 #                 only in these two cases)
@@ -43,9 +47,6 @@
 #                 differs from a recomputation from the events (printed only then)
 #   rplan.drift   WARN when the working file of the round plan this lane is bound to (rplan.start) changed after the
 #                 start with no acceptance since: the round must work from the frozen copy (printed only then)
-#   plan.*        onboard_check.sh's steps 3, 5 and 7: plan.queue (the queue table), plan.l4 (the L4 trigger
-#                 predicates, no percentage), plan.handoff (the trigger section's axis: / closed: / gate:); a plan
-#                 file or handoff that does not exist yet is a WARN
 #
 # exit: 0 every check passed · 1 a check failed · 2 usage
 
