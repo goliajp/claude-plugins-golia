@@ -139,7 +139,8 @@ else
 fi
 
 echo "lane_close: 3 trigger.sh self"
-bash "$SCRIPT_DIR/trigger.sh" self
+# TRIG-12 reads the lane's own commits from the ref merged in step 1
+ROTATION_LANE_MERGE_FROM="$base" bash "$SCRIPT_DIR/trigger.sh" self
 rc=$?
 [ "$rc" -eq 0 ] || { echo "lane_close: trigger.sh self exit $rc — no tag, no inbox row" >&2; exit 1; }
 

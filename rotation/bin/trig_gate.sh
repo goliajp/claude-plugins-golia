@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# rotation kernel — TRIG-1..11 pre-trigger gate.
+# rotation kernel — TRIG-1..12 pre-trigger gate.
 #
 # Run by `trigger.sh self` before it generates a rotation_id and writes
 # any state. Governs whether a self-initiated rotation is *legitimate*
@@ -37,6 +37,9 @@
 #                            Off until rotation.conf sets ROTATION_PREFLIGHT_PER_COMMIT=1.
 #   TRIG-11 the batch      — no run of more than ROTATION_BATCH_MAX commits
 #                            without a gate.end between them. Off at 0.
+#   TRIG-12 the base branch — no unpushed commit of the base branch (in a
+#                            lane: of the lane's own range) carries an
+#                            Agent-Origin line. Always on.
 #
 # Usage:
 #   trig_gate.sh
@@ -965,13 +968,53 @@ check_trig11() {
   emit TRIG-11 PASS "commits=$n, largest batch between gates=$worst ≤ $BATCH_MAX"
 }
 
-# --commits: only what the commits got (TRIG-10, TRIG-11) and how many commits stand since the last gate.
-# adapter_run.sh prints it after every pre-flight and every gate, so a batch one commit too long or a commit
-# without its pre-flight record is seen at that commit, not at the close, when the first-parent line can no
-# longer take the missing record.
+# ── TRIG-12 — no Agent-Origin line on the base branch's unpushed commits ──
+# A worker's commits land on the base branch by `cherry-pick --no-commit`, which leaves its trailer behind; a merge
+# or a plain cherry-pick carries the trailer along (coin, 2026-12-11: a merged worker branch put a commit with
+# `Agent-Origin: uplink4` on develop). The range is <base>@{upstream}..<base>, base = ROTATION_BASE_BRANCH or the
+# current branch: pushed history cannot be reworded and is not judged. In a lane it is the lane's own commits,
+# <merge-from>..HEAD, merge-from = what lane_close merged (ROTATION_LANE_MERGE_FROM), else ROTATION_MERGE_FROM,
+# else develop. Every commit of the range is read, merged branches included. No upstream is a SKIP that says so.
+check_trig12() {
+  local base range hits n
+  if [ -n "$ROTATION_LANE" ]; then
+    range="${ROTATION_LANE_MERGE_FROM:-${ROTATION_MERGE_FROM:-develop}}..HEAD"
+  else
+    base="${ROTATION_BASE_BRANCH:-$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null)}"
+    if [ -z "$base" ] || [ "$base" = HEAD ]; then
+      emit TRIG-12 SKIP "base branch unknown (detached HEAD, no ROTATION_BASE_BRANCH): unpushed commits not checked for Agent-Origin"
+      return
+    fi
+    local up
+    up=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --abbrev-ref --symbolic-full-name "$base@{upstream}" 2>/dev/null)
+    if [ -z "$up" ]; then
+      emit TRIG-12 SKIP "upstream of $base unknown (no $base@{upstream}): unpushed commits not checked for Agent-Origin"
+      return
+    fi
+    range="$up..$base"
+  fi
+  if ! hits=$(autorun_origin_commits "$range" 2>/dev/null); then
+    emit TRIG-12 FAIL "cannot list $range"
+    failed+=(TRIG-12)
+    return
+  fi
+  if [ -n "$hits" ]; then
+    n=$(printf '%s\n' "$hits" | grep -c .)
+    emit TRIG-12 FAIL "$n commit(s) in $range carry /$AGENT_ORIGIN_PATTERN/: $(printf '%s\n' "$hits" | paste -sd ';' - | sed 's/;/; /g') — reword them before the push; worker commits land by cherry-pick --no-commit"
+    failed+=(TRIG-12)
+    return
+  fi
+  emit TRIG-12 PASS "$range: no commit carries /$AGENT_ORIGIN_PATTERN/"
+}
+
+# --commits: only what the commits got (TRIG-10, TRIG-11, TRIG-12) and how many commits stand since the last gate.
+# adapter_run.sh prints it after every pre-flight and every gate, so a batch one commit too long, a commit
+# without its pre-flight record or an Agent-Origin line on the base branch is seen at that commit, not at the
+# close, when the first-parent line can no longer take the missing record.
 if [ "${1:-}" = "--commits" ]; then
   check_trig10
   check_trig11
+  check_trig12
   if [ "$BATCH_MAX" -gt 0 ]; then
     res=$(session_commit_check batch "$BATCH_MAX")
     open=$(printf '%s\n' "$res" | cut -f4)
@@ -1008,6 +1051,7 @@ check_trig8
 check_trig9
 check_trig10
 check_trig11
+check_trig12
 
 if [ "${#failed[@]}" -gt 0 ]; then
   echo "TRIG-FAILED: ${failed[*]}" >&2
