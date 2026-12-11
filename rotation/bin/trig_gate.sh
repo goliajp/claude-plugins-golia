@@ -998,13 +998,25 @@ check_trig12() {
     failed+=(TRIG-12)
     return
   fi
+  # .claude/rotation/origin-known.txt: commits already buried under history the project will not rewrite now
+  # (one sha of 9+ characters per line, `#` comments); they are named as known and do not fail the gate
+  local known_file="$CLAUDE_DIR/rotation/origin-known.txt" known kept="" rest="" line
+  if [ -n "$hits" ] && [ -f "$known_file" ]; then
+    known=$(sed -e 's/#.*//' -e 's/[[:space:]].*//' "$known_file" | grep -E '^[0-9a-f]{9,}$' | cut -c1-9)
+    while IFS= read -r line; do
+      if printf '%s\n' "$known" | grep -qx "${line%% *}"; then kept+="${kept:+ }${line%% *}"; else rest+="$line"$'\n'; fi
+    done <<<"$hits"
+    hits=${rest%$'\n'}
+  fi
+  local note=""
+  [ -z "$kept" ] || note=" (known in origin-known.txt: $kept)"
   if [ -n "$hits" ]; then
     n=$(printf '%s\n' "$hits" | grep -c .)
-    emit TRIG-12 FAIL "$n commit(s) in $range carry /$AGENT_ORIGIN_PATTERN/: $(printf '%s\n' "$hits" | paste -sd ';' - | sed 's/;/; /g') — reword them before the push; worker commits land by cherry-pick --no-commit"
+    emit TRIG-12 FAIL "$n commit(s) in $range carry /$AGENT_ORIGIN_PATTERN/: $(printf '%s\n' "$hits" | paste -sd ';' - | sed 's/;/; /g') — reword them before the push; worker commits land by cherry-pick --no-commit$note"
     failed+=(TRIG-12)
     return
   fi
-  emit TRIG-12 PASS "$range: no commit carries /$AGENT_ORIGIN_PATTERN/"
+  emit TRIG-12 PASS "$range: no commit carries /$AGENT_ORIGIN_PATTERN/$note"
 }
 
 # --commits: only what the commits got (TRIG-10, TRIG-11, TRIG-12) and how many commits stand since the last gate.
