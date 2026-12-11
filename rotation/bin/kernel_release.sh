@@ -32,8 +32,8 @@
 # pointer, so a file it opens after the switch (a sourced helper, a python module) comes from the new release.
 # Switch, like migrate, when no rotation executor is running.
 #
-# Not covered by the pointer: the plugin's hooks run from the installed plugin root (CLAUDE_PLUGIN_ROOT), and a
-# `hardev` on PATH runs from wherever it links to; only the project's shims follow kernel.path.
+# The plugin's hooks start from the installed plugin root (CLAUDE_PLUGIN_ROOT) and exec the release's copy of
+# themselves (hook_release.sh). Not covered by the pointer: a `hardev` on PATH runs from wherever it links to.
 #
 # exit: 0 done · 1 refused or failed (a missing tag, a version mismatch, no release, a project refused) · 2 usage
 

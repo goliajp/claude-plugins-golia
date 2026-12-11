@@ -25,7 +25,7 @@ set -u
 # (lane_lib.sh autorun_run_all) start each lane from it, or a lane would inherit the previous lane's exports
 : "${_ROTATION_ENTRY_EXPORTS=$(export -p)}"
 
-ROTATION_KERNEL_VERSION="2.6.1"
+ROTATION_KERNEL_VERSION="2.6.2"
 # The rotation.conf format this kernel reads; a conf states it as
 # ROTATION_CONF_KERNEL. Independent of the product version: it rises only
 # when an existing key changes meaning incompatibly, never for a release or
@@ -468,6 +468,16 @@ AGENT_ORIGIN_PATTERN="${ROTATION_AGENT_ORIGIN_PATTERN:-${HARDEV_AGENT_ORIGIN_PAT
 
 autorun_main_session_revs() {
   "$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-list --first-parent --invert-grep -E --grep="$AGENT_ORIGIN_PATTERN" "$1"
+}
+
+# The commits of a range, merged branches included, with a message line matching AGENT_ORIGIN_PATTERN: one
+# `<sha9> <subject>` line each. Non-zero when the range cannot be read.
+autorun_origin_commits() {
+  local shas sha
+  shas=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-list -E --grep="$AGENT_ORIGIN_PATTERN" "$1") || return
+  for sha in $shas; do
+    printf '%s %s\n' "${sha:0:9}" "$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" log -1 --format=%s "$sha")"
+  done
 }
 
 # Commit count for the current session: `<last self prevHead>..HEAD`.

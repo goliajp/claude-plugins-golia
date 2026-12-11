@@ -7,7 +7,7 @@ type	kernel_role	tier	tools	claude_md	note	description
 executor	rotation	main	-	keep	-	The executor of one rotation round, started by the manager on the main tree with the round's prompt.
 worker	worker	main	-	keep	-	An implementation step of a rotation round, ordinary or hard, in its own worktree.
 worker-mech	worker	main	-	keep	lean once T1 passes	A mechanical step of a rotation round: renames, formatting, edits by a list, tests of an existing shape.
-collector	worker	lean	Bash,Read	omit	-	Collect remote results, run the gate and close segments through the adapter commands, assemble the report, clean up.
+collector	worker	lean	Bash,Read	omit	-	Wrap up remote jobs that have ended: collect results, the close segments' wrap-up, evidence, the report numbers, clean up. Never starts or waits for a gate or close segment.
 reviewer	reviewer	main	Bash,Read,Grep	omit	-	Read-only review of one commit or change in a rotation round, against a fixed standard.
 reviewer-plan	reviewer	best	Bash,Read,Grep	omit	-	Read-only review of a plan, an execution plan, or a whole round before its close.
 research	research	main	Bash,Read,Grep,Glob,WebSearch,WebFetch	omit	lean once T1 passes	Read-only lookup for a rotation round; the answer is in its final message.

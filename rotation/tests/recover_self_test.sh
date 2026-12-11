@@ -87,6 +87,8 @@ expect_eq "an executor registered without an id cannot be resumed: RESPAWN" "$(a
   mkdir -p "$TMP"
   EV="$TMP/events.jsonl"
   export SESSION='' CODEX_THREAD_ID=manager-a CODEX_HOME="$TMP/codex"
+  # a Codex session has no Claude session id; the python below must not see the one of a Claude session running this test
+  unset CLAUDE_CODE_SESSION_ID
   aid=01234567-1234-4567-abcd-0123456789ab
   run "$BIN/manager_log.sh" start >/dev/null || exit 1
   ROTATION_AGENT_ID="$aid" run "$BIN/agent_log.sh" start codex-ex rotation gpt-6.2-astra > /dev/null || exit 1

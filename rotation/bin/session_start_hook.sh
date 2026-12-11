@@ -9,6 +9,8 @@
 # when the manager goes idle on purpose.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# a project on a release runs the release's copy of this hook (exec, nothing below runs here)
+. "$SCRIPT_DIR/hook_release.sh"
 . "$SCRIPT_DIR/lib.sh"
 input=$(cat)
 # only a project that adopted the kernel (init.sh ran) gets a kernel.path. One that names a release

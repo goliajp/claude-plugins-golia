@@ -109,6 +109,14 @@
 #  94  a done step whose evidence has no number outside a sha → exit 1, TRIG-1 FAIL
 #  95  every step of the bound plan dropped                → exit 1, TRIG-1 FAIL
 #  96  the plan accepted again after the start, not restarted → exit 1, TRIG-1 FAIL
+#  97  TRIG-12: no upstream of the base branch           → TRIG-12 SKIP saying so, not red
+#  98  upstream, nothing unpushed                         → TRIG-12 PASS
+#  99  an unpushed commit without a trailer               → TRIG-12 PASS
+# 100  an unpushed commit with Agent-Origin               → exit 1, TRIG-12 FAIL naming it; --commits says the same
+# 101  the trailer on a worker branch merged --no-ff       → exit 1, TRIG-12 FAIL naming the worker's commit
+# 102  the trailer only in pushed history                 → TRIG-12 PASS
+# 103  ROTATION_BASE_BRANCH names a branch with no upstream → TRIG-12 SKIP naming it
+# 104  a lane: the trailer in <merge-from>..HEAD          → exit 1, TRIG-12 FAIL; outside that range → PASS
 #
 # Exit: 0 if all cases behave as expected; 1 otherwise.
 
@@ -938,6 +946,61 @@ run_case "96 the plan accepted again after the start, no new start: not complete
 run_case "93 no bound round plan, 0 commits: TRIG-1 fails as before" 1 'TRIG-1 FAIL commits=0'
 run_case "93b …and TRIG-3 cannot verify closed:" 1 'TRIG-3 FAIL .*rev-list .* returned nothing'
 rm -rf "${REPO:?}/.claude/bundles"
+
+# ── TRIG-12: Agent-Origin on the base branch's unpushed commits ─────────
+# t12 <name> <wanted TRIG-12 line> <red 0|1> [gate args]: red = TRIG-12 is in the TRIG-FAILED summary
+t12() {
+  local name=$1 want=$2 want_red=$3; shift 3
+  local out red=0
+  out=$(run_gate bash "$GATE" "$@" 2>&1)
+  printf '%s\n' "$out" | grep '^TRIG-FAILED:' | grep -qE '(: | )TRIG-12( |$)' && red=1
+  if [ "$red" -eq "$want_red" ] && printf '%s\n' "$out" | grep -qE "$want"; then
+    ok "$name"
+  else
+    bad "$name" "red=$red want=$want_red; wanted /$want/"
+    printf '%s\n' "$out" | grep -E '^(TRIG-12|TRIG-FAILED)' | sed 's/^/       | /'
+  fi
+}
+mk_log "$TMP/rot.jsonl" 7200 12
+mk_handoff "$GOOD_AXIS" "$GOOD_CLOSED" "$GOOD_GATE"
+EXTRA_ENV=()
+t12 "97 TRIG-12: no upstream: SKIP says the range is not checked" '^TRIG-12 SKIP upstream of develop unknown' 0
+git init -q --bare "$TMP/remote.git"
+g remote add origin "$TMP/remote.git"
+g push -q -u origin develop 2>/dev/null
+t12 "98 TRIG-12: nothing unpushed: PASS" '^TRIG-12 PASS origin/develop\.\.develop: no commit carries' 0
+echo p > "$REPO/p.txt"; g add p.txt; g commit -q -m 'feat: plain'
+t12 "99 TRIG-12: an unpushed commit without a trailer: PASS" '^TRIG-12 PASS origin/develop\.\.develop' 0
+echo w > "$REPO/w.txt"; g add w.txt; g commit -q -m $'feat: by a worker\n\nAgent-Origin: w1'
+W1=$(g rev-parse HEAD | cut -c1-9)
+t12 "100 TRIG-12: Agent-Origin in the unpushed range: red, the commit named" \
+  "^TRIG-12 FAIL 1 commit\\(s\\) in origin/develop\\.\\.develop carry .*$W1 feat: by a worker" 1
+t12 "100b …--commits prints it too" "^TRIG-12 FAIL .*$W1 feat: by a worker" 1 --commits
+run_case "100c …and the gate exits 1" 1 '^TRIG-12 FAIL'
+g push -q origin develop
+g switch -q -c worker
+echo m > "$REPO/m.txt"; g add m.txt; g commit -q -m $'feat: merged worker\n\nAgent-Origin: uplink4'
+W2=$(g rev-parse HEAD | cut -c1-9)
+g switch -q develop
+g merge -q --no-ff -m 'merge: worker into develop' worker
+t12 "101 TRIG-12: the trailer on a branch merged --no-ff: red, the worker's commit named" \
+  "^TRIG-12 FAIL 1 commit\\(s\\) .*$W2 feat: merged worker" 1
+g push -q origin develop
+t12 "102 TRIG-12: the trailer only in pushed history: PASS" '^TRIG-12 PASS origin/develop\.\.develop' 0
+g branch -q nowhere
+EXTRA_ENV=(ROTATION_BASE_BRANCH=nowhere)
+t12 "103 TRIG-12: ROTATION_BASE_BRANCH with no upstream: SKIP naming it" '^TRIG-12 SKIP upstream of nowhere unknown' 0
+g switch -q -c lane-q
+echo q > "$REPO/q.txt"; g add q.txt; g commit -q -m $'feat: lane q\n\nAgent-Origin: w9'
+W3=$(g rev-parse HEAD | cut -c1-9)
+EXTRA_ENV=(ROTATION_LANE=q ROTATION_LANE_MERGE_FROM=develop)
+t12 "104 TRIG-12: a lane's own range with a trailer: red" "^TRIG-12 FAIL 1 commit\\(s\\) in develop\\.\\.HEAD carry .*$W3" 1
+g switch -q develop
+g merge -q --ff-only lane-q
+g switch -q lane-q
+t12 "104b TRIG-12: the trailer below the lane's merge-from: PASS" '^TRIG-12 PASS develop\.\.HEAD' 0
+g switch -q develop
+EXTRA_ENV=()
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
