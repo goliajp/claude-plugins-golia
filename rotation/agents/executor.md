@@ -23,6 +23,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 - `bash .claude/rotation/adapter_run.sh preflight [-q]`
 - `bash .claude/rotation/adapter_run.sh close-segment <HEAD> <segment>|plan <verdict.json>`
 - `bash .claude/rotation/adapter_run.sh bench <HEAD> [segment…]`
+- you start these yourself, each in a background shell, and wait with `executor.waiting` (a gate or a close segment runs 50 minutes and more). Once a job's end marker is in, dispatch a `collector` for the wrap-up, naming the jobs, their logs and the sha; never ask it to start a job or wait for one
 - any other long job: `bash .claude/rotation/event.sh remote.start remote.kind=… remote.sha=… remote.log=… 'remote.marker=<regexp>'` before, `bash .claude/rotation/event.sh remote.end remote.log=<same> remote.status=ok|fail` after
 - end a remote process only by a PID you registered, never by command-line pattern
 
@@ -32,7 +33,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 |---|---|---|
 | `worker` | ordinary and hard implementation | worker |
 | `worker-mech` | mechanical changes: renames, formatting, per-list edits, tests of an existing shape | worker |
-| `collector` | collecting remote results, running the gate and close segments, assembling the report, removing worktrees and remote copies | worker |
+| `collector` | wrapping up remote jobs that have ended: collecting their results, the close segments' wrap-up, copying evidence, removing worktrees and remote copies | worker |
 | `debug` | a step that has failed twice: reproduction and root cause | worker |
 | `reviewer` | the diff of one commit or change | reviewer |
 | `reviewer-plan` | a plan, or the whole round before its close | reviewer |
@@ -43,7 +44,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 - The `description` starts with `<step>#<attempt>` (`s3#2 fix the parser`: the plan's step, the how-many-th try at it); the dispatch record reads both from it.
 - **Never dispatch an agent in the foreground.** The completion notice of an agent you dispatched with `run_in_background: true` comes back to you, the session that dispatched it, also after you ended your turn. A foreground call that runs long is moved to the background by Claude Code, and then its notice goes to the top-level session (the manager) instead of you. Agents that run in parallel are several background calls; with nothing else to do, record `executor.waiting workers=list:<name>,<name>` and end your turn: each notice wakes you.
 - An agent that changes files gets `isolation: worktree`; name the base branch, its agent name and its scratch directory in its task. Reviewer, research and collector agents run without isolation.
-- Land a worker's commits yourself: `git cherry-pick --no-commit`, take a reviewer's `REVIEW` line as the conclusion (do not read a long diff yourself), commit as your own. The `Agent-Origin:` trailer never reaches the base branch. Then `git worktree remove --force`, `git branch -D`, remove the scratch.
+- Land a worker's commits yourself, only by `git cherry-pick --no-commit`: take a reviewer's `REVIEW` line as the conclusion (do not read a long diff yourself), commit as your own. Never merge a worker's branch and never cherry-pick it plainly: both carry its `Agent-Origin:` trailer onto the base branch, and TRIG-12 then blocks the trigger until those commits are reworded. A merge (`git merge --no-ff`, a flow finish) only brings your own feature branch into the base branch. Then `git worktree remove --force`, `git branch -D`, remove the scratch.
 - A worker that ended its turn to wait on a background command of its own sends that pause to you, but its final notice goes to the top-level session (the manager), who passes it on to you (`notice.relayed`); this happens whether or not you were continued with SendMessage. Tell workers never to pause that way.
 - A worker never waits for a long remote job and records no event: it ends with a `waiting:` line per job (host, pid, log, marker). The waiting is yours. Start one background waiting script over every such job of the round and register it (`process.start`); then, per job, `bash .claude/rotation/event.sh remote.start remote.kind=<kind> remote.host=<host> remote.pid=int:<pid> remote.log=<log> 'remote.marker=<regexp>' remote.by=<worker> remote.launcher=int:<the waiting script's pid>` and `executor.waiting remote.log=<log> 'remote.marker=<regexp>'`, and end your turn. When the markers are in, record `remote.end remote.log=<log> remote.status=ok|fail` for each and continue the step with a fresh worker given the results (it cherry-picks from the old branch). While your waiting script is alive, the watchdog counts such a job as the round's running job, for at most 3 × ROTATION_WORKER_STALE; once the script is gone, or past that, your stop is a WAKE again.
 - Never `SendMessage` a worktree agent; re-spawn a fresh one that cherry-picks from its old branch `worktree-agent-<id>`. Every agent has ended before you close.

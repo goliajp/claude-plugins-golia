@@ -470,6 +470,16 @@ autorun_main_session_revs() {
   "$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-list --first-parent --invert-grep -E --grep="$AGENT_ORIGIN_PATTERN" "$1"
 }
 
+# The commits of a range, merged branches included, with a message line matching AGENT_ORIGIN_PATTERN: one
+# `<sha9> <subject>` line each. Non-zero when the range cannot be read.
+autorun_origin_commits() {
+  local shas sha
+  shas=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-list -E --grep="$AGENT_ORIGIN_PATTERN" "$1") || return
+  for sha in $shas; do
+    printf '%s %s\n' "${sha:0:9}" "$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" log -1 --format=%s "$sha")"
+  done
+}
+
 # Commit count for the current session: `<last self prevHead>..HEAD`.
 # Empty on cold start or when git cannot answer — callers decide what an
 # unknown means (TRIG-1 SKIPs it; the jsonl records null).

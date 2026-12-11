@@ -193,7 +193,12 @@ doc() { (cd "$P" && bash .claude/rotation/doctor.sh 2>&1); }
 plan_rows() { printf '%s\n' "$1" | grep -E '^(PASS|WARN|FAIL) plan\.' | awk '{print $1 ":" $2}' | tr '\n' ' '; }
 out=$(doc)
 expect_eq "doctor: plan.queue, plan.l4, plan.handoff PASS on the good fixture" "$(plan_rows "$out")" "PASS:plan.queue PASS:plan.l4 PASS:plan.handoff "
-expect_has "doctor: the plan rows come just before the verdict line" "$(printf '%s\n' "$out" | tail -2 | head -1)" '^PASS plan\.handoff '
+# after the plan rows only the checks that print when they find something (kernel.path, for one, WARNs while the
+# kernel under test is a git working tree on a branch), then the verdict
+expect_eq "doctor: the plan rows are the last rows always printed, before the conditional checks and the verdict" \
+  "$(printf '%s\n' "$out" | sed -n '/^PASS plan\.handoff /,$p' | sed 1d \
+     | grep -vE '^(PASS|WARN|FAIL) (kernel\.path|hooks|agents|agent\.override|hook\.errors|state\.stale|rplan\.drift) ' | grep -v '^DOCTOR ')" ""
+expect_has "doctor: …and the plan.handoff row is there" "$out" '^PASS plan\.handoff '
 edit plan-state.md '| r1 | `make test-ui` exits 0 |' '| r1 | — |'
 out=$(doc)
 expect_eq "doctor: a broken queue table is FAIL plan.queue" "$(plan_rows "$out")" "FAIL:plan.queue PASS:plan.l4 PASS:plan.handoff "

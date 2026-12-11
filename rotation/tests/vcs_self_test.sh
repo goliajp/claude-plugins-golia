@@ -7,11 +7,12 @@
 #   1  detection: the nearest .git or .alt from a directory up, git when both
 #      are at one level and when neither is found; ROTATION_VCS overrides it
 #   2  the core flows (HEAD, the TRIG-1 commit count, the round measures,
-#      trig_gate, check INV-2, the doctor's tree check, init) run once on git
+#      trig_gate incl. TRIG-12's upstream range, check INV-2, the doctor's tree check, init) run once on git
 #      and once with ROTATION_VCS=alt and an `alt` that is git underneath:
 #      every answer must be the same, and in the alt run no call may reach
 #      `git` directly (a `git` first on PATH records any that do)
-#   3  the same flows against a real alt repository with the installed alt, and a lane in an alt workspace
+#   3  the same flows against a real alt repository with the installed alt (TRIG-12 on a repository imported
+#      with its origin's tracking branch), and a lane in an alt workspace
 #      (lane_enter's shared-directory link leaves the workspace clean, lane_close writes the main tree's
 #      inbox with the lane's commit count on a first round);
 #      skipped, naming what is missing, while alt lacks a form the kernel uses
@@ -153,6 +154,24 @@ expect_has "alt: the calls went through ROTATION_ALT_BIN with git's arguments" "
   '^-C .*/repo rev-list --first-parent --invert-grep -E --grep=\^Agent-Origin: '
 expect_has "a bad ROTATION_VCS is a conf error" "$(probe_lib bad)" "^error=ROTATION_VCS must be git or alt, got 'svn'"
 
+# TRIG-12: develop's upstream at C1, so the worker's commit is unpushed
+g update-ref refs/remotes/origin/develop "$C1"
+g config remote.origin.url "$TMP/no-remote.git"
+g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+g config branch.develop.remote origin
+g config branch.develop.merge refs/heads/develop
+t12() { kenv "$1" bash "$KBIN/trig_gate.sh" 2>&1 | grep -E '^TRIG-12 '; }
+t12_git=$(t12 git)
+expect_has "git: TRIG-12 names the worker's commit in origin/develop..develop" "$t12_git" \
+  '^TRIG-12 FAIL 1 commit\(s\) in origin/develop\.\.develop carry .* feat: by a worker'
+: > "$TMP/direct.log"
+expect_eq "alt: TRIG-12 matches git's" "$(t12 alt)" "$t12_git"
+expect_eq "alt: TRIG-12 called no git directly" "$(sort -u "$TMP/direct.log")" ""
+g config --unset branch.develop.remote
+g config --unset branch.develop.merge
+g config --remove-section remote.origin
+g update-ref -d refs/remotes/origin/develop
+
 # init.sh in an alt tree: `.alt` marks it, the shim keeps the history elsewhere
 AT="$TMP/alt-tree"
 mkdir -p "$AT/.alt"
@@ -217,6 +236,30 @@ else
     dt=$(env ROTATION_PROJECT_DIR="$AR" ROTATION_CONF="$TMP/conf.git" ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/state-real" \
       HARDEV_ROTATIONS_LOG="$TMP/rot-real.jsonl" HARDEV_EVENTS_LOG="$TMP/events-real.jsonl" bash "$KBIN/doctor.sh" 2>&1 | grep -E '^(PASS|FAIL) git ')
     expect_has "real alt: the doctor's tree check" "$dt" '^PASS git '
+
+    # TRIG-12 on alt: a git repository with a pushed tracking branch, imported with its remote
+    GR="$TMP/t12-git"; "$REALGIT" init -q --bare "$TMP/t12-remote.git"; "$REALGIT" init -q -b develop "$GR"
+    gr() { "$REALGIT" -C "$GR" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+    echo a > "$GR/a"; gr add a; gr commit -q -m 'chore: seed'
+    echo w > "$GR/w"; gr add w; gr commit -q -m $'feat: pushed worker\n\nAgent-Origin: w1'
+    gr remote add origin "$TMP/t12-remote.git"; gr push -q -u origin develop 2>/dev/null
+    (cd "$GR" && "$ALT" import "$TMP/t12-alt-pushed" >/dev/null 2>&1)
+    echo u > "$GR/u"; gr add u; gr commit -q -m $'feat: unpushed worker\n\nAgent-Origin: w2'
+    UW=$(gr rev-parse HEAD | cut -c1-9)
+    (cd "$GR" && "$ALT" import "$TMP/t12-alt-unpushed" >/dev/null 2>&1)
+    t12real() {
+      env -u ROTATION_ALT_BIN ROTATION_PROJECT_DIR="$1" ROTATION_CONF="$TMP/conf.git" ROTATION_PROJECT_SH=/dev/null \
+        ROTATION_STATE_DIR="$TMP/state-t12" HARDEV_ROTATIONS_LOG="$TMP/rot-real.jsonl" HARDEV_EVENTS_LOG="$TMP/events-t12.jsonl" \
+        HARDEV_HANDOFF_FILE="$TMP/handoff.md" ROTATION_STAMP_DIR="$TMP/stamps" bash "$KBIN/trig_gate.sh" 2>&1 | grep -E '^TRIG-12 '
+    }
+    if [ -d "$TMP/t12-alt-pushed/.alt" ] && [ -d "$TMP/t12-alt-unpushed/.alt" ]; then
+      expect_has "real alt: TRIG-12 passes a trailer that is only in pushed history" "$(t12real "$TMP/t12-alt-pushed")" \
+        '^TRIG-12 PASS origin/develop\.\.develop'
+      expect_has "real alt: TRIG-12 names the unpushed trailer" "$(t12real "$TMP/t12-alt-unpushed")" \
+        "^TRIG-12 FAIL 1 commit\\(s\\) in origin/develop\\.\\.develop carry .*$UW feat: unpushed worker"
+    else
+      skip=$((skip + 1)); echo "SKIP real alt TRIG-12: alt import did not create the stores"
+    fi
 
     # a lane in an alt workspace: lane_enter's shared .dev link, lane_close's inbox and commit count on a
     # first round (the trigger stubbed: it records no count, as on a lane's first round)
