@@ -1001,6 +1001,20 @@ g switch -q lane-q
 t12 "104b TRIG-12: the trailer below the lane's merge-from: PASS" '^TRIG-12 PASS develop\.\.HEAD' 0
 g switch -q develop
 EXTRA_ENV=()
+g push -q origin develop
+echo k > "$REPO/k.txt"; g add k.txt; g commit -q -m $'feat: old worker commit\n\nAgent-Origin: w5'
+K1=$(g rev-parse HEAD)
+mkdir -p "$REPO/.claude/rotation"
+printf '# buried under history\n%s  2026-11 commit\n' "$K1" > "$REPO/.claude/rotation/origin-known.txt"
+t12 "105 TRIG-12: a commit listed in origin-known.txt: PASS, named as known" \
+  "^TRIG-12 PASS origin/develop\\.\\.develop: .*known in origin-known\\.txt: ${K1:0:9}" 0
+echo k2 > "$REPO/k2.txt"; g add k2.txt; g commit -q -m $'feat: new worker commit\n\nAgent-Origin: w6'
+K2=$(g rev-parse HEAD | cut -c1-9)
+t12 "105b …an unlisted one beside it: red, only that one counted" \
+  "^TRIG-12 FAIL 1 commit\\(s\\) .*$K2 feat: new worker commit.*known in origin-known\\.txt: ${K1:0:9}" 1
+rm -f "${REPO:?}/.claude/rotation/origin-known.txt"
+t12 "105c …the list removed: both red" '^TRIG-12 FAIL 2 commit\(s\)' 1
+g reset -q --hard origin/develop
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
