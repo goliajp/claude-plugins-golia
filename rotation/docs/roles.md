@@ -85,7 +85,7 @@ The plugin ships one agent definition per kernel role and kind of work, dispatch
 | `executor` | rotation | the round's executor |
 | `worker` | worker | ordinary and hard implementation |
 | `worker-mech` | worker | mechanical changes: renames, formatting, edits by a list, tests of an existing shape |
-| `collector` | worker | remote results, the gate and close segments through the adapter commands, the report, clean-up (no project CLAUDE.md) |
+| `collector` | worker | the wrap-up of remote jobs that have ended (results, the close segments' wrap-up, evidence), the report numbers, clean-up; never starts or waits for a gate or close segment (no project CLAUDE.md) |
 | `reviewer` | reviewer | the diff of one commit or change (read-only, no project CLAUDE.md) |
 | `reviewer-plan` | reviewer | a plan, an execution plan, a whole round before its close (read-only, no project CLAUDE.md) |
 | `research` | research | read-only lookup in the repository and on the web (`WebSearch`, `WebFetch`; no project CLAUDE.md) |

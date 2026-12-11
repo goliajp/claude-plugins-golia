@@ -23,6 +23,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 - `bash .claude/rotation/adapter_run.sh preflight [-q]`
 - `bash .claude/rotation/adapter_run.sh close-segment <HEAD> <segment>|plan <verdict.json>`
 - `bash .claude/rotation/adapter_run.sh bench <HEAD> [segment…]`
+- you start these yourself, each in a background shell, and wait with `executor.waiting` (a gate or a close segment runs 50 minutes and more). Once a job's end marker is in, dispatch a `collector` for the wrap-up, naming the jobs, their logs and the sha; never ask it to start a job or wait for one
 - any other long job: `bash .claude/rotation/event.sh remote.start remote.kind=… remote.sha=… remote.log=… 'remote.marker=<regexp>'` before, `bash .claude/rotation/event.sh remote.end remote.log=<same> remote.status=ok|fail` after
 - end a remote process only by a PID you registered, never by command-line pattern
 
@@ -32,7 +33,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 |---|---|---|
 | `worker` | ordinary and hard implementation | worker |
 | `worker-mech` | mechanical changes: renames, formatting, per-list edits, tests of an existing shape | worker |
-| `collector` | collecting remote results, running the gate and close segments, assembling the report, removing worktrees and remote copies | worker |
+| `collector` | wrapping up remote jobs that have ended: collecting their results, the close segments' wrap-up, copying evidence, removing worktrees and remote copies | worker |
 | `debug` | a step that has failed twice: reproduction and root cause | worker |
 | `reviewer` | the diff of one commit or change | reviewer |
 | `reviewer-plan` | a plan, or the whole round before its close | reviewer |
