@@ -249,6 +249,11 @@ expect_eq "the round's close records both as agent.unverified" \
 expect_has "executor definition: only ROTATION-ASK before the report" "$(cat "$KDIR/agents/executor.md")" "ROTATION-ASK"
 expect_has "manager skill: answer only ROTATION-ASK" "$(cat "$KDIR/skills/rotation-manager/SKILL.md")" "ROTATION-ASK"
 expect_has "round prompt template: only ROTATION-ASK" "$(cat "$KDIR/templates/rotation-agent-prompt.md")" "ROTATION-ASK"
+for f in roles/executor.md agents/executor.md skills/rotation/SKILL.md templates/rotation-agent-prompt.md; do
+  expect_has "$f: ROTATION-ASK goes by SendMessage to main" "$(cat "$KDIR/$f")" 'with `SendMessage` to `main`'
+  expect_has "$f: never asks the user" "$(cat "$KDIR/$f")" "never ask the user"
+  expect_has "$f: keeps working on other rows" "$(cat "$KDIR/$f")" "keep working on the other rows"
+done
 
 echo
 echo "wake_holds_self_test: $pass passed, $fail failed"

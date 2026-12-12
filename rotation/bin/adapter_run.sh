@@ -22,10 +22,15 @@
 #   close-segment  <head> <segment> ...   events remote.start remote.end
 #   bench          <sha> [segments] ...   events remote.start remote.end
 #
+# A gate gets the gated commit exported clean (gate_export.sh) when rotation.conf sets ROTATION_GATE_EXPORT=1 (off by default until the project's gate command syncs ROTATION_GATE_TREE): the
+# command runs with ROTATION_GATE_TREE (the exported tree, to sync instead of the main tree) and ROTATION_GATE_SHA (the
+# full sha), gate.export records them before it starts, and the tree is removed when it ends.
+#
 # After the run, arbiter.sh judges the round's steps whose commit the run covers (its lines on stderr, prefixed
 # `arbiter: `); 64, 75, 124 and 255 are read as the environment's failure, not the step's.
 #
-# exit: the command's exit code · 2 usage, command not registered or not a file · 64 exit 0 without the record
+# exit: the command's exit code · 2 usage, command not registered or not a file, a gate sha that names no commit ·
+#       1 the gate's commit could not be exported · 64 exit 0 without the record
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -54,7 +59,18 @@ fi
 before=0
 [ -f "$EVENTS_LOG" ] && before=$(wc -l < "$EVENTS_LOG" | tr -d ' ')
 OUT=$(mktemp)
-trap 'rm -f "$OUT"' EXIT
+EXPORT_PARENT=""
+trap 'rm -f "$OUT"; [ -z "$EXPORT_PARENT" ] || rm -rf "${EXPORT_PARENT:?}"' EXIT
+if [ "$WHAT" = gate ] && [ "${ROTATION_GATE_EXPORT:-0}" = 1 ]; then
+  [ -n "${1:-}" ] || { echo "usage: adapter_run.sh gate <sha> ..." >&2; exit 2; }
+  EXPORT_PARENT=$(mktemp -d "${TMPDIR:-/tmp}/rotation-gate.XXXXXX")
+  exp=$(bash "$SCRIPT_DIR/gate_export.sh" "$1" "$EXPORT_PARENT"); erc=$?
+  [ "$erc" -eq 0 ] || { echo "adapter_run: gate: the commit '$1' was not exported (gate_export.sh exit $erc); the gate did not run" >&2; exit "$erc"; }
+  IFS=$'\t' read -r ROTATION_GATE_SHA ROTATION_GATE_TREE exp_files <<<"$exp"
+  export ROTATION_GATE_SHA ROTATION_GATE_TREE
+  autorun_record_event gate.export "export=raw:$(python3 -c 'import json,sys; print(json.dumps({"sha": sys.argv[1], "tree": sys.argv[2], "files": int(sys.argv[3]), "also": sys.argv[4].split()}))' \
+    "$ROTATION_GATE_SHA" "$ROTATION_GATE_TREE" "$exp_files" "${ROTATION_GATE_ALSO:-}")"
+fi
 bash "$CMD" "$@" | tee "$OUT"
 rc=${PIPESTATUS[0]}
 # the arbiter reads the run's events for the steps whose commit it covers; its line goes to stderr and it never

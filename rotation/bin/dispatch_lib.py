@@ -30,14 +30,14 @@ against the description's `<step>#<attempt>`), that passes `model` explicitly (a
 permit is spent by creating <state dir>/permits/<id>.used exclusively, so of two dispatches racing for one only one
 gets it.
 """
-import errno, hashlib, json, os, re, secrets, sys
+import hashlib, json, os, re, secrets, sys
 
 sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; leave no __pycache__ in it
 from dispatch_audit import CHECK_KINDS, line, read_events  # noqa: E402
+from dispatch_holds import holds  # noqa: E402
+from permit_lib import claim, free_permits, model_matches, permit_fits  # noqa: E402
 from transcript_lib import actual, first_prompt, own_running_tasks, tool_use_id  # noqa: E402
 
-ALIASES = ("fable", "opus", "sonnet", "haiku")
-PERMIT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*$")
 # a dispatch's description starts with `<step>#<attempt>` (`s3#2 fix the parser`): the step it runs and the how-many-th try
 STEP_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)#([0-9]+)(?:\s|$)")
 
@@ -82,13 +82,6 @@ def kernel_type(subagent_type, roles):
         return subagent_type[9:]
     ty = overrides().get(subagent_type)
     return ty if ty in roles else None
-
-
-def model_matches(given, expected):
-    """an explicit model is an alias (opus) or a full name; it matches the full name it stands for"""
-    if given == expected:
-        return True
-    return given in ALIASES and expected.startswith(f"claude-{given}-")
 
 
 def new_id(tool_use_id):
@@ -137,38 +130,6 @@ def in_round(events, payload):
                              for e in events)
 
 
-def free_permits(events, rotation_id):
-    """the permits issued in this round and not used yet (by a permit.use on record)"""
-    used = {((e.get("permit") or {}).get("id")) for e in events if e.get("kind") == "permit.use"}
-    return [e["permit"] for e in events
-            if e.get("kind") == "permit.issue" and isinstance(e.get("permit"), dict) and rotation_id
-            and e.get("rotationId") == rotation_id and isinstance(e["permit"].get("id"), str)
-            and PERMIT_ID_RE.match(e["permit"]["id"]) and e["permit"]["id"] not in used]
-
-
-def permit_fits(p, ty, given_model, given_effort, step, attempt):
-    if p.get("type") != ty or not p.get("model") or not p.get("effort") or not p.get("step"):
-        return False
-    if given_model is None or not model_matches(given_model, p["model"]) or given_effort not in (None, p["effort"]):
-        return False
-    if str(p["step"]) != step or (p.get("attempt") is not None and str(p["attempt"]) != str(attempt)):
-        return False
-    return True
-
-
-def claim(log, permit_id):
-    """True when this call created the permit's .used marker; False when another call already had"""
-    d = os.path.join(os.path.dirname(os.path.abspath(log)), "permits")
-    os.makedirs(d, exist_ok=True)
-    try:
-        os.close(os.open(os.path.join(d, f"{permit_id}.used"), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
-    except OSError as e:
-        if e.errno == errno.EEXIST:
-            return False
-        raise
-    return True
-
-
 def type_list(roles, tiers):
     ov = {v: k for k, v in overrides().items()}
     parts = []
@@ -193,13 +154,16 @@ def pre(payload, log, kdir):
     m = STEP_RE.match(ti.get("description") or "") if isinstance(ti.get("description"), str) else None
     step, attempt = (m.group(1), int(m.group(2))) if m else (None, None)
     expected, permit = None, None
+    held = holds(events, os.environ.get("ROTATION_CURRENT_ID") or "", ty, step)
+    # a dispatch refused for a hold takes no permit
+    blocked = mode == "enforce" and bool(held)
     project_type = ty is not None and not st.startswith("rotation:")
     if ty and not project_type:
         row = in_force(tiers, roles[ty]["tier"])
         if row:
             expected = {"model": row["model"], "effort": row["effort"], "tier": roles[ty]["tier"], "row": row["id"]}
         for p in free_permits(events, os.environ.get("ROTATION_CURRENT_ID") or ""):
-            if step and permit_fits(p, ty, given_model, given_effort, step, attempt) and claim(log, p["id"]):
+            if step and not blocked and permit_fits(p, ty, given_model, given_effort, step, attempt) and claim(log, p["id"]):
                 permit = p
                 expected = {"model": p["model"], "effort": p["effort"], "tier": p.get("tier"), "row": None, "permit": p["id"]}
                 break
@@ -209,7 +173,7 @@ def pre(payload, log, kdir):
             mismatch.append("model")
         if given_effort is not None and given_effort != expected["effort"]:
             mismatch.append("effort")
-    refuse = mode == "enforce" and (st == "general-purpose" or bool(mismatch))
+    refuse = mode == "enforce" and (st == "general-purpose" or bool(mismatch) or bool(held))
     prompt = ti.get("prompt") if isinstance(ti.get("prompt"), str) else ""
     doc = {
         "id": new_id(payload.get("tool_use_id")), "mode": mode, "decision": "deny" if refuse else "allow",
@@ -222,7 +186,7 @@ def pre(payload, log, kdir):
         "step": step, "attempt": attempt,
         "toolUseId": payload.get("tool_use_id"),
         "promptSha": hashlib.sha256(prompt.encode()).hexdigest()[:16] if prompt else None,
-        "expected": expected, "projectType": project_type, "mismatch": mismatch, "tables": shas,
+        "expected": expected, "projectType": project_type, "mismatch": mismatch, "held": held, "tables": shas,
     }
     out = [line("agent.dispatch", dispatch=doc)]
     if permit and not refuse:
@@ -230,9 +194,13 @@ def pre(payload, log, kdir):
     if refuse:
         if st == "general-purpose":
             why = "general-purpose is not a rotation agent type"
+        elif not mismatch:
+            out.append(f"DENY rotation dispatch refused ({mode}): " + "; ".join(h["why"] for h in held))
+            return out
         else:
             why = "; ".join(f"{k} {ti.get(k)!r} is not the {expected[k]!r} {st} runs on" for k in mismatch)
             why += " (the type's definition already sets model and effort: pass neither)"
+            why += "".join(f"; {h['why']}" for h in held)
         out.append(f"DENY rotation dispatch refused ({mode}): {why}. Dispatch one of: {type_list(roles, tiers)}. "
                    f"`bash \"$(cat .claude/rotation/kernel.path)/bin/agent_type.sh\" --list` prints the same.")
     return out

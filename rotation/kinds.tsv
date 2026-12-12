@@ -29,6 +29,7 @@ remote.start	job	yes	remote.kind remote.log	remote_run.sh or the adapter
 remote.end	job	yes	-	remote.log, or remote.kind and remote.sha: event.sh checks
 remote.*	job	yes	-	-
 gate.end	job	yes	-	adapter_run.sh gate
+gate.export	job	yes	export.sha export.tree	adapter_run.sh gate: the clean tree of the gated commit the gate command syncs
 gate.*	job	yes	-	-
 preflight.end	job	yes	-	adapter_run.sh preflight
 close.plan	job	yes	-	close_plan.sh
@@ -58,6 +59,8 @@ step.reclass	job	no	step.id step.from step.to	step.sh
 arbiter.suggest	job	no	arbiter.key arbiter.action arbiter.step	arbiter.sh
 review.result	executor	no	review.step review.verdict review.reviewer	a reviewer's verdict on a step
 debug.result	executor	no	debug.step debug.cause	rotation:debug's finding
+design.review	executor	no	design.step design.verdict design.reviewer	a review of a step's revised design after step.redesign
+step.redesign	job	no	step.id	event.sh: the step's second failed review of the round; workers held until a design.review pass
 manager.start	manager	no	-	manager_log.sh
 manager.spawn	manager	no	-	manager_log.sh
 manager.resume	manager	yes	-	the executor continued: counts as its activity
