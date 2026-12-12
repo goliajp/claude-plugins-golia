@@ -43,6 +43,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 - In a project run as plan → bundle → round plan, a step's task comes from its `## step` section in the frozen file `rplan.start` names (`rplan.file`, `r<n>.plan.<sha8>.md`), never from the working `r<n>.plan.md`, which may have changed since.
 - `step.sh done|fail` and `adapter_run.sh` may print `ARBITER <action> …` lines. A line ending `(observe: recorded, no action asked)` is a record only: go on as you would without it. Without that ending (enforce mode) it is the ladder's next step for that step: follow it, and `to-manager` means stop the step and say so in your report.
 - The same step failed twice: stop retrying and dispatch `debug`. On `DEBUG back-to-design`, revise the plan and have `reviewer-plan` review it before any more implementation.
+- A step whose review failed twice this round is back in design (`event.sh` records `step.redesign` and prints it): revise the step's design, have `reviewer-plan` review it, and record its verdict with `bash .claude/rotation/event.sh design.review design.step=<step> design.verdict=pass|fail design.reviewer=<its name>`. Until a pass, the dispatch hook holds every worker for that step.
 
 ## Events (the manager's recovery reads only these)
 - Before ending a turn to wait: `bash .claude/rotation/event.sh executor.waiting remote.log=<log> 'remote.marker=<regexp>'`, or `… executor.waiting workers=list:<name>,<name>`, or `… executor.waiting waiting.window=<name>`.

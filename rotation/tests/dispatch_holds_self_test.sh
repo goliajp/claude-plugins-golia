@@ -99,6 +99,40 @@ printf 'ROTATION_DISPATCH_MODE=observe\n' > "$CONF"
 expect_eq "observe: over the cap is allowed" "$(pre tu9 rotation:worker 's7#1 more')" ""
 expect_eq "observe: the hold is recorded" "$(last_dispatch "$STATE/events.jsonl" 'd["decision"], [h["hold"] for h in d["held"]]')" "('allow', ['committers'])"
 
+# ── redesign ────────────────────────────────────────────────────────────
+printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=0\n' > "$CONF"
+fresh redesign
+ev '{"kind":"agent.start","ts":1,"rotationId":"r-cur","agent":{"name":"rv1","id":"r1","role":"reviewer"}}'
+# two fails of the same step in an earlier round
+for t in 1 2; do
+  ev "{\"kind\":\"review.result\",\"ts\":1,\"rotationId\":\"r-old\",\"review\":{\"step\":\"s9\",\"try\":$t,\"verdict\":\"fail\",\"points\":1,\"reviewer\":\"rv1\"}}"
+done
+review() { henv bash "$KBIN/event.sh" review.result review.step="$1" review.try=int:"$2" review.verdict="$3" review.points=int:1 review.reviewer=rv1 >/dev/null 2>&1; }
+review s7 1 fail
+expect_eq "one failed review: no step.redesign" "$(count "$STATE/events.jsonl" step.redesign)" 0
+expect_eq "one failed review: the step's worker is allowed" "$(pre tw1 rotation:worker 's7#2 retry')" ""
+review s7 2 pass
+review s7 3 fail
+expect_eq "the second failed review records step.redesign" "$(count "$STATE/events.jsonl" step.redesign)" 1
+expect_eq "step.redesign names the step and its two failed reviews" \
+  "$(python3 -c 'import json,sys; e=[json.loads(l) for l in open(sys.argv[1]) if "step.redesign" in l][0]; print(e["step"]["id"], e["step"]["fails"], len(e["step"]["reviews"]))' "$STATE/events.jsonl")" "s7 2 2"
+review s7 4 fail
+expect_eq "fixture: event.sh recorded the four reviews (and the two of the earlier round)" "$(count "$STATE/events.jsonl" review.result)" 6
+expect_eq "a third failed review records no second step.redesign" "$(count "$STATE/events.jsonl" step.redesign)" 1
+r=$(reason "$(pre tw2 rotation:worker 's7#5 again')")
+expect_has "a worker for the step is refused" "$r" "step s7 failed review 3 times in this round.*design\.review"
+r=$(reason "$(pre tw3 rotation:worker-mech 's7#5 again')")
+expect_has "worker-mech for the step is refused" "$r" "step s7"
+expect_eq "another step's worker is allowed" "$(pre tw4 rotation:worker 's8#1 other')" ""
+expect_eq "a reviewer-plan for the step is allowed" "$(pre tw5 rotation:reviewer-plan 's7#5 review the design')" ""
+expect_eq "fails of an earlier round do not hold the step" "$(pre tw6 rotation:worker 's9#3 new round')" ""
+henv bash "$KBIN/event.sh" design.review design.step=s7 design.verdict=fail design.reviewer=rp1 >/dev/null 2>&1
+expect_has "a failing design review keeps the hold" "$(reason "$(pre tw7 rotation:worker 's7#5 again')")" "step s7"
+out=$(henv bash "$KBIN/event.sh" design.review design.step=s7 design.verdict=maybe design.reviewer=rp1 2>&1); rc=$?
+expect_eq "design.review refuses a verdict other than pass or fail" "$rc" 2
+henv bash "$KBIN/event.sh" design.review design.step=s7 design.verdict=pass design.reviewer=rp1 >/dev/null 2>&1
+expect_eq "a passing design review releases the step" "$(pre tw8 rotation:worker 's7#5 after redesign')" ""
+
 echo
 echo "dispatch_holds_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
