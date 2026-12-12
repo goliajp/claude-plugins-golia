@@ -107,6 +107,8 @@ Two read-only commands the project writes (`project.sh`); both receive the stamp
 
 axis: A
 closed: 8ffa78b99 what this closed; be4efafee what that closed; a359e2d71 a third thing
+dev-only: Q12 research .dev/research/alloc.md compared three allocators
+  Q13 root-cause .dev/rc/crash.md the crash is a double free in the pool
 gate: 3773/0/4
 sweep: head=… pass=… passTotal=… …        ← pasted from ROTATION_SWEEP_LINE_CMD, never typed
 ```
@@ -114,6 +116,7 @@ sweep: head=… pass=… passTotal=… …        ← pasted from ROTATION_SWEEP
 - heading: `## ` followed by text matching `ROTATION_TRIGGER_SECTION` (default `rotate-trigger`, an extended regex); the section runs to the next `## `
 - `axis:` one or more of `ROTATION_AXES`, comma-separated
 - `closed:` the block from this key to the next `key:` line; at least `ROTATION_TRIG1_MIN_CLOSED` shas inside `<previous self prevHead>..HEAD`, each with a sentence
+- `dev-only:` (optional) the block from this key to the next `key:` line; one entry per line or `;`-separated, `<row> <measuring|research|design|root-cause> <evidence path> <what>`: a row of the plan closed this round with no git deliverable. Each entry whose evidence path is relative, has no `..` and exists in the project adds one to TRIG-1's commit count and its closed count; a row is counted once. TRIG-1 lists the rows counted and the rows refused with the reason. TRIG-3 still wants a sha of the round on `closed:`
 - `gate:` `N/F/S`, F must be 0
 - `axes-review:` required only when TRIG-5 fires; must include the axis reading's tokens
 - `sweep:` anywhere in the handoff, every round
