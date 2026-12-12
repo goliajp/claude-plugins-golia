@@ -103,7 +103,7 @@ arbiter --step s1|$BIN/arbiter.sh --step s1
 EOF
 ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "80"
 
-ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.2-astra","reasoning_effort":"medium"}'
+ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
 ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
 ok "Codex lean dispatch" "$("$H" agent codex-model lean)" '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
 "$H" agent codex-model unknown >/dev/null 2>&1
