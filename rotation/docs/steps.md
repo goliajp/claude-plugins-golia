@@ -55,6 +55,14 @@ review.points=int: review.reviewer=` and `event.sh debug.result debug.step= debu
 debug.report=`. A review by the step's own implementer, or with no reviewer dispatched or registered in the log, is
 refused.
 
+A step whose review fails twice in a round goes back to design. The second `review.result verdict=fail` of the step
+in the round (counted since the step's last passing design review) also records `step.redesign`
+(`step{id,fails,reviews[<review event ids>]}`), and from then on the dispatch hook holds every `worker` and
+`worker-mech` dispatch whose description starts with that step (`redesign` in the dispatch's `held`, refused in
+enforce mode) until the revised design passes review: `event.sh design.review design.step=<step>
+design.verdict=pass|fail design.reviewer=<the reviewer-plan agent>`. A failing design review keeps the hold; reviews
+of an earlier round never count.
+
 Each suggestion is recorded once as `arbiter.suggest` under `<round>/<lane>/<step>/<plan version>/<try>/<action>`;
 asking again prints the recorded line with `duplicate`. A try that once had a failing verdict never gets `pass`.
 

@@ -52,7 +52,8 @@ EV="$STATE/events.jsonl"
 CONF="$TMP/rotation.conf"
 : > "$CONF"
 henv() { ( cd "$REPO" && env -u CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID=s1 ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$CONF" ROTATION_PROJECT_SH=/dev/null "$@" ); }
-mode() { printf 'ROTATION_DISPATCH_MODE=%s\n' "$1" > "$CONF"; }
+# the committer cap is off here: dispatch_holds_self_test covers it
+mode() { printf 'ROTATION_DISPATCH_MODE=%s\nROTATION_MAX_COMMITTERS=0\n' "$1" > "$CONF"; }
 
 # pre <tool_use_id> <prompt> <subagent_type or -> [model] [effort] [caller agent id]
 # env: DESC the description, SID the session id (default s1), TP the payload's transcript_path

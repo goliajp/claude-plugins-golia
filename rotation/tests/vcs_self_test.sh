@@ -15,7 +15,9 @@
 #      with its origin's tracking branch), and a lane in an alt workspace
 #      (lane_enter's shared-directory link leaves the workspace clean, lane_close writes the main tree's
 #      inbox with the lane's commit count on a first round);
-#      skipped, naming what is missing, while alt lacks a form the kernel uses
+#      skipped, naming what is missing, while alt lacks a form the kernel uses;
+#      and `branch -d` / `-D` (how a landed worker's branch is removed) on real git and the installed alt with the
+#      same answers: -d refuses an unmerged branch (exit 1, branch kept), -D deletes it, -d deletes a merged one
 #
 # exit: 0 every case passed (skips included) · 1 otherwise
 
@@ -304,6 +306,38 @@ STUB
     expect_has "real alt lane: the row counts the lane's two commits" "$(cat "$AL/.claude/autorun-inbox.md" 2>/dev/null)" \
       '^\| [0-9-]+ \| lane/q/r-1999999999-0003 ready · 2 commit · gate \?/\?/\? \| \.claude/rotation-lanes/q/handoff\.md \|$'
   fi
+fi
+
+# branch -d / -D: one shape run on real git and on the installed alt; each line is `<case> rc=<exit> <kept|gone>`
+branch_cases() {
+  local bin=$1 dir=$2 base
+  vc() { "$bin" -C "$dir" "$@"; }
+  mkdir -p "$dir"
+  vc init -q >/dev/null 2>&1 || (cd "$dir" && "$bin" init >/dev/null 2>&1)
+  echo a > "$dir/a"; vc add a >/dev/null 2>&1; vc commit -q -m 'chore: seed' >/dev/null 2>&1
+  base=$(vc rev-parse --abbrev-ref HEAD 2>/dev/null)
+  vc branch u >/dev/null 2>&1; vc checkout u >/dev/null 2>&1
+  echo u > "$dir/u"; vc add u >/dev/null 2>&1; vc commit -q -m 'feat: unmerged' >/dev/null 2>&1
+  vc checkout "$base" >/dev/null 2>&1
+  vc branch m >/dev/null 2>&1; vc checkout m >/dev/null 2>&1
+  echo m > "$dir/m"; vc add m >/dev/null 2>&1; vc commit -q -m 'feat: merged' >/dev/null 2>&1
+  vc checkout "$base" >/dev/null 2>&1
+  vc merge --no-ff -m 'merge m' m >/dev/null 2>&1
+  has() { [ -n "$(vc branch --list "$1" 2>/dev/null)" ] && echo kept || echo gone; }
+  vc branch -d u >/dev/null 2>&1; echo "d-unmerged rc=$? $(has u)"
+  vc branch -D u >/dev/null 2>&1; echo "D-unmerged rc=$? $(has u)"
+  vc branch -d m >/dev/null 2>&1; echo "d-merged rc=$? $(has m)"
+}
+BR_WANT=$'d-unmerged rc=1 kept\nD-unmerged rc=0 gone\nd-merged rc=0 gone'
+br_git=$(env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null \
+  bash -c "$(declare -f branch_cases); branch_cases \"\$1\" \"\$2\"" _ "$REALGIT" "$TMP/br-git")
+expect_eq "git: branch -d refuses unmerged, -D deletes, -d deletes merged" "$br_git" "$BR_WANT"
+if [ -z "$ALT" ]; then
+  skip=$((skip + 1)); echo "SKIP real alt branch -d/-D: no alt on PATH"
+else
+  br_alt=$(env -u ROTATION_ALT_BIN bash -c "$(declare -f branch_cases); branch_cases \"\$1\" \"\$2\"" _ "$ALT" "$TMP/br-alt")
+  expect_eq "real alt: branch -d refuses unmerged, -D deletes, -d deletes merged" "$br_alt" "$BR_WANT"
+  expect_eq "real alt: branch -d / -D answer as git does" "$br_alt" "$br_git"
 fi
 
 echo "vcs_self_test: $pass passed, $fail failed, $skip skipped"

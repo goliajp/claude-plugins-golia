@@ -241,6 +241,15 @@ closed_session_shas() {
   printf '%s\n' $seen
 }
 
+# The `dev-only:` block: rows closed with no git deliverable, each with its evidence path (trig_lib.py dev-only).
+dev_only_block() {
+  autorun_handoff_trigger_section | awk '
+    /^[[:space:]]*[Dd]ev-only:/ { inblk = 1; sub(/^[[:space:]]*[Dd]ev-only:/, ""); print; next }
+    inblk && /^[[:space:]]*[A-Za-z-]+:/ { inblk = 0 }
+    inblk { print }
+  '
+}
+
 # ── TRIG-1 — session commit count ≥ N, and ≥ M things named closed ────
 # Cold start (no prior self row) → SKIP. Over the wall cap → WAIVED.
 # The count follows the first-parent line only (lib.sh): a merge brings
@@ -256,35 +265,45 @@ check_trig1() {
     emit TRIG-1 PASS "commits=$count; $measured — the commit floor and the closed count are not applied"
     return
   fi
-  local closed_n
+  local closed_n dev dev_n=0 dev_ok dev_no dev_note="" c_label k_label
   closed_n=$(closed_session_shas | wc -w | tr -d ' ')
+  # each dev-only row with its evidence counts as one commit and one thing closed; the line says which
+  dev=$(dev_only_block | python3 "$SCRIPT_DIR/trig_lib.py" dev-only "$PROJECT_DIR")
+  { read -r dev_n; read -r dev_ok; read -r dev_no; } <<<"$dev"
+  [ -z "$dev_ok" ] || dev_note="; dev-only counted: $dev_ok"
+  [ -z "$dev_no" ] || dev_note="$dev_note; dev-only not counted: $dev_no"
+  c_label=$count k_label=$closed_n
+  if [ "${dev_n:-0}" -gt 0 ]; then
+    c_label="$count+$dev_n dev-only" k_label="$closed_n+$dev_n dev-only"
+    count=$(( count + dev_n )) closed_n=$(( closed_n + dev_n ))
+  fi
   if [ "$waive_trig1" -eq 1 ]; then
-    emit TRIG-1 WAIVED "commits=$count closed=$closed_n but ${WALL_LABEL}=${wall_sec}s ≥ cap=${TRIG2_MAX_WALL_SEC}s"
+    emit TRIG-1 WAIVED "commits=$c_label closed=$k_label but ${WALL_LABEL}=${wall_sec}s ≥ cap=${TRIG2_MAX_WALL_SEC}s$dev_note"
     return
   fi
   if [ "$count" -lt "$TRIG1_MIN_COMMITS" ]; then
     if [ "$TRIG1A_MODE" = observe ]; then
       # the floor is watched, not enforced; the second measure still is
       if [ "$closed_n" -lt "$TRIG1_MIN_CLOSED" ]; then
-        emit TRIG-1 FAIL "commits=$count < N=$TRIG1_MIN_COMMITS (observed, not enforced) and only $closed_n thing(s) named on 'closed:' (need ≥$TRIG1_MIN_CLOSED from this session)"
+        emit TRIG-1 FAIL "commits=$c_label < N=$TRIG1_MIN_COMMITS (observed, not enforced) and only $k_label thing(s) named on 'closed:' (need ≥$TRIG1_MIN_CLOSED from this session)$dev_note"
         failed+=(TRIG-1)
         return
       fi
-      emit TRIG-1 OBSERVE "commits=$count < N=$TRIG1_MIN_COMMITS — not enforced (ROTATION_TRIG1A_MODE=observe); closed=$closed_n ≥ M=$TRIG1_MIN_CLOSED"
+      emit TRIG-1 OBSERVE "commits=$c_label < N=$TRIG1_MIN_COMMITS — not enforced (ROTATION_TRIG1A_MODE=observe); closed=$k_label ≥ M=$TRIG1_MIN_CLOSED$dev_note"
       return
     fi
-    emit TRIG-1 FAIL "commits=$count < N=$TRIG1_MIN_COMMITS (need ≥$TRIG1_MIN_COMMITS, or ${WALL_LABEL} ≥ $(( TRIG2_MAX_WALL_SEC / 60 ))min)"
+    emit TRIG-1 FAIL "commits=$c_label < N=$TRIG1_MIN_COMMITS (need ≥$TRIG1_MIN_COMMITS, or ${WALL_LABEL} ≥ $(( TRIG2_MAX_WALL_SEC / 60 ))min)$dev_note"
     failed+=(TRIG-1)
     return
   fi
   # The second measure. A commit count is met by slicing the same work
   # thinner; a `closed:` entry has to name a sha and say what it closed.
   if [ "$closed_n" -lt "$TRIG1_MIN_CLOSED" ]; then
-    emit TRIG-1 FAIL "commits=$count ≥ N=$TRIG1_MIN_COMMITS but only $closed_n thing(s) named on 'closed:' (need ≥$TRIG1_MIN_CLOSED from this session)"
+    emit TRIG-1 FAIL "commits=$c_label ≥ N=$TRIG1_MIN_COMMITS but only $k_label thing(s) named on 'closed:' (need ≥$TRIG1_MIN_CLOSED from this session)$dev_note"
     failed+=(TRIG-1)
     return
   fi
-  emit TRIG-1 PASS "commits=$count ≥ N=$TRIG1_MIN_COMMITS, closed=$closed_n ≥ M=$TRIG1_MIN_CLOSED"
+  emit TRIG-1 PASS "commits=$c_label ≥ N=$TRIG1_MIN_COMMITS, closed=$k_label ≥ M=$TRIG1_MIN_CLOSED$dev_note"
 }
 
 # ── TRIG-2 — wall time inside [floor, cap] ────────────────────────────
@@ -473,36 +492,7 @@ check_trig5() {
   case "$AXES_ALT" in *'|'*) ;; *) emit TRIG-5 PASS "single axis ($AXES_ALT) configured; nothing to rotate to"; return ;; esac
   local need=$(( TRIG5_SAME_AXIS_MAX - 1 ))
   local prior
-  prior=$(python3 - "$ROTATIONS_LOG" "$(autorun_project_name)" "$need" <<'PY'
-import json, sys
-log, project, need = sys.argv[1], sys.argv[2], int(sys.argv[3])
-rows = []
-try:
-    with open(log) as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                r = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if r.get("project") != project or r.get("trigger") != "self":
-                continue
-            rows.append(r)
-except FileNotFoundError:
-    pass
-tail = rows[-need:] if need > 0 else []
-# Rows written before the axis field existed carry None; an unknown axis
-# breaks the streak rather than extending it — the gate needs `need`
-# rows of real evidence before it can fire. Fewer rows than `need` is not
-# a streak either (lane platform, round 2: one row, judged as eight).
-if len(tail) < need:
-    print("SHORT:%d" % len(tail))
-else:
-    print(",".join((r.get("axis") or "?") for r in tail))
-PY
-)
+  prior=$(python3 "$SCRIPT_DIR/trig_lib.py" axis-tail "$ROTATIONS_LOG" "$(autorun_project_name)" "$need")
   if [ -z "$prior" ]; then
     emit TRIG-5 PASS "no prior axis history yet"
     return
