@@ -22,7 +22,7 @@
 #   close-segment  <head> <segment> ...   events remote.start remote.end
 #   bench          <sha> [segments] ...   events remote.start remote.end
 #
-# A gate gets the gated commit exported clean (gate_export.sh) unless rotation.conf sets ROTATION_GATE_EXPORT=0: the
+# A gate gets the gated commit exported clean (gate_export.sh) when rotation.conf sets ROTATION_GATE_EXPORT=1 (off by default until the project's gate command syncs ROTATION_GATE_TREE): the
 # command runs with ROTATION_GATE_TREE (the exported tree, to sync instead of the main tree) and ROTATION_GATE_SHA (the
 # full sha), gate.export records them before it starts, and the tree is removed when it ends.
 #
@@ -61,7 +61,7 @@ before=0
 OUT=$(mktemp)
 EXPORT_PARENT=""
 trap 'rm -f "$OUT"; [ -z "$EXPORT_PARENT" ] || rm -rf "${EXPORT_PARENT:?}"' EXIT
-if [ "$WHAT" = gate ] && [ "${ROTATION_GATE_EXPORT:-1}" != 0 ]; then
+if [ "$WHAT" = gate ] && [ "${ROTATION_GATE_EXPORT:-0}" = 1 ]; then
   [ -n "${1:-}" ] || { echo "usage: adapter_run.sh gate <sha> ..." >&2; exit 2; }
   EXPORT_PARENT=$(mktemp -d "${TMPDIR:-/tmp}/rotation-gate.XXXXXX")
   exp=$(bash "$SCRIPT_DIR/gate_export.sh" "$1" "$EXPORT_PARENT"); erc=$?

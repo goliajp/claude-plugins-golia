@@ -9,7 +9,7 @@
 #             file, its info/exclude'd file, its ignored directory, nor what the main tree changed during the gate; a
 #             tracked file matching an ignore pattern is there; a ROTATION_GATE_ALSO directory is there; gate.export
 #             records the full sha; an older sha exports that commit; the export is removed after the run
-#   off       ROTATION_GATE_EXPORT=0: no tree handed over, no gate.export
+#   off       ROTATION_GATE_EXPORT=0, and the default with no key: no tree handed over, no gate.export
 #   bad sha   exit 2, the gate command never runs
 #   alt       the same export from a native alt repository (skipped without alt on PATH)
 #
@@ -56,7 +56,8 @@ printf 'export ROTATION_GATE_CMD=%s/gate.sh\n' "$TMP" > "$TMP/project.sh"
 # run_gate <main tree> <sha> [conf line…]
 run_gate() {
   local main=$1 sha=$2; shift 2
-  printf '%s\n' "ROTATION_CONF_KERNEL=1" "$@" > "$TMP/rotation.conf"
+  if [ -n "${NO_EXPORT_KEY:-}" ]; then printf '%s\n' "ROTATION_CONF_KERNEL=1" "$@" > "$TMP/rotation.conf"
+  else printf '%s\n' "ROTATION_CONF_KERNEL=1" "ROTATION_GATE_EXPORT=1" "$@" > "$TMP/rotation.conf"; fi
   (cd "$main" && env TMP_DIR="$TMP" MAIN="$main" REMOTE="$TMP/remote" KBIN="$KBIN" ROTATION_PROJECT_DIR="$main" \
     ROTATION_CONF="$TMP/rotation.conf" ROTATION_PROJECT_SH="$TMP/project.sh" ROTATION_STATE_DIR="$TMP/state-$(basename "$main")" \
     bash "$KBIN/adapter_run.sh" gate "$sha" 2>&1)
@@ -102,6 +103,10 @@ expect_eq "git: an older sha exports that commit" "$(cat "$R/a.txt" 2>/dev/null)
 run_gate "$M" "$C2" "ROTATION_GATE_EXPORT=0" >/dev/null 2>&1
 expect_eq "off: no tree handed over" "$(cat "$TMP/tree-seen")" unset
 expect_eq "off: no gate.export recorded for this run" "$(export_field proj 'e["export"]["sha"]')" "$C1"
+
+rm -f "$TMP/tree-seen"
+NO_EXPORT_KEY=1 run_gate "$M" "$C2" >/dev/null 2>&1
+expect_eq "default: no key means no tree handed over" "$(cat "$TMP/tree-seen")" unset
 
 rm -f "$TMP/tree-seen"
 out=$(run_gate "$M" deadbeef); rc=$?

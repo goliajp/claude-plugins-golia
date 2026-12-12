@@ -69,7 +69,7 @@ ROTATION_WORKER_STALE=1200
 # ROTATION_MAX_COMMITTERS=3
 # the gate: adapter_run.sh exports the gated commit clean and runs the gate command with ROTATION_GATE_TREE (sync
 # that, not the main tree) and ROTATION_GATE_SHA; 0 = off. Kernel default 1
-# ROTATION_GATE_EXPORT=1
+# ROTATION_GATE_EXPORT=0
 # git-ignored directories the gate needs on the runner, copied into the exported tree (for remote-sync --also)
 # ROTATION_GATE_ALSO=
 # INV-6: no more worktrees at .claude/worktrees/agent-* than agents still open; 0 skips it. Kernel default 1
