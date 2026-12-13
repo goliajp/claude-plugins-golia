@@ -2,7 +2,8 @@
 """bundle.sh's work: the plan / bundle / rplan events, each written through event.sh, and the plan files frozen by
 their sha256 when they are accepted. Files live under <project>/.claude/bundles/:
   plan.md                                the project plan; frozen as plan.<sha8>.md by `plan revise`
-  <lane>/<bundle>/bundle.md              the bundle page; frozen as bundle.<sha8>.md by `accept`
+  <lane>/<bundle>/bundle.md              the bundle page; frozen as bundle.<sha8>.md by `accept`, which needs it
+                                         to say how many rounds it plans (`rounds: <n>`, or `| r<n> |` table rows)
   <lane>/<bundle>/r<n>.plan.md           a round plan; frozen as r<n>.plan.<sha8>.md by `rplan accept`
 Environment (bundle.sh sets it): ROTATION_CLAUDE_DIR, ROTATION_LANE_LABEL, ROTATION_EVENT_SH, ROTATION_WINDOW_LOGS
 (every lane's log), ROTATION_REPO.
@@ -103,6 +104,23 @@ def last_unmet_close(events):
     return hit
 
 
+def read_text(path):
+    if not os.path.isfile(path):
+        die(f'{path} does not exist')
+    with open(path, encoding='utf-8') as f:
+        return f.read()
+
+
+def planned_rounds(text):
+    """the rounds a bundle page plans: its `rounds: <n>` line, else the highest r<n> of its `| r<n> |` table rows;
+    None when it says neither"""
+    m = re.search(r'^rounds:\s*(\d+)\s*$', text, re.M)
+    if m:
+        return int(m.group(1))
+    rows = [int(x) for x in re.findall(r'^\|\s*r(\d+)\s*\|', text, re.M)]
+    return max(rows) if rows else None
+
+
 def cmd_bundle(verb, args, events):
     if not args:
         die(f'usage: bundle.sh {verb} <bundle> …')
@@ -119,8 +137,15 @@ def cmd_bundle(verb, args, events):
         os.makedirs(d, exist_ok=True)
         record('bundle.open', **{'bundle.id': b, 'bundle.lane': LANE, 'bundle.text': ' '.join(rest)})
     elif verb == 'accept':
-        sha, frozen = freeze(os.path.join(d, 'bundle.md'))
-        record('bundle.accept', **{'bundle.id': b, 'bundle.sha256': sha, 'bundle.file': rel(frozen)})
+        page = os.path.join(d, 'bundle.md')
+        n = planned_rounds(read_text(page))
+        if n is None:
+            print(f"bundle.sh: {rel(page)} does not say how many rounds it plans: a line `rounds: <n>`, or a table "
+                  "with one `| r<n> |` row per round; not accepted", file=sys.stderr)
+            raise SystemExit(1)
+        sha, frozen = freeze(page)
+        record('bundle.accept', **{'bundle.id': b, 'bundle.sha256': sha, 'bundle.file': rel(frozen),
+                                   'bundle.rounds': f'int:{n}'})
     elif verb == 'revise':
         basis, text = take_basis(rest)
         record('bundle.revise', **{'bundle.id': b, 'bundle.basis': basis, 'bundle.text': text})

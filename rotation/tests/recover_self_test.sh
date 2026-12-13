@@ -1149,6 +1149,44 @@ expect_eq "window: the closed window wrote nothing more" "$(grep -c '"kind":"win
 run "$BIN/event.sh" window.open window.name=x >/dev/null 2>&1; expect_eq "event.sh: window.open without window.until is refused" "$?" "2"
 run "$BIN/event.sh" executor.waiting waiting.window=bench >/dev/null; expect_eq "event.sh: executor.waiting with waiting.window alone is accepted" "$?" "0"
 
+# ── CLOSE-OVERDUE: the close has a limit (ROTATION_CLOSE_LIMIT_SEC, default 3600) from its first close.plan ──
+ROT_SAVED=$(cat "$ROT")
+export ROTATION_NOW="$NOW"
+printf '{"rotationId":"r-test","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$((NOW - 9000))" "$C0" > "$ROT"
+close_round() {
+  reset
+  ev 9500 rotation.end '"trigger":"self"'
+  ev 8000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+}
+close_round
+ev 1000 close.plan '"plan":{"rid":"r-test"}'
+ev 100 close.result '"result":{"rid":"r-test","red":1,"amber":0}'
+watch >/dev/null; expect_eq "close.plan 1000 s ago: no CLOSE-OVERDUE" "$?" "0"
+close_round
+ev 4000 close.plan '"plan":{"rid":"r-test"}'
+ev 100 close.result '"result":{"rid":"r-test","red":1,"amber":2}'
+out=$(watch); rc=$?
+expect_eq "close.plan 4000 s ago, round not ended: CLOSE-OVERDUE (18)" "$rc" "18"
+expect_has "CLOSE-OVERDUE names the round, its age and the last result" "$out" "CLOSE-OVERDUE rid=r-test close.plan at $(date -u -r $((NOW - 4000)) +%Y-%m-%dT%H:%M:%SZ), open 66 min (limit 60 min), report 1, last close.result red=1 amber=2"
+expect_not "CLOSE-OVERDUE prints one line" "$out" '"openSec"'
+expect_has "CLOSE-OVERDUE is recorded as close.overdue" "$(grep '"close.overdue"' "$EV")" '"close":{"rid":"r-test","openSec":4000,"limitSec":3600,"report":1}'
+watch >/dev/null; expect_eq "reported once: the next pass is OK until another limit passes" "$?" "0"
+close_round
+ev 4000 close.plan '"plan":{"rid":"r-old"}'
+ev 100 close.result '"result":{"rid":"r-old","red":0,"amber":0}'
+watch >/dev/null; expect_eq "a close.plan of another round: no CLOSE-OVERDUE" "$?" "0"
+close_round
+ev 4000 close.plan '"plan":{"rid":"r-test"}'
+ev 100 agent.start "$(agent w-x worker '"id":"ag-wx"')"
+printf 'ROTATION_CONF_KERNEL=2\nROTATION_CLOSE_LIMIT_SEC=0\n' > "$TMP/close-off.conf"
+CONF="$TMP/close-off.conf" watch >/dev/null; rc=$?
+expect_eq "ROTATION_CLOSE_LIMIT_SEC=0: never CLOSE-OVERDUE" "$rc" "0"
+printf 'ROTATION_CONF_KERNEL=2\nROTATION_CLOSE_LIMIT_SEC=5000\n' > "$TMP/close-long.conf"
+CONF="$TMP/close-long.conf" watch >/dev/null; rc=$?
+expect_eq "ROTATION_CLOSE_LIMIT_SEC=5000: 4000 s is within it" "$rc" "0"
+printf '%s\n' "$ROT_SAVED" > "$ROT"
+unset ROTATION_NOW
+
 # executor.waiting waiting.window=<name>: no WAKE and no dead? worker while the window is open
 win_wait() {  # win_wait <window open|closed seconds ago, or "open">
   # the page prints a transcript's age in whole minutes against the real clock; this far into the suite

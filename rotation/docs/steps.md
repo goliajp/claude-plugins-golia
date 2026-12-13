@@ -17,7 +17,9 @@ step.sh done s3 <sha>
   `class: null` and a warning; `ROTATION_STEP_CLASS=require` refuses it.
 - `--plan <file>[#<section id>]`: the plan version is the sha256 (first 8 hex) of the file's `## step <id>` section,
   so editing another step does not change this one's version. A file without that section is hashed whole
-  (`planScope: file`).
+  (`planScope: file`). Once an `rplan.start` has bound the round to round plans ([bundles.md](bundles.md)), `add`
+  needs `--plan`, and the file must lie under one of the bound bundles' directories: a step outside them cannot be
+  counted to any bundle.
 - `start` records the base commit, and the branch and worktree (given, or the working directory's when it is a linked
   worktree). The step's last checkpoint is its branch head: `step.sh list` prints it with how many commits the branch
   is ahead and how many files are uncommitted. No event is written per checkpoint.

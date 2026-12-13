@@ -20,7 +20,7 @@ progress to a plan, and a plan not finished in one round is bound again in the n
 | command | event | notes |
 |---|---|---|
 | `bundle open B GOAL…` | `bundle.open` | refused after a `bundle.close … unmet` that no `plan revise` followed |
-| `bundle accept B` | `bundle.accept` | freezes `bundle.md` as `bundle.<sha8>.md` |
+| `bundle accept B` | `bundle.accept` | freezes `bundle.md` as `bundle.<sha8>.md` and records the rounds it plans (`bundle.rounds`): a line `rounds: <n>`, else the highest `r<n>` of its `\| r<n> \|` table rows. A page that says neither is not accepted (exit 1) |
 | `bundle revise B --basis WHY TEXT…` | `bundle.revise` | |
 | `bundle close B met\|unmet READING…` | `bundle.close` | |
 | `rplan check B N [--base SHA]` | — | the mechanical check, below |
@@ -89,6 +89,8 @@ every lane's log:
 last event it was computed to. `doctor.sh` recomputes every written page and reports `WARN state.stale` for one that
 no longer matches. The page is never edited; the plan layer's view is read from the local logs, which keep every
 event.
+
+A bundle page's header and the plan page's table give the rounds run (distinct rounds an `rplan.start` bound) of the rounds planned. A bundle with no close whose last bound round has ended (`rotation.end`), and no `rplan.accept` since, is `stalled`: it is neither finished nor waiting for a round plan anyone wrote.
 
 A page is written under the lane its bundle was opened in, whichever lane runs `hardev state … --write`. A frozen file whose sha256 no longer matches its acceptance is not printed; the page says it changed. A step's state is the one `step.sh list` shows; a step whose last try failed and is not final reads `started (last try failed)`.
 
