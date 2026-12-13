@@ -136,5 +136,20 @@ step add l1 --class mech x >/dev/null 2>&1
 ROTATION_LANE=biz BASEB=lane/biz step start l1 >/dev/null 2>&1
 expect_has "52 lane: the step's base is the lane's head" "$(last step.start)" "\"base\":\"$lh\""
 
+# a round bound to round plans: every step names a plan file under a bound bundle
+printf '{"at":"x","ts":%s,"kind":"trigger.result","rotationId":"r-four","head":"x"}\n' "$(date +%s)" >> "$EV"
+printf '{"rotationId":"r-four","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$(date +%s)" "$(g rev-parse --short HEAD)" >> "$ROT"
+mkdir -p "$TMP/bundles/biz/bx" "$TMP/bundles/biz/by"
+printf '## step b1\nchange it\n' > "$TMP/bundles/biz/bx/r1.plan.md"; cp "$TMP/bundles/biz/bx/r1.plan.md" "$TMP/bundles/biz/by/r1.plan.md"
+step add f1 --class mech free step before any rplan.start >/dev/null 2>&1; expect_eq "53 unbound round: --plan is optional" "$?" 0
+printf '{"at":"x","ts":%s,"kind":"rplan.start","rotationId":"r-four","head":"x","rplan":{"bundle":"bx","n":1}}\n' "$(date +%s)" >> "$EV"
+out=$(step add b1 --class mech change it 2>&1); rc=$?
+expect_eq "54 bound round: add without --plan is refused" "$rc" 2
+expect_has "55 the refusal names the bound bundle" "$out" "this round is bound to bx"
+out=$(step add b1 --class mech --plan "$TMP/bundles/biz/by/r1.plan.md#b1" change it 2>&1); rc=$?
+expect_eq "56 bound round: a plan under another bundle is refused" "$rc" 2
+step add b1 --class mech --plan "$TMP/bundles/biz/bx/r1.plan.md#b1" change it >/dev/null 2>&1
+expect_eq "57 bound round: a plan under the bound bundle is recorded" "$?" 0
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -13,7 +13,8 @@
 #                                     bounds the step (classes.tsv); without one the step is recorded with class null
 #                                     and a warning, or refused under ROTATION_STEP_CLASS=require. The plan version is
 #                                     the sha256 (8 hex) of the file's `## step <id>` section (planScope=section), else
-#                                     of the whole file (planScope=file)
+#                                     of the whole file (planScope=file). In a round that an rplan.start bound to round
+#                                     plans, --plan is required and must lie under one of the bound bundles
 #   step.sh start <id> [--branch B --worktree W] [--tier T]
 #                                     try 1 begins: records the base commit (the branch's head, else HEAD) and the
 #                                     branch and worktree (taken from the working directory when it is a linked
@@ -135,6 +136,15 @@ case "$CMD" in
       fi
       echo "step.sh: warning: step '$ID' has no class; recorded as class null, its size is not checked (--class mech|general|hard)" >&2
       KV+=("step.class=raw:null")
+    fi
+    # a round bound to round plans (rplan.start) plans every step from one of them: a step with no plan file, or a
+    # plan file outside the bound bundles' directories, could not be counted to any bundle
+    BOUND=$(view bound)
+    if [ -n "$BOUND" ]; then
+      [ -n "$PLAN" ] || { echo "step.sh: this round is bound to $(echo $BOUND | tr ' ' ','): add needs --plan <its r<n>.plan file>[#<section>]" >&2; exit 2; }
+      inside=0
+      while IFS= read -r b; do case "/${PLAN%%#*}" in */"$b"/*) inside=1 ;; esac; done <<<"$BOUND"
+      [ "$inside" = 1 ] || { echo "step.sh: --plan $PLAN is not under a bundle this round is bound to ($(echo $BOUND | tr ' ' ','))" >&2; exit 2; }
     fi
     if [ -n "$PLAN" ]; then pk=$(plan_kv "$PLAN") || exit 2; while IFS= read -r l; do KV+=("$l"); done <<<"$pk"; fi
     [ -z "$BY" ] || KV+=("step.classifiedBy=$BY")
