@@ -34,6 +34,7 @@ gate.*	job	yes	-	-
 preflight.end	job	yes	-	adapter_run.sh preflight
 close.plan	job	yes	-	close_plan.sh
 close.result	job	yes	-	close segments
+close.overdue	job	no	close.rid	watchdog.sh: a close past ROTATION_CLOSE_LIMIT_SEC, reported
 report.saved	executor	yes	-	report_save.sh
 stamp.carried	executor	yes	-	carry_stamp.sh
 stamp.written	job	yes	-	-
@@ -68,7 +69,7 @@ manager.verify	manager	no	-	manager_log.sh
 manager.stop	manager	no	-	manager_log.sh
 plan.revise	manager	no	plan.text plan.basis	bundle.sh plan revise: the project plan changed
 bundle.open	manager	no	bundle.id bundle.text	bundle.sh open
-bundle.accept	manager	no	bundle.id bundle.sha256	bundle.sh accept: the bundle page frozen by its sha256
+bundle.accept	manager	no	bundle.id bundle.sha256 bundle.rounds	bundle.sh accept: the bundle page frozen by its sha256, with the rounds it plans
 bundle.revise	manager	no	bundle.id bundle.text bundle.basis	bundle.sh revise
 bundle.close	manager	no	bundle.id bundle.result	bundle.sh close: met | unmet
 rplan.accept	manager	no	rplan.bundle rplan.n rplan.sha256 rplan.stage	bundle.sh rplan accept: pre | final

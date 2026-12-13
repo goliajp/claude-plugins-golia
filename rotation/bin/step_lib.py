@@ -214,6 +214,15 @@ def view(log, rid, mode, arg=None, repo=None):
         rows = cur
     else:
         rows = list(steps(events, rid).values())
+    if mode == 'bound':
+        # the bundles this round's rplan.start events bound it to, one per line, in order
+        seen = []
+        for e in events:
+            r = e.get('rplan') if isinstance(e.get('rplan'), dict) else {}
+            if e.get('kind') == 'rplan.start' and e.get('rotationId') == rid and r.get('bundle') and r['bundle'] not in seen:
+                seen.append(r['bundle'])
+        print('\n'.join(seen))
+        return 0
     if mode == 'info':
         st = next((s for s in rows if s['id'] == arg), None)
         if st is None:
