@@ -64,6 +64,10 @@
 #                             MULTI-EXECUTOR; read only when rotation.conf sets ROTATION_DISPATCH_MODE=enforce (in
 #                             observe the deviation is an event and nothing more). The manager reports the line to the
 #                             operator as is and re-arms
+#   CLOSE-OVERDUE  (exit 18)  the round's first close.plan is ROTATION_CLOSE_LIMIT_SEC (rotation.conf, default 3600;
+#                             0 = never) old and the round has not ended; printing the line records close.overdue, so
+#                             the next one comes another limit later. Checked after WINDOW-OVERDUE, before WAKE. The
+#                             manager reports the line to the operator as is, with what the close waits on, and re-arms
 #   WINDOW-OVERDUE (exit 16)  a window this lane opened (window.sh) is still open --wake seconds after its
 #                             `until`, with no extend or close since: whoever holds it stopped saying how long
 #                             (checked after QUOTA, before WAKE)
@@ -79,7 +83,7 @@
 #           floor for all; on a hit it prints `== lane <name> ==` and the line for every lane that hit, and exits
 #           with the highest of their codes. With --once every lane's line is printed under its header
 #
-# exit: 10–17 as above · 0 only with --once · 1 the check itself failed · 2 usage
+# exit: 10–18 as above · 0 only with --once · 1 the check itself failed · 2 usage
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -148,6 +152,11 @@ while :; do
   # the pass's own second line, so a deviation recorded after it is not marked without being counted
   if [ "$rc" -eq 17 ]; then
     autorun_record_event deviation.reported "reported=raw:${line#*$'\n'}"
+    line=${line%%$'\n'*}
+  fi
+  # the close reported is reported: the next CLOSE-OVERDUE of this round waits another ROTATION_CLOSE_LIMIT_SEC
+  if [ "$rc" -eq 18 ]; then
+    autorun_record_event close.overdue "close=raw:${line#*$'\n'}"
     line=${line%%$'\n'*}
   fi
   if [ "$rc" -ne 0 ] || [ "$ONCE" -eq 1 ]; then

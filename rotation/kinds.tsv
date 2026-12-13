@@ -34,6 +34,7 @@ gate.*	job	yes	-	-
 preflight.end	job	yes	-	adapter_run.sh preflight
 close.plan	job	yes	-	close_plan.sh
 close.result	job	yes	-	close segments
+close.overdue	job	no	close.rid	watchdog.sh: a close past ROTATION_CLOSE_LIMIT_SEC, reported
 report.saved	executor	yes	-	report_save.sh
 stamp.carried	executor	yes	-	carry_stamp.sh
 stamp.written	job	yes	-	-

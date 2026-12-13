@@ -64,6 +64,9 @@ ROTATION_WORKER_STALE=1200
 # watchdog: seconds a worker / reviewer / research agent may stay open (agent.start, no agent.end) before STALE;
 # until then the executor is taken as waiting on it in a foreground Agent call. Kernel default 7200
 # ROTATION_OPEN_WORKER_STALE=7200
+# watchdog: seconds from the round's first close.plan to its end before CLOSE-OVERDUE, and again that long after
+# each report of it; 0 = never. Kernel default 3600
+# ROTATION_CLOSE_LIMIT_SEC=3600
 # dispatch hook, enforce mode: committing workers (worker, worker-mech) of the round running at once; one more is
 # refused, naming them; 0 = no cap. Kernel default 3
 # ROTATION_MAX_COMMITTERS=3

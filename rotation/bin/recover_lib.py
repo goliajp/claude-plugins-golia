@@ -7,7 +7,8 @@ Two entry points, both read-only:
   watch --stale S --wake S --dirty S --floor TS
                                   one watchdog pass: prints `OK` (exit 0) or one reason line
                                   WAKE (10) / STALE (11) / QUOTA (12) / DIRTY (13) / FOREIGN-COMMIT (14) /
-                                  MULTI-EXECUTOR (15) / WINDOW-OVERDUE (16) / DEVIATION (17, a second line holds the ids it counts). --wake is the one wait for both WAKEs on a silent executor:
+                                  MULTI-EXECUTOR (15) / WINDOW-OVERDUE (16) / DEVIATION (17, a second line holds the ids it counts) /
+                                  CLOSE-OVERDUE (18, a second line holds what watchdog.sh records). --wake is the one wait for both WAKEs on a silent executor:
                                   after a satisfied executor.waiting, and after a remote.end of this round with no
                                   executor event since (a manager.resume after it restarts that clock), the
                                   latter only while no executor.waiting is in force and still unmet and no other
@@ -94,6 +95,7 @@ PROBE_CMD = os.environ.get('ROTATION_REMOTE_PROBE_CMD', '')
 GREP_CMD = os.environ.get('ROTATION_REMOTE_GREP_CMD', '')
 COLLECT_CMD = os.environ.get('ROTATION_REMOTE_COLLECT_CMD', '')
 WORKER_STALE = int(os.environ.get('ROTATION_WORKER_STALE') or 1200)
+CLOSE_LIMIT = int(os.environ.get('ROTATION_CLOSE_LIMIT_SEC') or 3600)
 
 
 def clock():
@@ -115,7 +117,8 @@ MANAGER_ACTIVE = os.environ.get('ROTATION_MANAGER_ACTIVE', '')
 CODEX_THREAD = os.environ.get('CODEX_THREAD_ID')
 CURRENT_SESSION = os.environ.get('CLAUDE_CODE_SESSION_ID') or (f'codex:{CODEX_THREAD}' if CODEX_THREAD else None)
 WINDOW_LOGS = [p for p in (os.environ.get('ROTATION_WINDOW_LOGS') or '').split(':') if p]
-EXIT = {'WAKE': 10, 'STALE': 11, 'QUOTA': 12, 'DIRTY': 13, 'FOREIGN-COMMIT': 14, 'MULTI-EXECUTOR': 15, 'WINDOW-OVERDUE': 16, 'DEVIATION': 17}
+EXIT = {'WAKE': 10, 'STALE': 11, 'QUOTA': 12, 'DIRTY': 13, 'FOREIGN-COMMIT': 14, 'MULTI-EXECUTOR': 15, 'WINDOW-OVERDUE': 16, 'DEVIATION': 17,
+        'CLOSE-OVERDUE': 18}
 
 
 def read_jsonl(path):
@@ -1163,6 +1166,24 @@ def unreported_deviations(records, round_ts):
             and ((e.get('check') or {}).get('dispatch') if isinstance(e.get('check'), dict) else None) not in reported]
 
 
+def close_overdue(events, records, rnd, now):
+    """the round's close has run past ROTATION_CLOSE_LIMIT_SEC since its first close.plan, and as long again since
+    each close.overdue watchdog.sh recorded for it; None when not (or the limit is 0)"""
+    rid = rnd.get('rotationId')
+    if CLOSE_LIMIT <= 0 or not rid:
+        return None
+    rid_of = lambda e, key: (e.get(key) or {}).get('rid') if isinstance(e.get(key), dict) else None  # noqa: E731
+    plans = [e for e in events if e.get('kind') == 'close.plan' and (rid_of(e, 'plan') or e.get('rotationId')) == rid]
+    if not plans:
+        return None
+    reports = [e for e in records if e.get('kind') == 'close.overdue' and rid_of(e, 'close') == rid]
+    if now - max([plans[0].get('ts') or 0] + [e.get('ts') or 0 for e in reports]) < CLOSE_LIMIT:
+        return None
+    results = [e.get('result') for e in events if e.get('kind') == 'close.result' and rid_of(e, 'result') == rid]
+    return {'rid': rid, 'planAt': plans[0].get('at'), 'openSec': now - (plans[0].get('ts') or 0),
+            'report': len(reports) + 1, 'result': results[-1] if results else None}
+
+
 def watch(stale, wake, dirty_age, floor, stopped=None):
     stopped = wake if stopped is None else stopped
     now = clock()
@@ -1204,6 +1225,18 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
         x = min(late, key=lambda x: x['until'])
         return 'WINDOW-OVERDUE', (f"WINDOW-OVERDUE name={x['name']} host={x['host'] or '-'} until={x['untilAt']} passed {now - x['until']} s ago, "
                                   f"no extend or close since {x['lastKind']} {x['lastAt']} · close it or extend it (window.sh) · agent={who}")
+
+    # the close is the round's last stretch and has a limit: past it the manager hears it once per limit, and the
+    # operator gets the line (a close waiting on a red cell can otherwise run for days on WAKEs alone)
+    c = close_overdue(events, records, rnd, now)
+    if c:
+        r = c['result'] or {}
+        last = f"red={r.get('red')} amber={r.get('amber')}" if c['result'] else 'none'
+        return 'CLOSE-OVERDUE', (f"CLOSE-OVERDUE rid={c['rid']} close.plan at {c['planAt']}, open {c['openSec'] // 60} min "
+                                 f"(limit {CLOSE_LIMIT // 60} min), report {c['report']}, last close.result {last} · "
+                                 f"report this line to the operator as is, with what the close waits on · agent={who}"
+                                 + '\n' + json.dumps({'rid': c['rid'], 'openSec': c['openSec'], 'limitSec': CLOSE_LIMIT,
+                                                      'report': c['report']}, separators=(',', ':')))
 
     # a worker / reviewer / research agent of this round still registered as running whose transcript was written
     # within --wake seconds: the executor is waiting on it in a foreground call, which records no event and leaves
