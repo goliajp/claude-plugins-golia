@@ -91,7 +91,15 @@ EV="$REPO/.claude/rotation-state/events.jsonl"
 last() { tail -1 "$EV" | python3 -c "import json,sys; e=json.load(sys.stdin); print($1)"; }
 expect_has "open: bundle.open" "$(bs open b1 make x appear)" "rc=0"
 echo "bundle page" > "$B/bundle.md"
+out=$(bs accept b1)
+expect_has "accept: a page naming no rounds is not accepted" "$out" "does not say how many rounds it plans"
+expect_has "accept: and exits 1" "$out" "not accepted rc=1"
+printf 'bundle page\n\n| round | goal |\n|---|---|\n| r1 | a |\n| r2 | b |\n' > "$B/bundle.md"
+expect_has "accept: the table's r<n> rows give the rounds" "$(bs accept b1)" "rc=0"
+expect_eq "accept: bundle.rounds from the table" "$(last "e['bundle']['rounds']")" "2"
+printf 'bundle page\nrounds: 3\n' > "$B/bundle.md"
 bs accept b1 >/dev/null
+expect_eq "accept: a rounds: line gives the rounds" "$(last "e['bundle']['rounds']")" "3"
 SHA=$(shasum -a 256 "$B/bundle.md" | cut -d' ' -f1)
 expect_eq "accept: bundle.accept carries the page's sha256" "$(last "e['bundle']['sha256']")" "$SHA"
 [ -f "$B/bundle.${SHA:0:8}.md" ] && ok "accept: bundle.${SHA:0:8}.md frozen" || bad "accept: frozen bundle page" "$(ls "$B")"
@@ -141,6 +149,7 @@ json=$(run bash "$BIN/state.sh" rotation --json 2>&1)
 expect_eq "state rotation --json: the same data" "$(printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["version"], d["revisions"], d["steps"][0]["state"], len(d["issues"]))')" "${PSHA:0:8} 1 started 1"
 out=$(run bash "$BIN/state.sh" bundle b1 2>&1)
 expect_has "state bundle: state and goal" "$out" "# bundle b1 · lane main · accepted · version ${SHA:0:8}"
+expect_has "state bundle: rounds run of planned" "$out" " · rounds 1/3"
 expect_has "state bundle: its rplans" "$out" "| r1 | ${PSHA:0:8} | final | 1 | r-1-aaaa | started=1 |"
 expect_has "state bundle: the rplan's issue" "$out" "r1: gate log /tmp/g.log"
 
@@ -157,6 +166,11 @@ expect_not "doctor: a current page is not reported" "$doc" "state.stale"
 bs rplan revise b1 1 --basis "x" "another ruling" >/dev/null
 doc=$(run bash "$BIN/doctor.sh" 2>&1)
 expect_has "doctor: a page the events moved past is reported" "$doc" "WARN state.stale $P"
+
+# ── stalled: the bound round ended with no close and no next round plan ──
+printf '{"at":"x","ts":%s,"kind":"rotation.end","rotationId":"r-1-aaaa","head":"x","trigger":"self"}\n' "$(date +%s)" >> "$EV"
+expect_has "state bundle: stalled once its round ended" "$(run bash "$BIN/state.sh" bundle b1 2>&1)" "# bundle b1 · lane main · stalled"
+expect_has "state plan: the stalled bundle with its rounds" "$(run bash "$BIN/state.sh" plan 2>&1)" "| b1 | main | stalled | ${SHA:0:8} | 0 | 1 / 3 |"
 
 # ── close unmet → plan.revise first ───────────────────────────────────
 bs close b1 unmet "x count 0, wanted 1" >/dev/null

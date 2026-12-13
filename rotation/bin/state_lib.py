@@ -161,7 +161,21 @@ def bundle_view(events, b):
     frozen = obj(acc[-1], 'bundle').get('file') if acc else None
     text, why = frozen_text(frozen, obj(acc[-1], 'bundle').get('sha256')) if frozen else (None, None)
     state = ('closed:' + obj(close[-1], 'bundle').get('result')) if close else 'accepted' if acc else 'open'
+    starts = [e for e in events if e.get('kind') == 'rplan.start' and obj(e, 'rplan').get('bundle') == b]
+    run = []
+    for e in starts:
+        if e.get('rotationId') and e['rotationId'] not in run:
+            run.append(e['rotationId'])
+    # stalled: the round the last rplan.start bound has ended, and neither a close nor a new round plan followed it
+    if not close and starts:
+        ended = [e.get('ts') or 0 for e in events if e.get('kind') == 'rotation.end'
+                 and e.get('rotationId') == starts[-1].get('rotationId')]
+        if ended and not any(e.get('kind') == 'rplan.accept' and obj(e, 'rplan').get('bundle') == b
+                             and (e.get('ts') or 0) > max(ended) for e in events):
+            state = 'stalled'
+    planned = obj(acc[-1], 'bundle').get('rounds') if acc else None
     return {'layer': 'bundle', 'bundle': b, 'lane': lane, 'state': state,
+            'roundsPlanned': planned if isinstance(planned, int) else None, 'roundsRun': len(run),
             'goal': obj(opened[0], 'bundle').get('text') if opened else None,
             'version': (obj(acc[-1], 'bundle').get('sha256') or '')[:8] if acc else None, 'revisions': len(revs),
             'plan': text, 'planFile': frozen, 'planProblem': why,
@@ -186,7 +200,8 @@ def plan_view(events):
             ids.append(i)
     return {'layer': 'plan', 'version': (next((obj(e, 'plan').get('sha256') for e in reversed(revs) if obj(e, 'plan').get('sha256')), '') or '')[:8] or None,
             'revisions': len(revs), 'plan': text, 'planFile': frozen, 'planProblem': why,
-            'bundles': [{k: v[k] for k in ('bundle', 'lane', 'state', 'goal', 'version', 'revisions', 'reading')}
+            'bundles': [{k: v[k] for k in ('bundle', 'lane', 'state', 'goal', 'version', 'revisions', 'roundsPlanned',
+                                           'roundsRun', 'reading')}
                         for v in (bundle_view(events, i) for i in ids)],
             'issues': [], 'rulings': [entry(e, obj(e, 'plan').get('text'), obj(e, 'plan').get('basis')) for e in revs]}
 
@@ -215,7 +230,8 @@ def render(v):
                 f"{','.join(s['workers']) or '-'} | {(s['evidence'] or s['note'] or '-').replace('|', '/')} |" for s in v['steps']]
         out += [''] + ([f"- remote {j['kind']} {j['host'] or ''}:{j['log']} {j['status']}" for j in v['remotes']] or ['- no remote job']) + ['']
     elif v['layer'] == 'bundle':
-        out = [f"# bundle {v['bundle']} · lane {v['lane']} · {v['state']} · version {v['version'] or '-'} · revisions {v['revisions']}", '',
+        out = [f"# bundle {v['bundle']} · lane {v['lane']} · {v['state']} · version {v['version'] or '-'} · revisions {v['revisions']}"
+               f" · rounds {v['roundsRun']}/{v['roundsPlanned'] if v['roundsPlanned'] is not None else '-'}", '',
                f"goal: {v['goal'] or '-'}" + (f" · reading at close: {v['reading']}" if v.get('reading') else ''), '']
         out += plan_section(v) + ['## Status', '', '| rplan | version | stage | revisions | rounds | steps |', '|---|---|---|---|---|---|']
         out += [f"| r{r['n']} | {r['version'] or '-'} | {r['stage'] or '-'} | {r['revisions']} | {','.join(str(x) for x in r['rounds']) or '-'} | "
@@ -223,8 +239,10 @@ def render(v):
         out += ['']
     else:
         out = [f"# plan · version {v['version'] or '-'} · revisions {v['revisions']}", '']
-        out += plan_section(v) + ['## Status', '', '| bundle | lane | state | version | revisions |', '|---|---|---|---|---|']
-        out += [f"| {b['bundle']} | {b['lane']} | {b['state']} | {b['version'] or '-'} | {b['revisions']} |" for b in v['bundles']] + ['']
+        out += plan_section(v) + ['## Status', '', '| bundle | lane | state | version | revisions | rounds run / planned |',
+                                  '|---|---|---|---|---|---|']
+        out += [f"| {b['bundle']} | {b['lane']} | {b['state']} | {b['version'] or '-'} | {b['revisions']} | "
+                f"{b['roundsRun']} / {b['roundsPlanned'] if b['roundsPlanned'] is not None else '-'} |" for b in v['bundles']] + ['']
     return '\n'.join(out + log_lines('Issues', v['issues']) + log_lines('Rulings and revisions', v['rulings'])).rstrip('\n') + '\n'
 
 
