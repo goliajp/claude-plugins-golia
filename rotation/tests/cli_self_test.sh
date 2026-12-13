@@ -106,6 +106,9 @@ ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | gr
 ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
 ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
 ok "Codex lean dispatch" "$("$H" agent codex-model lean)" '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
+ok "Codex executor type" "$("$H" agent codex-model executor)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
+ok "Codex designer type" "$("$H" agent codex-model designer)" '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
+ok "Codex collector type" "$("$H" agent codex-model collector)" '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
 "$H" agent codex-model unknown >/dev/null 2>&1
 ok "unknown model role refused" "$?" 2
 
