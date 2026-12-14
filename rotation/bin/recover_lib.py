@@ -42,6 +42,8 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
                              the commands that take the results and record the end (the project knows where each
                              kind leaves its files). Prints nothing for a kind it does not know, and the page then
                              offers recording the end alone. Unset: the same fallback for every kind.
+  ROTATION_GATE_COLLECT_CMD  registered (project.sh): a gate job's first collect command is
+                             `adapter_run.sh gate --collect <sha>`, which writes its gate.end from the project's parser
   ROTATION_WORKER_STALE      seconds (rotation.conf, default 1200): a non-executor agent of this round still registered
                              as running whose transcript has not been written for that long is `dead?` on the page
                              and a WAKE for the watchdog, until a manager.resume of this round records the manager
@@ -94,6 +96,7 @@ ROTATIONS = os.environ['ROTATION_ROTATIONS_LOG']
 PROBE_CMD = os.environ.get('ROTATION_REMOTE_PROBE_CMD', '')
 GREP_CMD = os.environ.get('ROTATION_REMOTE_GREP_CMD', '')
 COLLECT_CMD = os.environ.get('ROTATION_REMOTE_COLLECT_CMD', '')
+GATE_COLLECT_CMD = os.environ.get('ROTATION_GATE_COLLECT_CMD', '')
 WORKER_STALE = int(os.environ.get('ROTATION_WORKER_STALE') or 1200)
 CLOSE_LIMIT = int(os.environ.get('ROTATION_CLOSE_LIMIT_SEC') or 3600)
 
@@ -397,6 +400,9 @@ def collect_commands(job):
         host = f" remote.host={shlex.quote(job['host'])}" if job['host'] else ''
         out = [f"bash {shlex.quote(os.path.join(KERNEL_DIR, 'event.sh'))} remote.end remote.kind={shlex.quote(job['kind'] or '')}"
                f" remote.sha={shlex.quote(job['sha'] or '')} remote.log={shlex.quote(job['log'] or '')}{host} remote.status=ok"]
+    # a gate's counts: the kernel writes its gate.end (and remote.end) from the project's own parser, first
+    if job['kind'] == 'gate' and job['sha'] and GATE_COLLECT_CMD:
+        out.insert(0, f"bash {shlex.quote(os.path.join(KERNEL_DIR, 'adapter_run.sh'))} gate --collect {shlex.quote(job['sha'])}")
     return out
 
 

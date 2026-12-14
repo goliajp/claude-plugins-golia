@@ -34,7 +34,7 @@ A wrap-up command that may outlast the shell's foreground limit goes into a back
 
 ## Where the numbers come from
 
-- Gate numbers come only from the `gate.end` event for the sha the task names: `grep '"kind":"gate.end"' .claude/rotation-state/events.jsonl | tail -1` (or the events file the task names), together with the adapter's exit code. Check that the event's sha is that sha. No `gate.end` for that sha means "gate: no record", whatever the output looked like.
+- Gate numbers come only from the `gate.end` event for the sha the task names: `grep '"kind":"gate.end"' .claude/rotation-state/events.jsonl | tail -1` (or the events file the task names), together with the adapter's exit code. Check that the event's sha is that sha. When there is no `gate.end` for that sha and the gate's remote job has ended (its end marker is in its log: `terminal=seen` on the recover page), first run `bash .claude/rotation/adapter_run.sh gate --collect <sha>`: it starts nothing, and writes the `gate.end` from the project's own parser when the finished log allows it; then read that event as above, with that command's exit code as the adapter exit code. Report "gate: no record" only when it refuses (any exit other than 0 or 1), quoting its refusal line verbatim. No `gate.end` for that sha after that means "gate: no record", whatever the output looked like.
 - Never take a count from reading a log or scrolling output by eye, never add up numbers yourself, never round. Other readings (a sweep line, an axis reading, a stamp's sha) are the verbatim output of the command the task names for them.
 - A command that printed nothing, was cut off or failed is reported exactly so. An empty result is not a zero.
 

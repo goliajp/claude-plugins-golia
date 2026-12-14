@@ -21,6 +21,10 @@
 #   preflight      [-q] ...               line `PREFLIGHT PASS` (`PREFLIGHT FAIL: …` exits 1); event preflight.end
 #   close-segment  <head> <segment> ...   events remote.start remote.end
 #   bench          <sha> [segments] ...   events remote.start remote.end
+#   gate --collect <sha>                  no job is run: the gate.end (and remote.end) of a gate that ended on its
+#                                         runner after the session holding its ssh died, from the project's
+#                                         ROTATION_GATE_COLLECT_CMD (gate_collect.sh; its exit codes are its own:
+#                                         0 F = 0 · 1 F > 0 · 2..10 refused, nothing recorded)
 #
 # A gate gets the gated commit exported clean (gate_export.sh) when rotation.conf sets ROTATION_GATE_EXPORT=1 (off by default until the project's gate command syncs ROTATION_GATE_TREE): the
 # command runs with ROTATION_GATE_TREE (the exported tree, to sync instead of the main tree) and ROTATION_GATE_SHA (the
@@ -36,9 +40,22 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-[ "$#" -ge 1 ] || { echo "usage: adapter_run.sh gate|preflight|close-segment|bench [args...]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "usage: adapter_run.sh gate|preflight|close-segment|bench [args...] | gate --collect <sha>" >&2; exit 2; }
 WHAT=$1
 shift
+# a finished gate whose end was never recorded: collected, not run. The arbiter and the batch check follow a
+# collected gate as they follow a gate that ran; a refusal recorded nothing for them to read
+if [ "$WHAT" = gate ] && [ "${1:-}" = --collect ]; then
+  shift
+  bash "$SCRIPT_DIR/gate_collect.sh" "$@"
+  rc=$?
+  case "$rc" in
+    0|1)
+      [ "$rc" -ne 0 ] || bash "$SCRIPT_DIR/trig_gate.sh" --commits 2>&1 | sed 's/^/batch-check: /' >&2
+      bash "$SCRIPT_DIR/arbiter.sh" --after gate --rc "$rc" --sha "$1" 2>&1 | sed 's/^/arbiter: /' >&2 || true ;;
+  esac
+  exit "$rc"
+fi
 case "$WHAT" in
   gate)          VAR=ROTATION_GATE_CMD;          LINE='[0-9]+ pass / [0-9]+ fail / [0-9]+ skip'; KINDS="remote.start gate.end remote.end" ;;
   preflight)     VAR=ROTATION_PREFLIGHT_CMD;     LINE='^PREFLIGHT PASS';                        KINDS="preflight.end" ;;

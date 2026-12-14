@@ -59,6 +59,7 @@ For every command marked `conf` below, in this order:
 | `manager start` · `spawn` · `resume` · `verify` · `stop` | as `manager_log.sh` | `manager_log.sh <verb>` | — | conf | 0 · 2 usage |
 | `remote run` | `HOST COMMAND FIELD...` | `remote_run.sh` | — | conf | ssh's (255 link died) · 2 usage · 65 no pid line |
 | `run preflight` · `gate` · `close-segment` · `bench` | as the adapter contract | `adapter_run.sh <verb>` | — | conf | the command's · 2 not registered · 64 exit 0 without the record |
+| `run gate --collect` | `SHA` | `adapter_run.sh gate --collect` (`gate_collect.sh`) | — | conf | 0 F = 0 · 1 F > 0 · 2–10 refused, nothing recorded ([configuration.md](configuration.md#the-gate-collect-command)) |
 | `close plan` | `[PREV [HEAD]] [--rid RID] [--explain] [--force]` | `close_plan.sh` | — | conf | 0 · 2 cannot plan |
 | `close fill` | `RID` | `close_verdict_fill.sh` | — | conf | 0 · 2 no verdict |
 | `close carry` | `X HEAD REASON` | `carry_stamp.sh` | — | conf | 0 · 1 refused · 2 usage |
