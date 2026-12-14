@@ -48,15 +48,36 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("sweep: head=
 ```
 
 ```bash
+# gate_parse.sh — sourced by gate.sh and gate_collect.sh: the one reading of a gate log
+gate_counts() { <the project's parser> "$1"; }                                       # prints `<pass> <fail> <skip>`
+```
+
+```bash
 # gate.sh <sha> — run the test suite, put the result on record
 case "${1:-}" in *[!0-9a-f]*|'') echo "usage: gate.sh <sha>" >&2; exit 2;; esac     # --doctor-probe lands here
+. "$(dirname "$0")/gate_parse.sh"
 sha=$1; log="$R/.tmp/gate-$sha.log"; mkdir -p "$(dirname "$log")"
 "$EV" remote.start remote.kind=gate "remote.sha=$sha" "remote.log=$log" 'remote.marker=[0-9]+ pass / [0-9]+ fail / [0-9]+ skip' >/dev/null
-<run the suite>; pass=…; fail=…; skip=…                                              # the project's own
-echo "$pass pass / $fail fail / $skip skip" | tee "$log"
+echo "gate sha=$sha" > "$log"
+<run the suite> >> "$log" 2>&1                                                       # the project's own
+read -r pass fail skip <<<"$(gate_counts "$log")"
+echo "$pass pass / $fail fail / $skip skip" | tee -a "$log"
 "$EV" gate.end "gate=raw:{\"sha\":\"$sha\",\"pass\":$pass,\"fail\":$fail,\"skip\":$skip,\"log\":\"$log\",\"host\":null}" >/dev/null
 "$EV" remote.end remote.kind=gate "remote.sha=$sha" "remote.log=$log" "remote.status=$([ "$fail" -eq 0 ] && echo ok || echo fail)" >/dev/null
 [ "$fail" -eq 0 ]
+```
+
+```bash
+# gate_collect.sh <sha> <remote log> <host or -> <local copy> — the counts of a gate that ended after its session
+# died (ROTATION_GATE_COLLECT_CMD; the kernel checks the end marker and the sha, and writes the events)
+case "${1:-}" in *[!0-9a-f]*|'') echo "usage: gate_collect.sh <sha> <log> <host|-> <copy>" >&2; exit 2;; esac
+[ "$#" -eq 4 ] || exit 2
+. "$(dirname "$0")/gate_parse.sh"
+if [ "$3" = - ]; then cp "$2" "$4"; else scp -q "$3:$2" "$4"; fi || exit 1
+read -r pass fail skip <<<"$(gate_counts "$4")"
+logsha=$(sed -n 's/^gate sha=//p' "$4" | head -1)
+[ -n "$logsha" ] && [ -n "$skip" ] || exit 1
+echo "GATE-COLLECT sha=$logsha pass=$pass fail=$fail skip=$skip"
 ```
 
 ```bash

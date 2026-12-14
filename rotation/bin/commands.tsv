@@ -38,7 +38,7 @@ manager	verify	manager_log.sh	verify	no	env	conf	-	N=pass|fail...	manager.verify
 manager	stop	manager_log.sh	stop	no	env	conf	-	[REASON]	manager.stop
 remote	run	remote_run.sh	-	no	env	conf	remote_run.sh	HOST COMMAND FIELD...	run a job on a runner, its pid registered in remote.start
 run	preflight	adapter_run.sh	preflight	no	env	conf	-	[ARGS]...	the project's pre-flight, held to its contract
-run	gate	adapter_run.sh	gate	no	env	conf	adapter_run.sh	SHA [ARGS]...	the project's gate, held to its contract
+run	gate	adapter_run.sh	gate	no	env	conf	adapter_run.sh	SHA [ARGS]... | --collect SHA	the project's gate, held to its contract (--collect: the gate.end of a gate whose session died)
 run	close-segment	adapter_run.sh	close-segment	no	env	conf	-	HEAD SEGMENT [ARGS]...	one close segment, held to its contract
 run	bench	adapter_run.sh	bench	no	env	conf	-	SHA [SEGMENTS] [ARGS]...	the project's bench, held to its contract
 close	plan	close_plan.sh	-	no	env	conf	close_plan.sh	[PREV [HEAD]] [--rid RID] [--explain] [--force]	plan the close: run or carry per check, the verdict

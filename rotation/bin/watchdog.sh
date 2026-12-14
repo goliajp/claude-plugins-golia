@@ -64,8 +64,9 @@
 #                             MULTI-EXECUTOR; read only when rotation.conf sets ROTATION_DISPATCH_MODE=enforce (in
 #                             observe the deviation is an event and nothing more). The manager reports the line to the
 #                             operator as is and re-arms
-#   CLOSE-OVERDUE  (exit 18)  the round's first close.plan is ROTATION_CLOSE_LIMIT_SEC (rotation.conf, default 3600;
-#                             0 = never) old and the round has not ended; printing the line records close.overdue, so
+#   CLOSE-OVERDUE  (exit 18)  the round's latest close.plan is ROTATION_CLOSE_LIMIT_SEC (rotation.conf, default 3600;
+#                             0 = never) old and the round has not ended, and no gate on a commit past the plan's head
+#                             (a batch landed after a refused trigger) followed it; printing the line records close.overdue, so
 #                             the next one comes another limit later. Checked after WINDOW-OVERDUE, before WAKE. The
 #                             manager reports the line to the operator as is, with what the close waits on, and re-arms
 #   WINDOW-OVERDUE (exit 16)  a window this lane opened (window.sh) is still open --wake seconds after its

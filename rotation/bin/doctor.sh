@@ -21,6 +21,8 @@
 #                 ROTATION_SWEEP_LINE_CMD, ROTATION_GATE_CMD, ROTATION_PREFLIGHT_CMD, ROTATION_CLOSE_SEGMENT_CMD,
 #                 ROTATION_BENCH_CMD
 #   cmd.*         every ROTATION_*_CMD set: a path must be an executable file, a bare word must be on PATH
+#   gate.collect  WARN when ROTATION_GATE_CMD is registered and ROTATION_GATE_COLLECT_CMD is not, or names no file:
+#                 a gate whose session died cannot be collected (gate_collect.sh) and is run again
 #   probe.*       the four heavy commands (gate / pre-flight / close segment / bench) are NOT run; each is
 #                 called with the one argument `--doctor-probe`, which no contract accepts, and must exit 2
 #                 (usage) without doing anything
@@ -152,6 +154,11 @@ for k in $(env | grep -oE '^ROTATION_[A-Z0-9_]*_CMD=' | tr -d = | sort); do
     fail "cmd.$k" "not an executable file or not on PATH: ${v%% *}"
   fi
 done
+
+# a gate that ended on its runner after the session holding its ssh died is collected only through the project's parser
+if [ -n "${ROTATION_GATE_CMD:-}" ] && { [ -z "${ROTATION_GATE_COLLECT_CMD:-}" ] || [ ! -f "${ROTATION_GATE_COLLECT_CMD%% *}" ]; }; then
+  warn gate.collect "ROTATION_GATE_COLLECT_CMD ${ROTATION_GATE_COLLECT_CMD:+($ROTATION_GATE_COLLECT_CMD) }is not a registered file: a gate that ends on its runner after the session holding its ssh died cannot be collected (adapter_run.sh gate --collect <sha>) and is run again · add \`export ROTATION_GATE_COLLECT_CMD=<script>\` to project.sh: \`<cmd> <sha> <remote log> <host or -> <local copy path>\` copies the job's log and prints \`GATE-COLLECT sha=<sha> pass=<n> fail=<n> skip=<n>\` from the gate command's own parse function (docs/configuration.md#the-gate-collect-command)"
+fi
 
 # the heavy commands: only the usage path, never the work
 for k in ROTATION_GATE_CMD ROTATION_PREFLIGHT_CMD ROTATION_CLOSE_SEGMENT_CMD ROTATION_BENCH_CMD; do

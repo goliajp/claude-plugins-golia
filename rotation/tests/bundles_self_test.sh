@@ -8,12 +8,14 @@
 #            expectation, an acceptance with no command, a reference outside the step, a word leaving a decision open,
 #            a header field missing, a base that is no commit; a well-formed plan passes
 #   accept   accepting freezes the file as r<n>.plan.<sha8>.md (and bundle.md as bundle.<sha8>.md) and records its
-#            sha256; a plan failing the check is not accepted
+#            sha256; a plan failing the check is not accepted; a bundle this lane never opened is not accepted, its
+#            round plans neither accepted nor started, and nothing is recorded or frozen
 #   start    rplan.start is refused before acceptance, after a pre acceptance only, and once the file changed after
 #            the final one; it binds the round (rotationId) and carries the version
 #   close    a bundle closed unmet blocks the next bundle.open until a plan.revise
 #   state    the rotation / bundle / plan pages are computed from the events and the frozen files: the accepted text,
-#            the steps of the bound rounds, issues and rulings with their event ids; --json carries the same; a page
+#            the steps of the bound rounds, issues and rulings with their event ids; --json carries the same; the plan
+#            page names each bundle's lane by the log its events are in, from either lane; a page
 #            written with --write and then deleted is written again byte for byte; doctor reports a written page
 #            the events moved past (state.stale), and is silent for a current one
 #
@@ -89,6 +91,22 @@ expect_has "check: no step section" "$(chk "$(good_plan | sed '/^## step/,$d')")
 bs() { run bash "$BIN/bundle.sh" "$@" 2>&1 | tr '\n' ' '; echo "rc=${PIPESTATUS[0]}"; }
 EV="$REPO/.claude/rotation-state/events.jsonl"
 last() { tail -1 "$EV" | python3 -c "import json,sys; e=json.load(sys.stdin); print($1)"; }
+# a bundle with a page and a round plan but no bundle.open: nothing about it is accepted or started
+B0="$REPO/.claude/bundles/main/b0"; mkdir -p "$B0" "$(dirname "$EV")"; touch "$EV"
+printf 'bundle page\nrounds: 1\n' > "$B0/bundle.md"
+good_plan | sed 's/^# r1 of b1/# r1 of b0/' > "$B0/r1.plan.md"
+n0=$(grep -c . "$EV")
+out=$(bs accept b0)
+expect_has "never opened: bundle accept is refused, naming bundle open" "$out" "bundle 'b0' was never opened in lane main: bundle.sh open b0"
+expect_has "…exit 2" "$out" "rc=2"
+out=$(bs rplan accept b0 1)
+expect_has "never opened: rplan accept is refused the same way" "$out" "bundle 'b0' was never opened in lane main"
+expect_has "…exit 2" "$out" "rc=2"
+out=$(bs rplan start b0 1)
+expect_has "never opened: rplan start is refused the same way" "$out" "bundle 'b0' was never opened in lane main"
+expect_has "…exit 2" "$out" "rc=2"
+expect_eq "never opened: nothing recorded" "$(grep -c . "$EV")" "$n0"
+expect_eq "never opened: nothing frozen" "$(ls "$B0")" "$(printf 'bundle.md\nr1.plan.md')"
 expect_has "open: bundle.open" "$(bs open b1 make x appear)" "rc=0"
 echo "bundle page" > "$B/bundle.md"
 out=$(bs accept b1)
@@ -240,6 +258,11 @@ mkdir -p "$REPO/.claude/rotation-lanes/biz" "$REPO/.claude/rotation-state/lanes/
 lrun() { ROTATION_LANE=biz ROTATION_BASE_BRANCH=lane/biz run "$@"; }
 lbs() { lrun bash "$BIN/bundle.sh" "$@" 2>&1 | tr '\n' ' '; echo "rc=${PIPESTATUS[0]}"; }
 lbs open b9 lane work >/dev/null
+# a bundle the first lane opened is not the lane's to accept: its page under the lane is refused
+mkdir -p "$REPO/.claude/bundles/biz/b1"; printf 'bundle page\nrounds: 1\n' > "$REPO/.claude/bundles/biz/b1/bundle.md"
+out=$(lbs accept b1)
+expect_has "never opened in this lane: bundle accept in biz of a bundle the first lane opened is refused" "$out" "bundle 'b1' was never opened in lane biz"
+expect_has "…exit 2" "$out" "rc=2"
 B9="$REPO/.claude/bundles/biz/b9"; mkdir -p "$B9"
 good_plan | sed -e 's/^# r1 of b1/# r1 of b9/' -e 's#`src/a.rs`#`src/l.rs`#' -e 's#src/a.rs:3#src/l.rs:1#' > "$B9/r1.plan.md"
 out=$(lbs rplan accept b9 1)
@@ -258,6 +281,17 @@ expect_has "…then the first lane starts one (its events carry no lane)" "$(bs 
 echo "- note: biz edited after its start" >> "$B9/r1.plan.md"
 doc=$(lrun bash "$BIN/doctor.sh" 2>&1)
 expect_has "S-3: biz's doctor reports biz's own changed round plan, not the first lane's" "$doc" "WARN rplan.drift $B9/r1.plan.md changed since rplan.start"
+
+# ── state plan: a bundle's lane is the lane whose log holds its events ──
+# b8: accepted in biz before accept needed a bundle.open (an older kernel), so no event of it names a lane in its body
+printf '{"at":"x","ts":%s,"id":"%s-0000b8b8","kind":"bundle.accept","rotationId":"r-b","head":"x","lane":"biz","bundle":{"id":"b8","sha256":"%s","rounds":1}}\n' \
+  "$(date +%s)" "$(date +%s)" "$SHA" >> "$REPO/.claude/rotation-state/lanes/biz/events.jsonl"
+for who in main biz; do
+  if [ "$who" = main ]; then out=$(run bash "$BIN/state.sh" plan 2>&1); else out=$(lrun bash "$BIN/state.sh" plan 2>&1); fi
+  expect_has "state plan from $who: the first lane's bundle in lane main" "$out" "| b1 | main |"
+  expect_has "state plan from $who: the bundle biz opened in lane biz" "$out" "| b9 | biz |"
+  expect_has "state plan from $who: the bundle biz accepted with no bundle.open in lane biz" "$out" "| b8 | biz | accepted |"
+done
 
 echo "bundles_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

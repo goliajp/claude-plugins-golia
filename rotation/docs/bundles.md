@@ -20,12 +20,12 @@ progress to a plan, and a plan not finished in one round is bound again in the n
 | command | event | notes |
 |---|---|---|
 | `bundle open B GOAL…` | `bundle.open` | refused after a `bundle.close … unmet` that no `plan revise` followed |
-| `bundle accept B` | `bundle.accept` | freezes `bundle.md` as `bundle.<sha8>.md` and records the rounds it plans (`bundle.rounds`): a line `rounds: <n>`, else the highest `r<n>` of its `\| r<n> \|` table rows. A page that says neither is not accepted (exit 1) |
+| `bundle accept B` | `bundle.accept` | refused (exit 2, nothing recorded) unless this lane's log holds the bundle's `bundle.open`: a bundle is accepted and run in the lane that opened it; freezes `bundle.md` as `bundle.<sha8>.md` and records the rounds it plans (`bundle.rounds`): a line `rounds: <n>`, else the highest `r<n>` of its `\| r<n> \|` table rows. A page that says neither is not accepted (exit 1) |
 | `bundle revise B --basis WHY TEXT…` | `bundle.revise` | |
 | `bundle close B met\|unmet READING…` | `bundle.close` | |
 | `rplan check B N [--base SHA]` | — | the mechanical check, below |
-| `rplan accept B N [--pre]` | `rplan.accept` | runs the check (pre: at the plan's `base`; final: at HEAD), then freezes `r<n>.plan.<sha8>.md` |
-| `rplan start B N` | `rplan.start` | refused unless the file's sha256 equals the last acceptance and that one is final |
+| `rplan accept B N [--pre]` | `rplan.accept` | refused like `bundle accept` for a bundle this lane never opened; runs the check (pre: at the plan's `base`; final: at HEAD), then freezes `r<n>.plan.<sha8>.md` |
+| `rplan start B N` | `rplan.start` | refused for a bundle this lane never opened, and unless the file's sha256 equals the last acceptance and that one is final |
 | `rplan revise B N --basis WHY TEXT…` | `rplan.revise` | moving unfinished steps to the next plan or round is such a revision |
 | `plan revise --basis WHY TEXT…` | `plan.revise` | freezes `plan.md` when it exists |
 | `account switch TEXT…` | `account.switch` | |
@@ -92,7 +92,7 @@ event.
 
 A bundle page's header and the plan page's table give the rounds run (distinct rounds an `rplan.start` bound) of the rounds planned. A bundle with no close whose last bound round has ended (`rotation.end`), and no `rplan.accept` since, is `stalled`: it is neither finished nor waiting for a round plan anyone wrote.
 
-A page is written under the lane its bundle was opened in, whichever lane runs `hardev state … --write`. A frozen file whose sha256 no longer matches its acceptance is not printed; the page says it changed. A step's state is the one `step.sh list` shows; a step whose last try failed and is not final reads `started (last try failed)`.
+A bundle's lane (the `lane` column of the plan page, and where its pages are written, whichever lane runs `hardev state … --write`) is the lane whose events log holds its `bundle.open`, or, for a bundle accepted before acceptance needed one, its first `bundle.*` event; never the lane that runs the page. A frozen file whose sha256 no longer matches its acceptance is not printed; the page says it changed. A step's state is the one `step.sh list` shows; a step whose last try failed and is not final reads `started (last try failed)`.
 
 A round that lands no commit closes when its bound round plan is complete ([gates.md](gates.md#trig-111--may-this-round-close)).
 

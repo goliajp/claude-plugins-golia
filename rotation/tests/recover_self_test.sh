@@ -1149,7 +1149,7 @@ expect_eq "window: the closed window wrote nothing more" "$(grep -c '"kind":"win
 run "$BIN/event.sh" window.open window.name=x >/dev/null 2>&1; expect_eq "event.sh: window.open without window.until is refused" "$?" "2"
 run "$BIN/event.sh" executor.waiting waiting.window=bench >/dev/null; expect_eq "event.sh: executor.waiting with waiting.window alone is accepted" "$?" "0"
 
-# ── CLOSE-OVERDUE: the close has a limit (ROTATION_CLOSE_LIMIT_SEC, default 3600) from its first close.plan ──
+# ── CLOSE-OVERDUE: the close has a limit (ROTATION_CLOSE_LIMIT_SEC, default 3600) from its latest close.plan ──
 ROT_SAVED=$(cat "$ROT")
 export ROTATION_NOW="$NOW"
 printf '{"rotationId":"r-test","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$((NOW - 9000))" "$C0" > "$ROT"
@@ -1184,6 +1184,33 @@ expect_eq "ROTATION_CLOSE_LIMIT_SEC=0: never CLOSE-OVERDUE" "$rc" "0"
 printf 'ROTATION_CONF_KERNEL=2\nROTATION_CLOSE_LIMIT_SEC=5000\n' > "$TMP/close-long.conf"
 CONF="$TMP/close-long.conf" watch >/dev/null; rc=$?
 expect_eq "ROTATION_CLOSE_LIMIT_SEC=5000: 4000 s is within it" "$rc" "0"
+# the trigger refused the close and the round landed another batch: a gate past the planned head voids that close
+# until the round plans it again, and the clock runs from the latest close.plan
+CP=$(g rev-parse --short HEAD~1); CN=$(g rev-parse --short HEAD)
+close_round
+ev 5000 close.plan "\"head\":\"$CP\",\"plan\":{\"rid\":\"r-test\"}"
+ev 4900 trigger.result '"trig":{"result":"fail","failed":["TRIG-1"]}'
+ev 4000 remote.start "\"remote\":{\"kind\":\"gate\",\"sha\":\"$CN\",\"log\":\"$TMP/batch-gate.log\"}"
+ev 100 close.result '"result":{"rid":"r-test","red":0,"amber":0}'
+watch >/dev/null; expect_eq "a gate past the planned head after close.plan: no CLOSE-OVERDUE though the plan is 5000 s old" "$?" "0"
+ev 3900 gate.end "\"gate\":{\"sha\":\"$CN\",\"pass\":1,\"fail\":0,\"skip\":0,\"log\":\"$TMP/batch-gate.log\"}"
+ev 3900 remote.end "\"remote\":{\"log\":\"$TMP/batch-gate.log\",\"status\":\"ok\"}"
+ev 50 executor.note '"note":{"text":"the batch gated, closing again"}'
+watch >/dev/null; expect_eq "…and after that gate's end: still none until the next close.plan" "$?" "0"
+ev 3800 close.plan "\"head\":\"$CN\",\"plan\":{\"rid\":\"r-test\"}"
+out=$(watch); rc=$?
+expect_eq "the close planned again past the limit: CLOSE-OVERDUE (18)" "$rc" "18"
+expect_has "…counted from the latest close.plan" "$out" "CLOSE-OVERDUE rid=r-test close.plan at $(date -u -r $((NOW - 3800)) +%Y-%m-%dT%H:%M:%SZ), open 63 min (limit 60 min), report 1,"
+close_round
+ev 5000 close.plan "\"head\":\"$CP\",\"plan\":{\"rid\":\"r-test\"}"
+ev 1000 close.plan "\"head\":\"$CP\",\"plan\":{\"rid\":\"r-test\"}"
+ev 100 close.result '"result":{"rid":"r-test","red":1,"amber":0}'
+watch >/dev/null; expect_eq "a close planned again 1000 s ago after one 5000 s ago: no CLOSE-OVERDUE" "$?" "0"
+close_round
+ev 4000 close.plan "\"head\":\"$CN\",\"plan\":{\"rid\":\"r-test\"}"
+ev 3000 remote.start "\"remote\":{\"kind\":\"gate\",\"sha\":\"$CP\",\"log\":\"$TMP/bisect-gate.log\"}"
+ev 100 close.result '"result":{"rid":"r-test","red":1,"amber":0}'
+watch >/dev/null; expect_eq "a gate of an earlier commit after close.plan (a bisect) does not stop the clock: CLOSE-OVERDUE" "$?" "18"
 printf '%s\n' "$ROT_SAVED" > "$ROT"
 unset ROTATION_NOW
 
