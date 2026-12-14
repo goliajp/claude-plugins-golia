@@ -16,7 +16,15 @@
 #   rerun         two runs of one sha: the collect reads the most recent run, single and multi-platform, with the
 #                 platform rows recorded before or after the summary row
 #   refused       a platform whose log lacks the end marker: exit 9 naming the platform, nothing appended
-#   event         event.sh refuses a remote.lost whose reason is neither ssh-255 nor no-marker
+#   platforms     the summary row's remote.platforms: a listed platform that never registered → the adapter names
+#                 it and records no remote.lost for it, the collect refuses (11) with no gate.end; none registered
+#                 → no remote.lost for the summary row, refused (11); platform rows and no list → refused (11);
+#                 list a,b and rows a,b,c → c is collected and summed too, and its missing marker refuses (9)
+#   reap          a session-mode close does not end a lost job's pid (SPARE line, recover lists it, no end-it
+#                 hint); remote.abandon (only of a lost job, with a reason) lets the next close end it, also for
+#                 a job lost in an earlier round; the kills are observed through a recording ssh, never run
+#   event         event.sh refuses a remote.lost whose reason is neither ssh-255 nor no-marker, and a
+#                 remote.platforms that is empty or not names; a comma-separated one is written as a list
 #
 # exit: 0 every case passed · 1 otherwise
 
@@ -132,7 +140,7 @@ expect_not "recover: the collected job is no longer open" "$(page)" "^  kind=gat
 
 # ── ssh drop, three platforms; one ended before the drop ───────────────
 multi() {  # [exit]: the summary row and three platform rows; mac's own wait recorded its end
-  play 'ev remote.start remote.kind=gate "remote.sha=$1" remote.log=gate-summary.log "remote.marker=^ALL DONE"' \
+  play 'ev remote.start remote.kind=gate "remote.sha=$1" remote.log=gate-summary.log "remote.marker=^ALL DONE" remote.platforms=list:mac,linux,vision' \
     "ev remote.start remote.kind=gate-mac \"remote.sha=\$1\" remote.log=/logs/mac-\$1.log \"remote.marker=^DONE gate\" remote.host=r1 remote.pid=int:11" \
     "ev remote.start remote.kind=gate-linux \"remote.sha=\$1\" remote.log=/logs/linux-\$1.log \"remote.marker=^DONE gate\" remote.host=r2 remote.pid=int:22" \
     "ev remote.start remote.kind=gate-vision \"remote.sha=\$1\" remote.log=/logs/vision-\$1.log \"remote.marker=^DONE gate\" remote.host=r3 remote.pid=int:33" \
@@ -246,7 +254,7 @@ expect_eq "rerun: its log" "$(since "$n0" gate.end 'e["gate"]["log"]')" "/logs/r
 # multi-platform rerun: run one's platforms are not mixed into run two's
 R=$C8
 multi; gate "$R" >/dev/null 2>&1
-play 'ev remote.start remote.kind=gate "remote.sha=$1" remote.log=gate-summary.log "remote.marker=^ALL DONE"' \
+play 'ev remote.start remote.kind=gate "remote.sha=$1" remote.log=gate-summary.log "remote.marker=^ALL DONE" remote.platforms=mac,linux' \
   'ev remote.start remote.kind=gate-mac "remote.sha=$1" remote.log=/logs/mac2.log "remote.marker=^DONE gate" remote.host=r1' \
   'ev remote.start remote.kind=gate-linux "remote.sha=$1" remote.log=/logs/linux2.log "remote.marker=^DONE gate" remote.host=r2' \
   'exit 255'
@@ -268,7 +276,7 @@ expect_eq "multi rerun: linux's remote.end is fail" "$(since "$n0" remote.end '(
 R=$C9
 for t in a b; do
   play "ev remote.start remote.kind=gate-mac \"remote.sha=\$1\" remote.log=/logs/pre-$t.log \"remote.marker=^DONE gate\" remote.host=r1" \
-    'ev remote.start remote.kind=gate "remote.sha=$1" remote.log=gate-summary.log "remote.marker=^ALL DONE"' 'exit 255'
+    'ev remote.start remote.kind=gate "remote.sha=$1" remote.log=gate-summary.log "remote.marker=^ALL DONE" remote.platforms=list:mac' 'exit 255'
   gate "$R" >/dev/null 2>&1
 done
 runner_log r1 /logs/pre-a.log "$R" "1 pass / 5 fail / 0 skip"
@@ -276,12 +284,169 @@ runner_log r1 /logs/pre-b.log "$R" "2 pass / 0 fail / 0 skip"
 out=$(collect "$R" 2>/dev/null); rc=$?
 expect_eq "platform rows first: the most recent run's" "$rc $out" "0 2 pass / 0 fail / 0 skip"
 
+# ── the expected platforms on the summary row ───────────────────────────
+for i in 1 2 3 4 5 6; do echo "p$i" > "$M/a.txt"; g commit -q -am "feat: p$i"; eval "P$i=\$(g rev-parse HEAD)"; done
+summary() { echo "ev remote.start remote.kind=gate \"remote.sha=\$1\" remote.log=gate-summary.log \"remote.marker=^ALL DONE\"${1:+ remote.platforms=list:$1}"; }
+prow() { echo "ev remote.start remote.kind=gate-$1 \"remote.sha=\$1\" remote.log=/logs/$1-\$1.log \"remote.marker=^DONE gate\" remote.host=$2"; }
+
+# listed vision never registered (the session dropped before its row): named, no remote.lost for it, refused
+R=$P1
+play "$(summary mac,linux,vision)" "$(prow mac r1)" "$(prow linux r2)" 'exit 255'
+n0=$(lines)
+out=$(gate "$R" 2>&1); rc=$?
+expect_eq "never registered: exit 255" "$rc" 255
+expect_eq "never registered: remote.lost only for the two rows on record" \
+  "$(since "$n0" remote.lost 'e["remote"]["platform"]' | tr '\n' ' ')" "mac linux "
+expect_has "never registered: the adapter names the platform that never registered" "$out" \
+  "^adapter_run: gate exited 255: platform\(s\) vision listed on the summary row \(remote.platforms\) recorded no remote.start: the job never registered"
+runner_log r1 "/logs/mac-$R.log" "$R" "3 pass / 0 fail / 0 skip"
+runner_log r2 "/logs/linux-$R.log" "$R" "4 pass / 0 fail / 0 skip"
+: > "$CALLS"
+n0=$(lines)
+out=$(collect "$R" 2>&1); rc=$?
+expect_eq "never registered: collect refuses (11)" "$rc" 11
+expect_has "never registered: the refusal names the missing platform" "$out" \
+  "^gate --collect: the summary remote.start of $R .* expects platforms mac,linux,vision; vision recorded no remote.start in the most recent run \(present: linux,mac\)"
+expect_eq "never registered: no gate.end, nothing appended" "$(lines)" "$n0"
+expect_eq "never registered: the collect command was not called" "$(grep -c . "$CALLS")" 0
+
+# a list and no platform row at all: the summary row is no runner job, and the run is refused
+R=$P2
+play "$(summary mac,linux)" 'exit 255'
+n0=$(lines)
+out=$(gate "$R" 2>&1); rc=$?
+expect_eq "none registered: no remote.lost for the summary row" "$(count "$n0" remote.lost)" 0
+expect_has "none registered: both named" "$out" "platform\(s\) mac,linux listed on the summary row"
+n0=$(lines)
+out=$(collect "$R" 2>&1); rc=$?
+expect_eq "none registered: collect refuses (11)" "$rc" 11
+expect_eq "none registered: nothing appended" "$(lines)" "$n0"
+
+# platform rows and no list: refused, the message says to record the list
+R=$P3
+play "$(summary)" "$(prow mac r1)" "$(prow linux r2)" 'exit 255'
+gate "$R" >/dev/null 2>&1
+runner_log r1 "/logs/mac-$R.log" "$R" "3 pass / 0 fail / 0 skip"
+runner_log r2 "/logs/linux-$R.log" "$R" "4 pass / 0 fail / 0 skip"
+n0=$(lines)
+out=$(collect "$R" 2>&1); rc=$?
+expect_eq "no list: collect refuses (11)" "$rc" 11
+expect_has "no list: the refusal asks for remote.platforms on the summary row" "$out" \
+  "^gate --collect: the run of $R has platform rows \(gate-linux,gate-mac\) but its summary remote.start .* carries no remote.platforms.*remote.platforms=list:<platform>,<platform>"
+expect_eq "no list: nothing appended" "$(lines)" "$n0"
+
+# list a,b and rows a,b,c: the conditional platform is collected and summed too
+R=$P4
+play "$(summary mac,linux)" "$(prow mac r1)" "$(prow linux r2)" "$(prow vision r3)" 'exit 255'
+gate "$R" >/dev/null 2>&1
+runner_log r1 "/logs/mac-$R.log" "$R" "3 pass / 0 fail / 0 skip"
+runner_log r2 "/logs/linux-$R.log" "$R" "4 pass / 0 fail / 1 skip"
+runner_log r3 "/logs/vision-$R.log" "$R" "5 pass / 0 fail / 0 skip"
+n0=$(lines)
+out=$(collect "$R" 2>/dev/null); rc=$?
+expect_eq "conditional platform: collected with its counts" "$rc $out" "0 12 pass / 0 fail / 1 skip"
+expect_eq "conditional platform: in gate.platforms" "$(since "$n0" gate.end '[p["platform"] for p in e["gate"]["platforms"]]')" "['mac', 'linux', 'vision']"
+# …and like any platform its end marker is required
+R=$P5
+play "$(summary mac,linux)" "$(prow mac r1)" "$(prow linux r2)" "$(prow vision r3)" 'exit 255'
+gate "$R" >/dev/null 2>&1
+runner_log r1 "/logs/mac-$R.log" "$R" "3 pass / 0 fail / 0 skip"
+runner_log r2 "/logs/linux-$R.log" "$R" "4 pass / 0 fail / 0 skip"
+printf 'gate sha=%s\n5 pass / 0 fail / 0 skip\n' "$R" > "$RUNNER/r3/logs/vision-$R.log"
+n0=$(lines)
+out=$(collect "$R" 2>&1); rc=$?
+expect_eq "conditional platform without its marker: refused (9)" "$rc" 9
+expect_has "conditional platform without its marker: named" "$out" "^gate --collect: vision: the end marker"
+expect_eq "conditional platform without its marker: nothing appended" "$(lines)" "$n0"
+
+# a single-platform run with no list is collected as before
+R=$P6
+play "ev remote.start remote.kind=gate \"remote.sha=\$1\" remote.log=/logs/one.log \"remote.marker=^DONE gate\" remote.host=r1" 'exit 255'
+gate "$R" >/dev/null 2>&1
+runner_log r1 /logs/one.log "$R" "2 pass / 0 fail / 0 skip"
+out=$(collect "$R" 2>/dev/null); rc=$?
+expect_eq "single platform, no list: collected as before" "$rc $out" "0 2 pass / 0 fail / 0 skip"
+
+# ── the close spares a lost job until it is collected or given up ───────
+# the runner is a recording ssh: the reaper's command for a pid is observed, never run
+mkdir -p "$TMP/fakebin"
+cat > "$TMP/fakebin/ssh" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$SSH_CALLS"
+echo "ended pid (recorded)"
+EOF
+chmod +x "$TMP/fakebin/ssh"
+ln -s /bin/bash "$TMP/claude-sim"
+SSH_CALLS="$TMP/ssh.calls"
+START='Mon Jan  1 00:00:00 2001'
+reap() {  # reap <rotationId>: a session-mode close of that round, under a fake session process
+  : > "$SSH_CALLS"
+  "$TMP/claude-sim" -c 'PATH="$1:$PATH" SSH_CALLS="$2" ROTATION_STATE_DIR="$3" ROTATION_EVENTS_LOG="$4" ROTATION_REAP_ROTATION_ID="$5" bash "$6/kill_stray_shells.sh"' \
+    reap "$TMP/fakebin" "$SSH_CALLS" "$STATE" "$EV" "$1" "$BIN" 2>&1
+}
+killed() { grep -c -- "-p $1)" "$SSH_CALLS" 2>/dev/null || true; }  # the command reads the pid's start time first
+ev remote.start remote.kind=gate-linux "remote.sha=$C9" remote.log=/logs/reap-a.log "remote.marker=^DONE gate" remote.host=r2 remote.pid=int:777001 "remote.pidStart=$START"
+ev remote.start remote.kind=gate-mac "remote.sha=$C9" remote.log=/logs/reap-b.log "remote.marker=^DONE gate" remote.host=r1 remote.pid=int:777002 "remote.pidStart=$START"
+ev remote.lost remote.kind=gate-linux "remote.sha=$C9" remote.log=/logs/reap-a.log remote.reason=ssh-255
+out=$(reap r-1)
+expect_eq "reap: the lost job's pid is not ended" "$(killed 777001)" 0
+expect_has "reap: a SPARE line names it and how it leaves that state" "$out" \
+  "^SPARE pid 777001 on r2: gate-linux $C9 log /logs/reap-a.log is lost \(remote.lost ssh-255 .*remote.abandon remote.log=/logs/reap-a.log"
+expect_eq "reap: an open job that is not lost is ended as before" "$(killed 777002)" 1
+out=$(kenv bash "$BIN/recover.sh" --no-probe 2>&1)
+expect_has "recover: the spared job is still listed, collectable" "$out" "log=/logs/reap-a.log host=r2 .* end unknown, collectable"
+expect_not "recover: no end-it command for the lost job" "$(printf '%s\n' "$out" | grep -A4 'log=/logs/reap-a.log')" "end it"
+
+# remote.abandon: only a lost job, with a reason
+n0=$(lines)
+out=$(kenv bash "$BIN/event.sh" remote.abandon remote.log=/logs/reap-b.log remote.reason=x 2>&1); rc=$?
+expect_eq "abandon: a job that is not lost is refused (2)" "$rc" 2
+expect_has "abandon: the refusal says why" "$out" "/logs/reap-b.log is not a lost job .*no remote.lost: the close ends it as it is"
+out=$(kenv bash "$BIN/event.sh" remote.abandon remote.log=/logs/reap-a.log 2>&1); rc=$?
+expect_eq "abandon: without a reason is refused (2)" "$rc" 2
+out=$(kenv bash "$BIN/event.sh" remote.abandon remote.log=/logs/s1.log remote.reason=x 2>&1); rc=$?
+expect_eq "abandon: a lost job already collected is refused (2)" "$rc:$(printf '%s' "$out" | grep -c 'its end is recorded')" "2:1"
+expect_eq "abandon: nothing appended by the refusals" "$(lines)" "$n0"
+
+ev remote.abandon remote.log=/logs/reap-a.log "remote.reason=the runner was reimaged"
+expect_eq "abandon: recorded" "$(count "$n0" remote.abandon)" 1
+out=$(kenv bash "$BIN/recover.sh" --no-probe 2>&1)
+expect_has "recover: the given-up job is listed until the close ends it" "$out" "log=/logs/reap-a.log .* lost, given up \(remote.abandon .*: the runner was reimaged\): the next close ends its registered pid"
+out=$(reap r-1)
+expect_eq "reap after the abandon: the pid is ended" "$(killed 777001)" 1
+expect_not "reap after the abandon: no SPARE line for it" "$out" "^SPARE pid 777001 "
+
+# a job lost in one round and given up in the next: that next round's close ends it
+ev remote.start remote.kind=gate-vision "remote.sha=$C9" remote.log=/logs/reap-c.log "remote.marker=^DONE gate" remote.host=r3 remote.pid=int:777003 "remote.pidStart=$START"
+ev remote.lost remote.kind=gate-vision "remote.sha=$C9" remote.log=/logs/reap-c.log remote.reason=no-marker
+reap r-1 >/dev/null
+expect_eq "reap: lost in r-1, spared at its close" "$(killed 777003)" 0
+printf '{"rotationId":"r-2","at":"x","ts":2,"project":"proj","trigger":"self","prevHead":"%s"}\n' "$C0" >> "$STATE/rotations.jsonl"
+reap r-2 >/dev/null
+expect_eq "reap: r-2's close leaves r-1's lost job alone" "$(killed 777003)" 0
+ev remote.abandon remote.log=/logs/reap-c.log remote.reason=gone
+expect_eq "abandon: recorded in r-2" "$(since "$(( $(lines) - 1 ))" remote.abandon 'e["rotationId"]')" "r-2"
+reap r-2 >/dev/null
+expect_eq "reap: the close of the round that gave it up ends it" "$(killed 777003)" 1
+# a collected job (gate.end) is ended by its end, and gets no command at all
+reap r-1 >/dev/null
+expect_eq "reap: the collected single-platform job is not touched" "$(grep -c 4242 "$SSH_CALLS")" 0
+
 # ── the event itself ────────────────────────────────────────────────────
 n0=$(lines)
 out=$(kenv bash "$BIN/event.sh" remote.lost remote.kind=gate remote.log=/logs/z.log remote.reason=timeout 2>&1); rc=$?
 expect_eq "event: remote.lost with another reason is refused (2)" "$rc" 2
 expect_has "event: the refusal names the two reasons" "$out" 'remote.reason=ssh-255 or remote.reason=no-marker'
 expect_eq "event: nothing appended" "$(lines)" "$n0"
+
+for bad in 'remote.platforms=' 'remote.platforms=list:' 'remote.platforms=list:mac,a b' 'remote.platforms=int:3'; do
+  out=$(kenv bash "$BIN/event.sh" remote.start remote.kind=gate remote.log=/logs/z.log "$bad" 2>&1); rc=$?
+  expect_eq "event: remote.start with $bad is refused (2)" "$rc" 2
+done
+expect_has "event: the refusal says what remote.platforms is" "$out" 'remote.platforms= is a non-empty list of platform names'
+expect_eq "event: nothing appended for the bad lists" "$(lines)" "$n0"
+ev remote.start remote.kind=gate remote.log=/logs/z.log remote.platforms=mac,linux
+expect_eq "event: a comma-separated remote.platforms is written as a list" "$(since "$n0" remote.start 'e["remote"]["platforms"]')" "['mac', 'linux']"
 
 echo "remote_lost_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

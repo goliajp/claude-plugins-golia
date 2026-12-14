@@ -384,7 +384,8 @@ def open_remotes(events, probe):
     """remote.start rows with no later remote.end (or gate.end) for the same log; a job whose marker is already in
     its log carries the commands that collect it (`collect`). a remote.lost (the adapter did not obtain the job's
     end) does not end it: the job is marked `lost`, its end unknown, and a gate job offers `gate --collect` unless its
-    marker is known to be missing (the collect checks the marker itself)"""
+    marker is known to be missing (the collect checks the marker itself); no `end it` command is offered for it until
+    a remote.abandon gives it up (`abandoned`), when the next close ends its pid"""
     opened = []
     for e in events:
         k = e.get('kind')
@@ -393,6 +394,12 @@ def open_remotes(events, probe):
             for o in opened:
                 if o['log'] == r.get('log'):
                     o['lost'] = {'reason': r.get('reason'), 'at': iso(e.get('ts'))}
+                    o.pop('abandoned', None)
+        elif k == 'remote.abandon':
+            r = e.get('remote') or {}
+            for o in opened:
+                if o.get('lost') and (o['log'] == r['log'] if r.get('log') else (o['kind'], o['sha']) == (r.get('kind'), r.get('sha'))):
+                    o['abandoned'] = {'reason': r.get('reason'), 'at': iso(e.get('ts'))}
         elif k == 'remote.start':
             r = e.get('remote') or {}
             opened.append({'kind': r.get('kind'), 'sha': r.get('sha'), 'log': r.get('log'), 'marker': r.get('marker'),
@@ -413,7 +420,9 @@ def open_remotes(events, probe):
             o['collect'] = [gate_collect_line(KERNEL_DIR, o['sha'])]
         o['local'] = launcher_state(o['launcher'])
         o['orphan'] = o['local'] == 'gone'
-        o['cleanup'], o['cleanupNote'] = cleanup_hint(o) if o['orphan'] else (None, None)
+        # a lost job's result is still collectable: no command ends it until it is given up
+        spared = o.get('lost') and not o.get('abandoned')
+        o['cleanup'], o['cleanupNote'] = cleanup_hint(o) if o['orphan'] and not spared else (None, None)
     return opened
 
 
@@ -854,7 +863,7 @@ def decide(scene):
         if w['ahead'] or w['dirty']:
             left.append(f"worktree:{w['name']}(+{len(w['ahead'])}" + (f",dirty={w['dirty']}" if w['dirty'] else '') + ')')
     for r in scene['remotes']:
-        left.append(f"remote:{r['kind']}@{r['sha']}({r['terminal']}" + (',orphan?' if r.get('orphan') else '') + (',lost' if r.get('lost') else '') + ')')
+        left.append(f"remote:{r['kind']}@{r['sha']}({r['terminal']}" + (',orphan?' if r.get('orphan') else '') + (',abandoned' if r.get('abandoned') else ',lost' if r.get('lost') else '') + ')')
     for a in scene['agents']:
         if a is ex:
             continue
@@ -867,7 +876,8 @@ def decide(scene):
 
 def build_scene(probe):
     now = clock()
-    events, records = split_records(read_jsonl(EVENTS))
+    logged = read_jsonl(EVENTS)
+    events, records = split_records(logged)
     rnd = current_round(read_jsonl(ROTATIONS))
     base = base_branch()
     head = git('log', '-1', '--format=%h %s', tip())
@@ -888,7 +898,8 @@ def build_scene(probe):
         'agents': agents, 'executor': executor_of(agents), 'executors': running_executors(agents),
         'session': session_state(executor_of(agents)),
         'foreign': foreign_commits(rnd, agents, events),
-        'remotes': open_remotes(events, probe),
+        # a remote.abandon is a record (the manager's), and it is what moves a lost job on
+        'remotes': open_remotes(logged, probe),
         'remoteEnd': remote_end_state(events, rnd['ts']),
         'waiting': waiting_state(events, probe), 'quota': quota_state(events, now),
         'windows': sorted(window_states(now).values(), key=lambda x: x['name']),
@@ -1000,7 +1011,9 @@ def print_scene(s):
     for o in s['remotes']:
         p(f"  kind={o['kind']} sha={o['sha']} log={o['log']} host={o['host'] or '—'} started={o['startedAt']} terminal={o['terminal']}"
           + (f" · a worker's job ({o['by']}), the executor waits for it" if o['by'] else '')
-          + (f" · end unknown, collectable (remote.lost {o['lost']['reason']} {o['lost']['at']})" if o.get('lost') else ''))
+          + (f" · end unknown, collectable (remote.lost {o['lost']['reason']} {o['lost']['at']})" if o.get('lost') and not o.get('abandoned') else '')
+          + (f" · lost, given up (remote.abandon {o['abandoned']['at']}: {o['abandoned']['reason']}): the next close ends its registered pid"
+             if o.get('abandoned') else ''))
         if o.get('pid') is not None or o['local'] != 'unrecorded':
             p(f"    registered pid={o['pid'] if o.get('pid') is not None else '—'} · local launcher {o['launcher'] or '—'} {o['local']}"
               + (' · orphan?' if o['orphan'] else ''))

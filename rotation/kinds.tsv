@@ -28,6 +28,7 @@ quota.*	executor	yes	-	-
 remote.start	job	yes	remote.kind remote.log	remote_run.sh or the adapter
 remote.end	job	yes	-	remote.log, or remote.kind and remote.sha: event.sh checks
 remote.lost	job	yes	remote.kind remote.log remote.reason	adapter_run.sh gate: a runner job whose end was not obtained (reason ssh-255 | no-marker); does not end the job
+remote.abandon	manager	no	remote.reason	event.sh: the manager gives up a lost job (remote.log, or remote.kind and remote.sha, of a job with a remote.lost); not an end: the next close ends its registered pid
 remote.*	job	yes	-	-
 gate.end	job	yes	-	adapter_run.sh gate
 gate.export	job	yes	export.sha export.tree	adapter_run.sh gate: the clean tree of the gated commit the gate command syncs
