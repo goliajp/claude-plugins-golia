@@ -1148,6 +1148,14 @@ run "$BIN/window.sh" open bench --until tomorrow >/dev/null 2>&1; expect_eq "win
 expect_eq "window: the closed window wrote nothing more" "$(grep -c '"kind":"window\.' "$EV")" "5"
 run "$BIN/event.sh" window.open window.name=x >/dev/null 2>&1; expect_eq "event.sh: window.open without window.until is refused" "$?" "2"
 run "$BIN/event.sh" executor.waiting waiting.window=bench >/dev/null; expect_eq "event.sh: executor.waiting with waiting.window alone is accepted" "$?" "0"
+# a window never opened would read as already closed and wake the manager: refused at record time
+n0=$(grep -c . "$EV")
+out=$(run "$BIN/event.sh" executor.waiting waiting.window=bnech 2>&1); rc=$?
+expect_eq "event.sh: executor.waiting on a window never opened is refused (2)" "$rc" "2"
+expect_has "…the refusal names the window and says to open it first" "$out" "waiting.window=bnech: no window.open of 'bnech' in any lane's events log; a wait on a window never opened would be satisfied at once. Open it first (window.sh open bnech --until"
+expect_eq "…nothing appended" "$(grep -c . "$EV")" "$n0"
+out=$(run "$BIN/event.sh" executor.waiting workers=list:w5 waiting.window=bnech 2>&1); rc=$?
+expect_eq "event.sh: the same with workers named too is refused (2)" "$rc" "2"
 
 # ── CLOSE-OVERDUE: the close has a limit (ROTATION_CLOSE_LIMIT_SEC, default 3600) from its latest close.plan ──
 ROT_SAVED=$(cat "$ROT")
@@ -1271,6 +1279,8 @@ ev 1500 executor.waiting '"waiting":{"window":"bench"}'
 out=$(watch); rc=$?
 expect_eq "a window opened in the first lane's log holds this lane's waiting; overdue there is not this lane's" "$rc" "0"
 expect_has "status reads every lane's log" "$(run "$BIN/window.sh" status bench)" "OPEN name=bench host=mini"
+expect_eq "event.sh: a wait on a window opened only in another lane's log is accepted" \
+  "$(run "$BIN/event.sh" executor.waiting waiting.window=bench >/dev/null 2>&1; echo $?)" "0"
 rm -rf "$REPO/.claude"
 
 # a relative remote.log of a local job is read from the project root, whatever directory the watchdog runs in
