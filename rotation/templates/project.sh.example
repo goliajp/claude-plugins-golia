@@ -57,6 +57,11 @@ export ROTATION_BENCH_CMD="${ROTATION_BENCH_CMD:-$PROJECT_DIR/.dev/rotation/bin/
 # export ROTATION_REMOTE_GREP_CMD="$PROJECT_DIR/.dev/rotation/bin/remote_marker_seen.sh"
 # `<cmd> <kind> <sha> <log> <host> <rotationId>`: prints the commands that collect a finished job's results
 # export ROTATION_REMOTE_COLLECT_CMD="$PROJECT_DIR/.dev/rotation/bin/remote_collect_cmd.sh"
+# a gate that ended on its runner after the session holding its ssh died (adapter_run.sh gate --collect <sha>):
+# `<cmd> <sha> <remote log> <host or -> <local copy path>` copies the job's log to the local path and prints
+# `GATE-COLLECT sha=<the sha the log records> pass=<n> fail=<n> skip=<n>`, exit 0 (any other exit: could not);
+# it must call the same parse function as the gate command. Unset: such a gate is run again (doctor.sh WARNs)
+# export ROTATION_GATE_COLLECT_CMD="$PROJECT_DIR/.dev/rotation/bin/gate_collect.sh"
 
 # ── identity ───────────────────────────────────────────────────────────
 # the branch worktrees are measured against (default: the main tree's current branch)

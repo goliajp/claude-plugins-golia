@@ -76,6 +76,7 @@ Sourced by the kernel with `PROJECT_DIR` set to the git top level; every value i
 | `ROTATION_AXIS_READING_CMD` | no | read-only: renders the axis stamp as one line carrying `ran=` |
 | `ROTATION_AXIS_READING_FRESH_CMD` | no | exit 0 comparator current · 1 stale · 2 unknown |
 | `ROTATION_GATE_CMD` | yes | the gate (contract below) |
+| `ROTATION_GATE_COLLECT_CMD` | no | `<cmd> <sha> <remote log> <host or -> <local copy path>`: copies a gate job's log and prints its counts from the gate command's own parse function ([below](#the-gate-collect-command)); without it a gate whose session died is run again, and `doctor.sh` says so (WARN `gate.collect`) |
 | `ROTATION_PREFLIGHT_CMD` | yes | the pre-flight |
 | `ROTATION_CLOSE_SEGMENT_CMD` | yes | the close segment |
 | `ROTATION_BENCH_CMD` | yes | the bench (or any axis-reading producer) |
@@ -106,6 +107,18 @@ The kernel does not know how a gate, a pre-flight, a close segment or a bench is
 | bench | `<sha> [segment …]` | 0 all segments ran and the stamp is written · 1 a segment failed · 2 usage or comparator not current · 3 runner lost | none required | one `remote.start` / `remote.end` pair per segment (`remote.kind=bench.<segment>`); the axis stamp (`ROTATION_AXIS_STAMP`) written at the end |
 
 The gate's tree: before the gate command starts, `adapter_run.sh gate <sha>` exports `<sha>` clean (`bin/gate_export.sh`: `git archive`; on alt a local clone switched to the sha, its `.alt` removed) into a temporary `<dir>/<the project directory's name>/`, made a git repository whose index holds every exported file, with the main tree's `info/exclude` (git) and each `ROTATION_GATE_ALSO` directory copied from the main tree. The command runs with `ROTATION_GATE_TREE` (that directory) and `ROTATION_GATE_SHA` (the full sha); `gate.export` (`export{sha,tree,files,also}`) is recorded before it starts, and the directory is removed when it ends. A gate command syncs `ROTATION_GATE_TREE` to its runner (`cd "$ROTATION_GATE_TREE" && remote-sync …`, the same `--also` paths as before), never the main tree: an edit or a cherry-pick in the main tree during a 50-minute gate cannot change what it tests, and the tree no longer has to be clean or at the sha when the gate starts. A sha that names no commit exits 2 and an export that fails exits 1, without running the command. All of this happens only with `ROTATION_GATE_EXPORT=1`.
+
+### The gate collect command
+
+A gate command holds an ssh to its runner, reads the counts from it and writes `gate.end`. When the local session dies mid-gate, the suite may still finish on the runner and leave a complete log, and no `gate.end` is ever written. `adapter_run.sh gate --collect <sha>` (`bin/gate_collect.sh`) writes it from that log, without running anything:
+
+- the job is the latest `remote.start` with `remote.kind=gate` whose `remote.sha` matches `<sha>` (full or prefix, either way); its `remote.log`, `remote.marker` and `remote.host` are what the kernel works from
+- the kernel calls `ROTATION_GATE_COLLECT_CMD <registered sha> <remote.log> <remote.host or -> <local copy path>`. The command copies the job's log to the local path and prints one line `GATE-COLLECT sha=<the sha the log records> pass=<n> fail=<n> skip=<n>`, exit 0; any other exit means it could not. **It must call the same parse function the gate command uses for its normal path**, not a second parser: two parsers drift, and a collected gate would then count differently from one that ran. The kernel never reads counts out of the log itself
+- the kernel writes only when the registered end marker (`remote.marker`, as `grep -E`) is in the local copy, the line's sha matches the registered one (full or prefix), and no `gate.end` of that sha exists yet. It then appends `gate.end` (`gate{sha,pass,fail,skip,log,host,via:"collect"}` and `collect{copy,sha256,remoteStart}`: the local copy, its sha256 as the kernel computed it, the id of the `remote.start` collected) and `remote.end` (`remote.status` ok or fail by the fail count, `remote.via=collect`), prints `N pass / F fail / S skip` and exits as a gate does
+- exit: 0 collected, F = 0 · 1 collected, F > 0 · 2 usage · 3 the command not registered or not a file · 4 no `remote.start` of a gate for `<sha>` · 5 it has no `remote.marker` · 6 a `gate.end` of that sha exists · 7 the command exited non-zero · 8 no well-formed `GATE-COLLECT` line · 9 the local copy missing or without the end marker · 10 the log records another sha. On every refusal one line on stderr names the condition, and nothing is appended
+- the copy stays under the lane's state directory (`gate-collect/`) as the evidence the sha256 names
+
+Every reader takes such a `gate.end` like any other: `via` and `collect` only say where it came from. The recovery page offers the command first on the `collect:` lines of an open gate job whose marker is seen, when the command is registered.
 
 Common to all four:
 

@@ -7,6 +7,7 @@
 #   bundle.sh open <bundle> <goal text…>                 bundle.open (refused after an unmet close with no plan revise)
 #   bundle.sh accept <bundle>                            freeze <lane>/<bundle>/bundle.md; bundle.accept with its sha256
 #                                                        and its planned rounds (exit 1 when the page names none)
+#   accept, rplan accept and rplan start are refused (exit 2) for a bundle whose bundle.open is not in this lane's log
 #   bundle.sh revise <bundle> --basis <why> <text…>      bundle.revise
 #   bundle.sh close <bundle> met|unmet <reading…>        bundle.close
 #   bundle.sh rplan check <bundle> <n> [--base <sha>]    the mechanical check of r<n>.plan.md

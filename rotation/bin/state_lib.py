@@ -65,11 +65,12 @@ def steps_of(events, rids):
 
 
 def lane_of(events, b):
-    """the lane a bundle was opened in (bundle.open's bundle.lane), whichever lane asks"""
-    for e in events:
-        if e.get('kind') == 'bundle.open' and obj(e, 'bundle').get('id') == b:
-            return obj(e, 'bundle').get('lane') or e.get('lane') or LANE
-    return LANE
+    """the lane whose log holds the bundle's events (all_events' `_lane`): its bundle.open's, else its first bundle.*
+    event's, whichever lane asks. not the asking lane's: a bundle accepted before accept needed a bundle.open has
+    none, and was shown in the lane of whoever ran the page"""
+    mine = [e for e in events if (e.get('kind') or '').startswith('bundle.') and obj(e, 'bundle').get('id') == b]
+    opens = [e for e in mine if e['kind'] == 'bundle.open']
+    return (opens or mine)[0]['_lane'] if mine else LANE
 
 
 def frozen_text(frozen, sha):

@@ -20,7 +20,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 
 ## Heavy jobs: only through the adapter commands, never a hand-written remote invocation
 
-- `bash .claude/rotation/adapter_run.sh gate <HEAD>` (in a background shell; exit 0 = no failures; `gate.end` is written only on this path)
+- `bash .claude/rotation/adapter_run.sh gate <HEAD>` (in a background shell; exit 0 = no failures; `gate.end` is written only on this path, or by `adapter_run.sh gate --collect <sha>` for a gate that ended on its runner after the session holding it died)
 - `bash .claude/rotation/adapter_run.sh preflight [-q]`
 - `bash .claude/rotation/adapter_run.sh close-segment <HEAD> <segment>|plan <verdict.json>`
 - `bash .claude/rotation/adapter_run.sh bench <HEAD> [segment…]`
