@@ -29,7 +29,7 @@ At report verification confirm the executor consumed the intent through the kern
 3. `bash .claude/rotation/recover.sh` — act on the **last line**, never on memory:
    - `RESUME <id>` — only when *this* session (or its `--resume`) spawned the executor: `SendMessage <id>` "Session restarted; run recover.sh, continue your round, report as before" → `manager_log.sh resume <id> restart <name>`. No answer → `ROTATION_AGENT_STATUS=abandoned agent_log.sh end <name> rotation <model>`, run `recover.sh` again
    - `CLEAN main tree first` — the dirty files go into the next executor's `leftover:`; you do not touch them
-   - `RESPAWN executor leftover=…` — a new executor with the page's leftovers; first `agent_log.sh end … abandoned` any executor it lists (else `MULTI-EXECUTOR`); run every `collect:` line the page offers before starting
+   - `RESPAWN executor leftover=…` — a new executor with the page's leftovers; first `agent_log.sh end … abandoned` any executor it lists (else `MULTI-EXECUTOR`); run every `collect:` line the page offers before starting. A job marked `end unknown, collectable` keeps its process on the runner through every close until it is collected; one whose result will not be collected (the runner is gone, the gate is run again) is given up with `bash .claude/rotation/event.sh remote.abandon remote.log=<log> remote.reason=<why>`, and the next close ends it
    - `IDLE` — start
 4. Re-arm the watchdog
 

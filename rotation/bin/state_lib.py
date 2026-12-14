@@ -99,7 +99,7 @@ def workers_of(events, rids):
 def remotes_of(events, rids):
     jobs = {}
     for e in events:
-        if e.get('rotationId') not in rids or e.get('kind') not in ('remote.start', 'remote.end', 'remote.lost'):
+        if e.get('rotationId') not in rids or e.get('kind') not in ('remote.start', 'remote.end', 'remote.lost', 'remote.abandon'):
             continue
         r = obj(e, 'remote')
         key = r.get('log') or f"{r.get('kind')}@{r.get('sha')}"
@@ -108,6 +108,8 @@ def remotes_of(events, rids):
             j['status'] = r.get('status') or 'ended'
         elif e['kind'] == 'remote.lost' and j['status'] == 'running':
             j['status'] = 'lost'
+        elif e['kind'] == 'remote.abandon' and j['status'] == 'lost':
+            j['status'] = 'abandoned'
     return list(jobs.values())
 
 

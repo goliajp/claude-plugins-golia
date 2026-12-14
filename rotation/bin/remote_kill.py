@@ -11,9 +11,15 @@ tree, sends TERM, and continues it, so no member can start a new child between t
 as bench-lock defers a TERM until its child exits and leaves the lock fd in that child, so killing the
 registered pid alone would end nothing; the tree is the job.
 
+A lost job (remote.lost: the adapter did not obtain its end) is spared: its result on the runner is still
+collectable, so its pid is not ended. It stays spared until it is collected (`gate --collect` writes its gate.end,
+which ends it like any end) or the manager gives it up (`event.sh remote.abandon`); the close after the abandon
+ends it, also when the job was started in an earlier round.
+
 usage: remote_kill.py <events.jsonl> [<rotationId>]
   prints one command per line for each remote.start of that round (every round when empty) that has no
-  remote.end / gate.end yet and registered a pid and a host; the trigger's reaper runs them.
+  remote.end / gate.end yet and registered a pid and a host, and for each lost job abandoned in that round; the
+  trigger's reaper runs them. A lost job of that round not abandoned gets a line `SPARE <what>` instead.
 """
 import json
 import os
@@ -52,6 +58,44 @@ def kill_command(host, pid, start):
     return f"ssh -o BatchMode=yes -o ConnectTimeout=5 {host} {shlex.quote(body)}", None
 
 
+def same_job(o, r):
+    """whether an end / lost / abandon row `r` names the job of remote.start `o`: by log, else by kind and sha"""
+    q = o.get('remote') or {}
+    if r.get('log'):
+        return q.get('log') == r['log']
+    return (q.get('kind'), q.get('sha')) == (r.get('kind'), r.get('sha'))
+
+
+def lost_state(events, start):
+    """(the job's last remote.lost or None, the remote.abandon after it or None)"""
+    lost, abandon, seen = None, None, False
+    for e in events:
+        if e is start:
+            seen = True
+            continue
+        if not seen or not isinstance(e.get('remote'), dict) or not same_job(start, e['remote']):
+            continue
+        if e.get('kind') == 'remote.lost':
+            lost, abandon = e, None
+        elif e.get('kind') == 'remote.abandon' and lost is not None:
+            abandon = e
+    return lost, abandon
+
+
+def reap_plan(events, rid=''):
+    """(the open jobs the close ends, the lost jobs it spares): a job of the round, or one whose loss was given
+    up in the round; a lost job not given up is spared"""
+    ends, spared = [], []
+    for e in open_jobs(events):
+        lost, abandon = lost_state(events, e)
+        if lost is not None and abandon is None:
+            if not rid or rid in (e.get('rotationId'), lost.get('rotationId')):
+                spared.append((e, lost))
+        elif not rid or rid == e.get('rotationId') or (abandon is not None and abandon.get('rotationId') == rid):
+            ends.append(e)
+    return ends, spared
+
+
 def open_jobs(events, rid=''):
     """remote.start rows with no later remote.end (or gate.end) for the same log, in order"""
     opened = []
@@ -86,7 +130,16 @@ def main(argv):
                 events.append(json.loads(line))
             except ValueError:
                 continue
-    for e in open_jobs(events, rid):
+    ends, spared = reap_plan(events, rid)
+    for e, lost in spared:
+        r = e.get('remote') or {}
+        if r.get('host') and r.get('pid') is not None:
+            l = lost.get('remote') or {}
+            print(f"SPARE pid {r.get('pid')} on {r['host']}: {r.get('kind')} {r.get('sha') or '-'} log {r.get('log')} is lost "
+                  f"(remote.lost {l.get('reason')} {lost.get('at')}): its result is still collectable · collect it "
+                  f"(adapter_run.sh gate --collect <sha> for a gate), or give it up with event.sh remote.abandon "
+                  f"remote.log={r.get('log')} remote.reason=<why> and the next close ends it")
+    for e in ends:
         r = e.get('remote') or {}
         if not r.get('host'):
             continue
