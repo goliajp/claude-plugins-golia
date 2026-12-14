@@ -85,6 +85,7 @@ from remote_kill import kill_command  # noqa: E402
 from transcript_lib import config_dirs, final_text, find_transcript, last_turn, open_tool_call  # noqa: E402,F401
 import dispatch_audit  # noqa: E402
 import kinds_lib  # noqa: E402
+from collect_lib import GATE_COLLECT_CMD, collect_commands, gate_collect_line, gate_job  # noqa: E402
 from watch_lib import idle_lane, launcher_state, live_processes, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
@@ -95,8 +96,6 @@ EVENTS = os.environ['ROTATION_EVENTS_LOG']
 ROTATIONS = os.environ['ROTATION_ROTATIONS_LOG']
 PROBE_CMD = os.environ.get('ROTATION_REMOTE_PROBE_CMD', '')
 GREP_CMD = os.environ.get('ROTATION_REMOTE_GREP_CMD', '')
-COLLECT_CMD = os.environ.get('ROTATION_REMOTE_COLLECT_CMD', '')
-GATE_COLLECT_CMD = os.environ.get('ROTATION_GATE_COLLECT_CMD', '')
 WORKER_STALE = int(os.environ.get('ROTATION_WORKER_STALE') or 1200)
 CLOSE_LIMIT = int(os.environ.get('ROTATION_CLOSE_LIMIT_SEC') or 3600)
 
@@ -381,38 +380,20 @@ def marker_seen(log, marker, host):
     return True if r.returncode == 0 else False if r.returncode == 1 else None
 
 
-def collect_commands(job):
-    """the commands that take a finished job's results and record its end, for a job whose marker is in its log
-    and whose remote.end was never written: the project's ROTATION_REMOTE_COLLECT_CMD prints them for the kinds it
-    knows where the results of are; a kind it does not know (nothing printed), or no command configured, leaves
-    the one thing the kernel can offer by itself — recording the end"""
-    out = []
-    if COLLECT_CMD:
-        try:
-            r = subprocess.run(['bash', '-c', COLLECT_CMD + ' "$@"', 'remote-collect', job['kind'] or '', job['sha'] or '',
-                                job['log'] or '', job['host'] or '', job['rotationId'] or ''],
-                               capture_output=True, text=True, timeout=30)
-            if r.returncode == 0:
-                out = lines(r.stdout)
-        except subprocess.TimeoutExpired:
-            out = []
-    if not out:
-        host = f" remote.host={shlex.quote(job['host'])}" if job['host'] else ''
-        out = [f"bash {shlex.quote(os.path.join(KERNEL_DIR, 'event.sh'))} remote.end remote.kind={shlex.quote(job['kind'] or '')}"
-               f" remote.sha={shlex.quote(job['sha'] or '')} remote.log={shlex.quote(job['log'] or '')}{host} remote.status=ok"]
-    # a gate's counts: the kernel writes its gate.end (and remote.end) from the project's own parser, first
-    if job['kind'] == 'gate' and job['sha'] and GATE_COLLECT_CMD:
-        out.insert(0, f"bash {shlex.quote(os.path.join(KERNEL_DIR, 'adapter_run.sh'))} gate --collect {shlex.quote(job['sha'])}")
-    return out
-
-
 def open_remotes(events, probe):
     """remote.start rows with no later remote.end (or gate.end) for the same log; a job whose marker is already in
-    its log carries the commands that collect it (`collect`)"""
+    its log carries the commands that collect it (`collect`). a remote.lost (the adapter did not obtain the job's
+    end) does not end it: the job is marked `lost`, its end unknown, and a gate job offers `gate --collect` unless its
+    marker is known to be missing (the collect checks the marker itself)"""
     opened = []
     for e in events:
         k = e.get('kind')
-        if k == 'remote.start':
+        if k == 'remote.lost':
+            r = e.get('remote') or {}
+            for o in opened:
+                if o['log'] == r.get('log'):
+                    o['lost'] = {'reason': r.get('reason'), 'at': iso(e.get('ts'))}
+        elif k == 'remote.start':
             r = e.get('remote') or {}
             opened.append({'kind': r.get('kind'), 'sha': r.get('sha'), 'log': r.get('log'), 'marker': r.get('marker'),
                            'host': r.get('host'), 'startedTs': e.get('ts'), 'startedAt': iso(e.get('ts')), 'rotationId': e.get('rotationId'),
@@ -427,7 +408,9 @@ def open_remotes(events, probe):
     for o in opened:
         seen = marker_seen(o['log'], o['marker'], o['host']) if probe else None
         o['terminal'] = {True: 'seen', False: 'not-seen', None: 'unknown'}[seen]
-        o['collect'] = collect_commands(o) if seen else []
+        o['collect'] = collect_commands(KERNEL_DIR, o) if seen else []
+        if o.get('lost') and seen is None and gate_job(o) and o['sha'] and GATE_COLLECT_CMD:
+            o['collect'] = [gate_collect_line(KERNEL_DIR, o['sha'])]
         o['local'] = launcher_state(o['launcher'])
         o['orphan'] = o['local'] == 'gone'
         o['cleanup'], o['cleanupNote'] = cleanup_hint(o) if o['orphan'] else (None, None)
@@ -871,7 +854,7 @@ def decide(scene):
         if w['ahead'] or w['dirty']:
             left.append(f"worktree:{w['name']}(+{len(w['ahead'])}" + (f",dirty={w['dirty']}" if w['dirty'] else '') + ')')
     for r in scene['remotes']:
-        left.append(f"remote:{r['kind']}@{r['sha']}({r['terminal']}" + (',orphan?' if r.get('orphan') else '') + ')')
+        left.append(f"remote:{r['kind']}@{r['sha']}({r['terminal']}" + (',orphan?' if r.get('orphan') else '') + (',lost' if r.get('lost') else '') + ')')
     for a in scene['agents']:
         if a is ex:
             continue
@@ -1016,7 +999,8 @@ def print_scene(s):
     p(f"remote jobs with no recorded end: {len(s['remotes'])}")
     for o in s['remotes']:
         p(f"  kind={o['kind']} sha={o['sha']} log={o['log']} host={o['host'] or '—'} started={o['startedAt']} terminal={o['terminal']}"
-          + (f" · a worker's job ({o['by']}), the executor waits for it" if o['by'] else ''))
+          + (f" · a worker's job ({o['by']}), the executor waits for it" if o['by'] else '')
+          + (f" · end unknown, collectable (remote.lost {o['lost']['reason']} {o['lost']['at']})" if o.get('lost') else ''))
         if o.get('pid') is not None or o['local'] != 'unrecorded':
             p(f"    registered pid={o['pid'] if o.get('pid') is not None else '—'} · local launcher {o['launcher'] or '—'} {o['local']}"
               + (' · orphan?' if o['orphan'] else ''))

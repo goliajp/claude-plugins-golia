@@ -13,6 +13,9 @@
 #   remote.end        remote.log= (or remote.kind= + remote.sha=)  [remote.status=ok|fail|abandoned|timeout remote.rc=int:]
 #                     remote.rc 75 or 124 (a wait that ran out, `timeout`'s code) with remote.status=ok is not
 #                     recorded as ok: the status is written as timeout and a line on stderr says so
+#   remote.lost       remote.kind= remote.log= remote.reason=ssh-255|no-marker  [remote.sha= remote.marker= remote.host=
+#                     remote.pid=int: remote.platform= remote.rc=int:]  — adapter_run.sh gate: the job's end was not
+#                     obtained; it is not an end, and `adapter_run.sh gate --collect <sha>` records the end
 #   executor.waiting  remote.log= remote.marker= [remote.host=]   or   workers=list:<name>,<name>
 #                     and/or waiting.window=<name>: held while that window is open (window.sh)
 #   window.open / window.extend   window.name= window.until=int:<epoch> window.untilAt=<ISO> [window.host= window.reason=]
@@ -102,6 +105,8 @@ if kind == 'remote.start' and not (remote.get('kind') and remote.get('log')):
     fail('remote.start needs remote.kind= and remote.log=')
 if kind == 'remote.end' and not (remote.get('log') or (remote.get('kind') and remote.get('sha'))):
     fail('remote.end needs remote.log= (or remote.kind= and remote.sha=)')
+if kind == 'remote.lost' and remote.get('reason') not in ('ssh-255', 'no-marker'):
+    fail('remote.lost needs remote.reason=ssh-255 or remote.reason=no-marker')
 waiting = doc.get('waiting') if isinstance(doc.get('waiting'), dict) else {}
 if kind == 'remote.end' and remote.get('status') == 'ok' and str(remote.get('rc')).strip() in ('75', '124'):
     print(f"event.sh: remote.end with remote.rc={remote['rc']} is a timeout, not ok; recorded as remote.status=timeout", file=sys.stderr)

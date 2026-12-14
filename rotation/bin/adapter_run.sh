@@ -15,6 +15,11 @@
 # the close planner would otherwise find later as "no gate.end", found now.
 # Any non-zero exit is the command's own and passes through untouched (a
 # gate with F>0, a dead ssh, a usage error): only success is checked.
+# A gate that exits 3 or more (did not finish: 255 the ssh dropped) and wrote
+# no gate.end gets one remote.lost per runner job of the run with no recorded
+# end (gate_lost.py): its end is unknown, and `gate --collect` records it once
+# the job has ended. If it did write a gate.end with failures, a WARN line on
+# stderr names the contract it broke.
 #
 # usage: adapter_run.sh gate|preflight|close-segment|bench [args...]
 #   gate           <sha> ...              line `N pass / F fail / S skip`; events remote.start gate.end remote.end
@@ -94,6 +99,16 @@ rc=${PIPESTATUS[0]}
 # changes this script's exit code
 case "$WHAT" in preflight) ARB_SHA=$(autorun_git_head) ;; *) ARB_SHA=${1:-} ;; esac
 arbiter() { bash "$SCRIPT_DIR/arbiter.sh" --after "$WHAT" --rc "$1" ${ARB_SHA:+--sha "$ARB_SHA"} 2>&1 | sed 's/^/arbiter: /' >&2 || true; }
+# a gate that did not finish (exit >= 3: the ssh dropped, the end marker was not read) has no result: its runner
+# jobs with no recorded end are lost, not failed, and are collected from their logs once they end
+if [ "$WHAT" = gate ] && [ "$rc" -ge 3 ]; then
+  n=0
+  while IFS= read -r -u 3 job; do
+    [ -n "$job" ] || continue
+    bash "$SCRIPT_DIR/event.sh" remote.lost "remote=raw:$job" >/dev/null </dev/null && n=$((n + 1))
+  done 3<<<"$(python3 "$SCRIPT_DIR/gate_lost.py" "$EVENTS_LOG" "$before" "$rc")"
+  [ "$n" -eq 0 ] || echo "adapter_run: gate exited $rc: the end of $n runner job(s) was not obtained, recorded remote.lost; once the job has ended: adapter_run.sh gate --collect ${1:-<sha>}" >&2
+fi
 [ "$rc" -eq 0 ] || { arbiter "$rc"; exit "$rc"; }
 
 missing=()
