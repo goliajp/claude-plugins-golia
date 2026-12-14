@@ -32,11 +32,14 @@ def die(msg, code=2):
 
 
 def all_events():
+    """every lane's events in time order, each tagged `_lane`: the lane whose log it was read from (the first log is
+    this lane's; .../lanes/<lane>/events.jsonl is <lane>'s; the first lane's log names it on its events, else main)"""
     out, seen = [], set()
-    for p in [p for p in (os.environ.get('ROTATION_WINDOW_LOGS') or '').split(':') if p]:
+    for i, p in enumerate([p for p in (os.environ.get('ROTATION_WINDOW_LOGS') or '').split(':') if p]):
         if os.path.realpath(p) in seen:
             continue
         seen.add(os.path.realpath(p))
+        m = re.search(r'/lanes/([a-z0-9-]+)/events\.jsonl$', p)
         try:
             with open(p, encoding='utf-8', errors='replace') as f:
                 for line in f:
@@ -45,6 +48,7 @@ def all_events():
                     except ValueError:
                         continue
                     if isinstance(e, dict):
+                        e['_lane'] = LANE if i == 0 else m.group(1) if m else e.get('lane') or 'main'
                         out.append(e)
         except OSError:
             pass
@@ -93,6 +97,14 @@ def kind_of(e, prefix, key, value):
     return (e.get('kind') or '').startswith(prefix) and isinstance(e.get(prefix[:-1]), dict) and e[prefix[:-1]].get(key) == value
 
 
+def opened_here(events, b):
+    """refused unless this lane's log holds the bundle's bundle.open: a bundle is accepted and run in the lane that
+    opened it, and its page lives under that lane"""
+    if not any(e.get('kind') == 'bundle.open' and (e.get('bundle') or {}).get('id') == b and e.get('_lane') == LANE
+               for e in events):
+        die(f"bundle '{b}' was never opened in lane {LANE}: bundle.sh open {b} <goal text…> (hardev bundle open) first")
+
+
 def last_unmet_close(events):
     """the last bundle.close with result unmet that no plan.revise followed, else None"""
     hit = None
@@ -137,6 +149,7 @@ def cmd_bundle(verb, args, events):
         os.makedirs(d, exist_ok=True)
         record('bundle.open', **{'bundle.id': b, 'bundle.lane': LANE, 'bundle.text': ' '.join(rest)})
     elif verb == 'accept':
+        opened_here(events, b)
         page = os.path.join(d, 'bundle.md')
         n = planned_rounds(read_text(page))
         if n is None:
@@ -176,6 +189,8 @@ def cmd_rplan(args, events):
         out = plan_check.check(open(plan, encoding='utf-8').read(), os.environ.get('ROTATION_REPO') or '.', base)
         print('\n'.join(out) if out else f'PLAN-CHECK PASS {rel(plan)}')
         raise SystemExit(1 if out else 0)
+    if verb in ('accept', 'start'):
+        opened_here(events, b)
     if verb == 'accept':
         stage = 'pre' if '--pre' in rest else 'final'
         if not os.path.isfile(plan):

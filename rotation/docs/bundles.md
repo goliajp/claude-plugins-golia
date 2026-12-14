@@ -20,12 +20,12 @@ progress to a plan, and a plan not finished in one round is bound again in the n
 | command | event | notes |
 |---|---|---|
 | `bundle open B GOAL…` | `bundle.open` | refused after a `bundle.close … unmet` that no `plan revise` followed |
-| `bundle accept B` | `bundle.accept` | freezes `bundle.md` as `bundle.<sha8>.md` and records the rounds it plans (`bundle.rounds`): a line `rounds: <n>`, else the highest `r<n>` of its `\| r<n> \|` table rows. A page that says neither is not accepted (exit 1) |
+| `bundle accept B` | `bundle.accept` | refused (exit 2, nothing recorded) unless this lane's log holds the bundle's `bundle.open`: a bundle is accepted and run in the lane that opened it; freezes `bundle.md` as `bundle.<sha8>.md` and records the rounds it plans (`bundle.rounds`): a line `rounds: <n>`, else the highest `r<n>` of its `\| r<n> \|` table rows. A page that says neither is not accepted (exit 1) |
 | `bundle revise B --basis WHY TEXT…` | `bundle.revise` | |
 | `bundle close B met\|unmet READING…` | `bundle.close` | |
 | `rplan check B N [--base SHA]` | — | the mechanical check, below |
-| `rplan accept B N [--pre]` | `rplan.accept` | runs the check (pre: at the plan's `base`; final: at HEAD), then freezes `r<n>.plan.<sha8>.md` |
-| `rplan start B N` | `rplan.start` | refused unless the file's sha256 equals the last acceptance and that one is final |
+| `rplan accept B N [--pre]` | `rplan.accept` | refused like `bundle accept` for a bundle this lane never opened; runs the check (pre: at the plan's `base`; final: at HEAD), then freezes `r<n>.plan.<sha8>.md` |
+| `rplan start B N` | `rplan.start` | refused for a bundle this lane never opened, and unless the file's sha256 equals the last acceptance and that one is final |
 | `rplan revise B N --basis WHY TEXT…` | `rplan.revise` | moving unfinished steps to the next plan or round is such a revision |
 | `plan revise --basis WHY TEXT…` | `plan.revise` | freezes `plan.md` when it exists |
 | `account switch TEXT…` | `account.switch` | |
