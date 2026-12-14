@@ -408,9 +408,9 @@ def open_remotes(events, probe):
     for o in opened:
         seen = marker_seen(o['log'], o['marker'], o['host']) if probe else None
         o['terminal'] = {True: 'seen', False: 'not-seen', None: 'unknown'}[seen]
-        o['collect'] = collect_commands(o) if seen else []
+        o['collect'] = collect_commands(KERNEL_DIR, o) if seen else []
         if o.get('lost') and seen is None and gate_job(o) and o['sha'] and GATE_COLLECT_CMD:
-            o['collect'] = [gate_collect_line(o['sha'])]
+            o['collect'] = [gate_collect_line(KERNEL_DIR, o['sha'])]
         o['local'] = launcher_state(o['launcher'])
         o['orphan'] = o['local'] == 'gone'
         o['cleanup'], o['cleanupNote'] = cleanup_hint(o) if o['orphan'] else (None, None)
