@@ -9,6 +9,7 @@
 #
 # The kinds the recovery tools read, and what each must carry:
 #   remote.start      remote.kind= remote.log=  [remote.sha= remote.marker=<regexp of the terminal line> remote.host=]
+#                     [remote.platforms=list:<p>,<p>  — a multi-platform gate's summary row: the platforms it expects]
 #                     [remote.pid=int: remote.pidStart= remote.launcher=int:]  — remote_run.sh adds these three
 #   remote.end        remote.log= (or remote.kind= + remote.sha=)  [remote.status=ok|fail|abandoned|timeout remote.rc=int:]
 #                     remote.rc 75 or 124 (a wait that ran out, `timeout`'s code) with remote.status=ok is not
@@ -16,8 +17,12 @@
 #   remote.lost       remote.kind= remote.log= remote.reason=ssh-255|no-marker  [remote.sha= remote.marker= remote.host=
 #                     remote.pid=int: remote.platform= remote.rc=int:]  — adapter_run.sh gate: the job's end was not
 #                     obtained; it is not an end, and `adapter_run.sh gate --collect <sha>` records the end
+#   remote.abandon    remote.log= (or remote.kind= + remote.sha=) remote.reason=<why>  — the manager gives up a lost
+#                     job (one with a remote.lost and no end; refused otherwise): it is not an end, and the next
+#                     close's reaper ends its registered pid, which it spares while the job is lost
 #   executor.waiting  remote.log= remote.marker= [remote.host=]   or   workers=list:<name>,<name>
-#                     and/or waiting.window=<name>: held while that window is open (window.sh)
+#                     and/or waiting.window=<name>: held while that window is open (window.sh); refused when no
+#                     lane's events log has a window.open of that name
 #   window.open / window.extend   window.name= window.until=int:<epoch> window.untilAt=<ISO> [window.host= window.reason=]
 #   window.close      window.name= [window.reason=]          — window.sh writes these three; call it, not this
 #   quota.hit         quota.resets=<epoch | ISO time | HH:MM local>  [quota.agent=<name or id>]
@@ -60,6 +65,8 @@ fi
 KIND=$1
 shift
 
+# a wait on a window is checked against every lane's log (a lane waits on a window another lane opened)
+[ "$KIND" != executor.waiting ] || export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
 pairs=$(python3 - "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@" <<'PY'
 import json, os, re, sys
 roles_tsv, events_log, kind, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -105,14 +112,82 @@ if kind == 'remote.start' and not (remote.get('kind') and remote.get('log')):
     fail('remote.start needs remote.kind= and remote.log=')
 if kind == 'remote.end' and not (remote.get('log') or (remote.get('kind') and remote.get('sha'))):
     fail('remote.end needs remote.log= (or remote.kind= and remote.sha=)')
+if kind == 'remote.start' and 'platforms' in remote:
+    # a multi-platform gate's summary row: the platforms its run expects, each a gate-<platform> row
+    pl = remote['platforms']
+    pl = [p for p in pl.split(',') if p] if isinstance(pl, str) else pl
+    if not isinstance(pl, list) or not pl or not all(isinstance(p, str) and re.fullmatch(r'[A-Za-z0-9._-]+', p) for p in pl):
+        fail('remote.platforms= is a non-empty list of platform names ([A-Za-z0-9._-]+): remote.platforms=list:<p>,<p>')
+    remote['platforms'] = pl
 if kind == 'remote.lost' and remote.get('reason') not in ('ssh-255', 'no-marker'):
     fail('remote.lost needs remote.reason=ssh-255 or remote.reason=no-marker')
+if kind == 'remote.abandon' and not (remote.get('log') or (remote.get('kind') and remote.get('sha'))):
+    fail('remote.abandon needs remote.log= (or remote.kind= and remote.sha=) naming the lost job')
+if kind == 'remote.abandon' and not remote.get('reason'):
+    fail('remote.abandon needs remote.reason=<why the job is given up>')
+if kind == 'remote.abandon':
+    # only a lost job is given up this way: a job with no remote.lost is ended by the close as it is, and one
+    # already ended has nothing left to end
+    def names(r):
+        return r.get('log') == remote.get('log') if remote.get('log') else (r.get('kind'), r.get('sha')) == (remote.get('kind'), remote.get('sha'))
+    state = None
+    try:
+        with open(events_log, encoding='utf-8', errors='replace') as f:
+            for l in f:
+                try:
+                    e = json.loads(l)
+                except ValueError:
+                    continue
+                r = e.get('remote') if isinstance(e, dict) and isinstance(e.get('remote'), dict) else (
+                    e.get('gate') if isinstance(e, dict) and e.get('kind') == 'gate.end' and isinstance(e.get('gate'), dict) else None)
+                if r is None or not names(r):
+                    continue
+                k = e.get('kind')
+                if k == 'remote.start':
+                    state = 'open'
+                elif k == 'remote.lost' and state == 'open':
+                    state = 'lost'
+                elif k in ('remote.end', 'gate.end'):
+                    state = 'ended'
+    except OSError:
+        pass
+    if state != 'lost':
+        what = remote.get('log') or f"{remote.get('kind')}@{remote.get('sha')}"
+        fail(f"remote.abandon: {what} is not a lost job in {events_log} ("
+             + {None: 'no remote.start of it', 'open': 'no remote.lost: the close ends it as it is', 'ended': 'its end is recorded'}[state]
+             + "); remote.abandon gives up only a job with a remote.lost and no end")
 waiting = doc.get('waiting') if isinstance(doc.get('waiting'), dict) else {}
 if kind == 'remote.end' and remote.get('status') == 'ok' and str(remote.get('rc')).strip() in ('75', '124'):
     print(f"event.sh: remote.end with remote.rc={remote['rc']} is a timeout, not ok; recorded as remote.status=timeout", file=sys.stderr)
     remote['status'] = 'timeout'
 if kind == 'executor.waiting' and not ((remote.get('log') and remote.get('marker')) or doc.get('workers') or waiting.get('window') or waiting.get('manager')):
     fail('executor.waiting needs remote.log= and remote.marker=, or workers=list:<names>, or waiting.window=<name>, or waiting.manager=true')
+if kind == 'executor.waiting' and waiting.get('window'):
+    # a window nobody opened reads as one already closed: the wait would be satisfied at once and wake the
+    # manager. a lane may wait on a window another lane opened, so every lane's log is read
+    name = waiting['window']
+    opened = False
+    for path in [x for x in os.environ.get('ROTATION_WINDOW_LOGS', events_log).split(':') if x]:
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                for l in f:
+                    if '"window.open"' not in l:
+                        continue
+                    try:
+                        e = json.loads(l)
+                    except ValueError:
+                        continue
+                    if e.get('kind') == 'window.open' and isinstance(e.get('window'), dict) and e['window'].get('name') == name:
+                        opened = True
+                        break
+        except OSError:
+            continue
+        if opened:
+            break
+    if not opened:
+        fail(f"executor.waiting waiting.window={name}: no window.open of '{name}' in any lane's events log; a wait on a "
+             f"window never opened would be satisfied at once. Open it first (window.sh open {name} --until …), or "
+             f"wait on what the window's holder runs (remote.log= remote.marker=, or workers=list:…)")
 if kind.startswith('window.'):
     win = doc.get('window') if isinstance(doc.get('window'), dict) else {}
     if kind not in ('window.open', 'window.extend', 'window.close'):

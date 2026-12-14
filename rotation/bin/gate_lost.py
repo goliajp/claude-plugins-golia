@@ -8,6 +8,9 @@ sha) is lost: its job may still be running, or may have ended clean, and only it
 object per such job is the `remote` of a remote.lost event. The host-less remote.start of kind gate a multi-platform
 gate records beside its platform rows is the local summary, not a runner job, and gets none.
 
+A platform the summary row lists (remote.platforms) with no remote.start in the run never registered its job: it
+gets no remote.lost (there is no remote.start to copy), and a line on stderr names it.
+
 When the run did write a gate.end with failures, the counts came from a job whose end was not obtained: a WARN line
 on stderr names the contract (the gate command must not write gate.end then), and nothing is printed.
 
@@ -23,7 +26,7 @@ def gate_kind(k):
 
 
 def lost(events, rc):
-    """(the remote objects of the remote.lost events to record, a warning or None)"""
+    """(the remote objects of the remote.lost events to record, a line for stderr or None)"""
     ends = [e for e in events if e.get('kind') == 'gate.end' and isinstance(e.get('gate'), dict)]
     if ends:
         failing = [e['gate'] for e in ends if (e['gate'].get('fail') or 0) > 0]
@@ -45,8 +48,22 @@ def lost(events, rc):
                 starts = [s for s in starts if s.get('log') != r['log']]
             else:
                 starts = [s for s in starts if (s.get('kind'), s.get('sha')) != (r.get('kind'), r.get('sha'))]
-    multi = any(e.get('kind') == 'remote.start' and isinstance(e.get('remote'), dict)
-                and gate_kind(e['remote'].get('kind')) and e['remote']['kind'] != 'gate' for e in events)
+    rows = [e['remote'] for e in events if e.get('kind') == 'remote.start' and isinstance(e.get('remote'), dict)
+            and gate_kind(e['remote'].get('kind'))]
+    # the summary row lists the platforms it expects: a listed platform with no row never registered its job, so it
+    # has no remote.start to mark lost; the collect refuses the run for it (11)
+    expected = []
+    for r in rows:
+        if r['kind'] == 'gate' and r.get('platforms'):
+            expected = r['platforms']
+    multi = bool(expected) or any(r['kind'] != 'gate' for r in rows)
+    present = {r['kind'][len('gate-'):] for r in rows if r['kind'] != 'gate'}
+    never = [p for p in expected if p not in present]
+    note = None
+    if never:
+        note = (f"adapter_run: gate exited {rc}: platform(s) {','.join(never)} listed on the summary row "
+                f"(remote.platforms) recorded no remote.start: the job never registered, so no remote.lost is recorded "
+                f"for it and `gate --collect` refuses this run (11) · run the gate again")
     out = []
     for s in starts:
         if multi and s.get('kind') == 'gate':
@@ -57,7 +74,7 @@ def lost(events, rc):
         r['reason'] = 'ssh-255' if rc == 255 else 'no-marker'
         r['rc'] = rc
         out.append(r)
-    return out, None
+    return out, note
 
 
 def main(argv):

@@ -60,7 +60,9 @@ export ROTATION_BENCH_CMD="${ROTATION_BENCH_CMD:-$PROJECT_DIR/.dev/rotation/bin/
 # a gate that ended on its runner after the session holding its ssh died (adapter_run.sh gate --collect <sha>):
 # `<cmd> <sha> <remote log> <host or -> <local copy path>` copies the job's log to the local path and prints
 # `GATE-COLLECT sha=<the sha the log records> pass=<n> fail=<n> skip=<n>`, exit 0 (any other exit: could not);
-# it must call the same parse function as the gate command. Unset: such a gate is run again (doctor.sh WARNs)
+# it must call the same parse function as the gate command. Unset: such a gate is run again (doctor.sh WARNs).
+# A multi-platform gate: called once per platform log (ROTATION_GATE_PLATFORM=<platform>), the kernel sums the
+# counts, so it parses only the log it was handed; the gate's summary remote.start lists remote.platforms
 # export ROTATION_GATE_COLLECT_CMD="$PROJECT_DIR/.dev/rotation/bin/gate_collect.sh"
 
 # ── identity ───────────────────────────────────────────────────────────

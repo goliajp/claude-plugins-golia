@@ -32,6 +32,10 @@
 # launcher and took 22 of its 30 jobs down. ROTATION_REAP_REMOTE_CMD, the
 # project's pattern reap of earlier kernels, is no longer run; a job without
 # a registered pid is left for a person to confirm.
+# A lost job (remote.lost) is spared: its result is still collectable, and a
+# SPARE line says so; once it is collected (its gate.end ends it) or given up
+# (remote.abandon, recorded by the manager) the next close ends it as above.
+# The local shell that held its dropped ssh is a registered pid like any other.
 # Manager mode (manager.active in the state directory): the runner reap is
 # skipped and said so; registered local pids are still reaped, they are this
 # round's own.
@@ -178,6 +182,7 @@ else
   # best-effort: an unreachable runner or a pid that is no longer the job's never blocks the close
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue
+    case "$cmd" in "SPARE "*) echo "$cmd"; continue ;; esac
     echo "REMOTE $(sh -c "$cmd" 2>&1 | tail -1)"
   done <<EOF
 $(python3 "$(dirname "$0")/remote_kill.py" "$events" "$rid")

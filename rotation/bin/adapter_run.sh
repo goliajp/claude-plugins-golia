@@ -29,7 +29,7 @@
 #   gate --collect <sha>                  no job is run: the gate.end (and remote.end) of a gate that ended on its
 #                                         runner after the session holding its ssh died, from the project's
 #                                         ROTATION_GATE_COLLECT_CMD (gate_collect.sh; its exit codes are its own:
-#                                         0 F = 0 · 1 F > 0 · 2..10 refused, nothing recorded)
+#                                         0 F = 0 · 1 F > 0 · 2..11 refused, nothing recorded)
 #
 # A gate gets the gated commit exported clean (gate_export.sh) when rotation.conf sets ROTATION_GATE_EXPORT=1 (off by default until the project's gate command syncs ROTATION_GATE_TREE): the
 # command runs with ROTATION_GATE_TREE (the exported tree, to sync instead of the main tree) and ROTATION_GATE_SHA (the
