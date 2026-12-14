@@ -8,13 +8,17 @@
 # way). A single-platform gate is that one job. A multi-platform gate records that row as its local summary and one
 # remote.start per platform, remote.kind gate-<platform>: its jobs are the platform rows of the sha recorded after
 # the summary row (or, when none follows it, between the previous summary row of the sha and it), the latest of each
-# platform. The project's ROTATION_GATE_COLLECT_CMD copies a job's log here and reads the counts with the same parse
+# platform. The summary row lists the platforms the run expects (remote.platforms): each must have its row; a
+# platform row not listed (a conditional platform) is collected too, its end marker required like any other; a run
+# with platform rows and no list is refused, so a platform that never registered is never read as a complete gate.
+# The project's ROTATION_GATE_COLLECT_CMD copies a job's log here and reads the counts with the same parse
 # function its gate command uses; the kernel never reads counts out of a log. Called once per job as
 #   <cmd> <sha> <remote log> <host or -> <local copy path>
 # (with ROTATION_GATE_PLATFORM=<platform> in the environment for a platform job, empty for a single one) it copies
 # the log to <local copy path> and prints one line
 #   GATE-COLLECT sha=<the sha the log records> pass=<n> fail=<n> skip=<n>
-# with exit 0; any other exit means it could not. A multi-platform gate's counts are the sums over its platforms.
+# with exit 0; any other exit means it could not. A multi-platform gate's counts are the sums over its platforms,
+# so the command parses only the one log it was handed, never every platform's.
 #
 # The kernel writes only when every job's registered end marker (remote.marker, grep -E) is in its local copy, every
 # line's sha matches the registered one, and no gate.end of that sha exists yet. A remote.end of a job (its launcher
@@ -32,7 +36,9 @@
 # exit: 0 collected, F = 0 · 1 collected, F > 0 · 2 usage · 3 ROTATION_GATE_COLLECT_CMD not registered or not a
 #       file · 4 no remote.start of a gate for <sha> · 5 a job of the run has no remote.marker · 6 a gate.end for
 #       that sha already exists · 7 the collect command exited non-zero · 8 it printed no well-formed GATE-COLLECT
-#       line · 9 a local copy is missing or lacks the end marker · 10 a log records another sha
+#       line · 9 a local copy is missing or lacks the end marker · 10 a log records another sha ·
+#       11 the platforms are not complete: a platform the summary row lists (remote.platforms) has no row in the
+#       run, or the run has platform rows and the summary row lists none
 #       Nothing is appended on any exit but 0 and 1.
 
 set -u
@@ -49,7 +55,7 @@ CMD=${ROTATION_GATE_COLLECT_CMD:-}
 
 # the run on record: a first line `run <sha> <summary log> <summary id> <summary has a remote.end 0|1> <single|multi>`,
 # then one line per job `job <platform or -> <kind> <log> <marker> <host or -> <remote.start id> <has a remote.end 0|1>`,
-# tab-separated; or the refusal (exit 4 / 5 / 6)
+# tab-separated; or the refusal (exit 4 / 5 / 6 / 11)
 run=$(python3 - "$EVENTS_LOG" "$SHA" <<'PY'
 import json, sys
 path, want = sys.argv[1], sys.argv[2]
@@ -97,6 +103,29 @@ def ended(i):
     return '0'
 
 
+for e in events:
+    g = e.get('gate')
+    if e.get('kind') == 'gate.end' and isinstance(g, dict) and same(str(g.get('sha') or ''), sha):
+        print(f"{sha} already has gate.end ({e.get('at')}, {g.get('pass')} pass / {g.get('fail')} fail / {g.get('skip')} skip)")
+        raise SystemExit(6)
+# the platforms the summary row expects: each must be in the run; a platform row not listed (a conditional one the
+# project added after the summary) is collected too. platform rows with no list: a platform that never registered
+# would be missing from the total, so nothing is collected
+expected = rem(anchor).get('platforms')  # event.sh writes it as a list
+there = sorted(k[len('gate-'):] for k in latest)
+if expected:
+    missing = [p for p in expected if 'gate-' + p not in latest]
+    if missing:
+        print(f"the summary remote.start of {sha} ({anchor.get('at')}) expects platforms {','.join(expected)}; "
+              f"{','.join(missing)} recorded no remote.start in the most recent run (present: {','.join(there) or 'none'}): "
+              f"the job never registered, its result is not on record and the gate is incomplete; run the gate again")
+        raise SystemExit(11)
+elif latest:
+    print(f"the run of {sha} has platform rows ({','.join('gate-' + p for p in there)}) but its summary remote.start "
+          f"({anchor.get('at')}) carries no remote.platforms: a platform that never registered cannot be told from one "
+          f"that does not exist · the gate command records the expected platforms on the summary row "
+          f"(remote.platforms=list:<platform>,<platform>; docs/configuration.md#the-gate-collect-command)")
+    raise SystemExit(11)
 sid = lambda e: str(e.get('id') or e.get('at'))  # noqa: E731
 out = ['\t'.join(['run', sha, str(rem(anchor).get('log')), sid(anchor), ended(a), 'multi' if latest else 'single'])]
 for i in jobs:
@@ -106,11 +135,6 @@ for i in jobs:
         raise SystemExit(5)
     plat = r['kind'][len('gate-'):] if latest else '-'
     out.append('\t'.join(['job', plat, r['kind'], str(r.get('log')), str(r['marker']), str(r.get('host') or '-'), sid(events[i]), ended(i)]))
-for e in events:
-    g = e.get('gate')
-    if e.get('kind') == 'gate.end' and isinstance(g, dict) and same(str(g.get('sha') or ''), sha):
-        print(f"{sha} already has gate.end ({e.get('at')}, {g.get('pass')} pass / {g.get('fail')} fail / {g.get('skip')} skip)")
-        raise SystemExit(6)
 print('\n'.join(out))
 PY
 )
