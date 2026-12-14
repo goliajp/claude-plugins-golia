@@ -14,7 +14,8 @@
 #            the final one; it binds the round (rotationId) and carries the version
 #   close    a bundle closed unmet blocks the next bundle.open until a plan.revise
 #   state    the rotation / bundle / plan pages are computed from the events and the frozen files: the accepted text,
-#            the steps of the bound rounds, issues and rulings with their event ids; --json carries the same; a page
+#            the steps of the bound rounds, issues and rulings with their event ids; --json carries the same; the plan
+#            page names each bundle's lane by the log its events are in, from either lane; a page
 #            written with --write and then deleted is written again byte for byte; doctor reports a written page
 #            the events moved past (state.stale), and is silent for a current one
 #
@@ -280,6 +281,17 @@ expect_has "…then the first lane starts one (its events carry no lane)" "$(bs 
 echo "- note: biz edited after its start" >> "$B9/r1.plan.md"
 doc=$(lrun bash "$BIN/doctor.sh" 2>&1)
 expect_has "S-3: biz's doctor reports biz's own changed round plan, not the first lane's" "$doc" "WARN rplan.drift $B9/r1.plan.md changed since rplan.start"
+
+# ── state plan: a bundle's lane is the lane whose log holds its events ──
+# b8: accepted in biz before accept needed a bundle.open (an older kernel), so no event of it names a lane in its body
+printf '{"at":"x","ts":%s,"id":"%s-0000b8b8","kind":"bundle.accept","rotationId":"r-b","head":"x","lane":"biz","bundle":{"id":"b8","sha256":"%s","rounds":1}}\n' \
+  "$(date +%s)" "$(date +%s)" "$SHA" >> "$REPO/.claude/rotation-state/lanes/biz/events.jsonl"
+for who in main biz; do
+  if [ "$who" = main ]; then out=$(run bash "$BIN/state.sh" plan 2>&1); else out=$(lrun bash "$BIN/state.sh" plan 2>&1); fi
+  expect_has "state plan from $who: the first lane's bundle in lane main" "$out" "| b1 | main |"
+  expect_has "state plan from $who: the bundle biz opened in lane biz" "$out" "| b9 | biz |"
+  expect_has "state plan from $who: the bundle biz accepted with no bundle.open in lane biz" "$out" "| b8 | biz | accepted |"
+done
 
 echo "bundles_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

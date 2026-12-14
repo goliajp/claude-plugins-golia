@@ -92,7 +92,7 @@ event.
 
 A bundle page's header and the plan page's table give the rounds run (distinct rounds an `rplan.start` bound) of the rounds planned. A bundle with no close whose last bound round has ended (`rotation.end`), and no `rplan.accept` since, is `stalled`: it is neither finished nor waiting for a round plan anyone wrote.
 
-A page is written under the lane its bundle was opened in, whichever lane runs `hardev state … --write`. A frozen file whose sha256 no longer matches its acceptance is not printed; the page says it changed. A step's state is the one `step.sh list` shows; a step whose last try failed and is not final reads `started (last try failed)`.
+A bundle's lane (the `lane` column of the plan page, and where its pages are written, whichever lane runs `hardev state … --write`) is the lane whose events log holds its `bundle.open`, or, for a bundle accepted before acceptance needed one, its first `bundle.*` event; never the lane that runs the page. A frozen file whose sha256 no longer matches its acceptance is not printed; the page says it changed. A step's state is the one `step.sh list` shows; a step whose last try failed and is not final reads `started (last try failed)`.
 
 A round that lands no commit closes when its bound round plan is complete ([gates.md](gates.md#trig-111--may-this-round-close)).
 
