@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# CARVE-OUT: close planning and verdict rendering
 """rotation kernel — the close planner and its verdict.
 
 Driven by close_plan.sh (`plan`), close_verdict_fill.sh (`fill`) and

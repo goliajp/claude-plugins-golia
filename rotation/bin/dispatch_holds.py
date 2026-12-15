@@ -9,13 +9,9 @@
               round (review.result verdict=fail) since the last design.review verdict=pass of that step: the step is
               back in design, and only a passing review of its revised design lets a worker at it again.
 
-usage: dispatch_holds.py redesign-due <events log> <rotation id> <step>
-  prints the step.redesign body `{"id":<step>,"fails":2,"reviews":[<review event ids>]}` when the step's failed
-  reviews since its last passing design review just reached two (event.sh records it then), nothing otherwise
-
 The dispatch hook records the holds in agent.dispatch (`held`) in every mode and refuses the call in enforce mode.
 """
-import json, os, sys
+import os
 
 from review_accounting import Reviews
 
@@ -98,19 +94,3 @@ def holds(events, rid, ty, step=None):
                                "design.try=int:<try> design.verdict=pass design.reviewer=<agent-id> "
                                "design.dispatch=<reviewer-plan dispatch-id>`)"})
     return out
-
-
-def main(argv):
-    if len(argv) == 4 and argv[0] == "redesign-due":
-        from dispatch_audit import read_events
-        fails = failed_reviews(read_events(argv[1]), argv[2], argv[3])
-        if len(fails) == REVIEW_FAILS:
-            print(json.dumps({"id": argv[3], "fails": len(fails), "reviews": fails}, separators=(",", ":")))
-        return 0
-    print("usage: dispatch_holds.py redesign-due <events log> <rotation id> <step>", file=sys.stderr)
-    return 2
-
-
-if __name__ == "__main__":
-    sys.dont_write_bytecode = True
-    sys.exit(main(sys.argv[1:]))

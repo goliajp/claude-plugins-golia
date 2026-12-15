@@ -35,6 +35,7 @@ class Reviews:
                                  and fields(fields(e.get("agent")).get("review")).get("family") == "codex"}
         self.dispatches = {}
         self.names = defaultdict(set)
+        self.bindings = {}
         self.rejections = []
         for event in self.events:
             kind = event.get("kind")
@@ -64,8 +65,20 @@ class Reviews:
             self.dispatches[ident]["conflicts"].append(evidence)
         else:
             self.dispatches[ident] = {"subject": target, "family": family, "evidence": evidence,
-                                      "agents": set(), "state": "unresolved", "conflicts": []}
+                                      "agents": set(), "state": "unresolved", "conflicts": [], "checks": [],
+                                      "linkable": bool(target[1] and attempt_number(target[2]))}
         return self.dispatches[ident]
+
+    def bind(self, row, ident, aid, evidence, observed=False):
+        previous = self.bindings.setdefault(aid, ident)
+        if previous != ident:
+            row["conflicts"].append(evidence)
+            if observed:
+                self.dispatches[previous]["conflicts"].append(evidence)
+            return
+        if row["agents"] - {aid}:
+            row["conflicts"].append(evidence)
+        row["agents"].add(aid)
 
     def add_registration(self, event):
         a = fields(event.get("agent"))
@@ -84,19 +97,22 @@ class Reviews:
             return
         if row["subject"] != target or row["family"] != family:
             row["conflicts"].append(event.get("id"))
-        row["agents"].add(aid)
+        self.bind(row, ident, aid, event.get("id"))
 
     def add_check(self, event):
         c = fields(event.get("check"))
         row = self.dispatches.get(c.get("dispatch"))
         aid = c.get("agentId")
-        if not row or not aid or c.get("reason") == "no stop matched":
+        if not row:
+            return
+        row["checks"].append({"event": event.get("id"), "kind": event["kind"], "reason": c.get("reason")})
+        if not aid or c.get("reason") == "no stop matched":
             return
         target = (reviewer_type(c), c.get("step"), c.get("attempt"))
         if row["family"] != "claude" or any(incoming is not None and stored != incoming
                                             for incoming, stored in zip(target, row["subject"])):
             row["conflicts"].append(event.get("id"))
-        row["agents"].add(aid)
+        self.bind(row, c["dispatch"], aid, event.get("id"), observed=True)
 
     def attach_states(self):
         for event in self.events:
@@ -125,6 +141,10 @@ class Reviews:
                 or not r.get("step") or not attempt_number(r.get("attempt"))):
             return "review registration needs a current round, agent.id, role reviewer, review.type, family, dispatch, step and attempt"
         row = self.dispatches.get(ident)
+        if self.bindings.get(agent["id"], ident) != ident:
+            return "this actual reviewer id is already bound to a different dispatch in the round"
+        if row and not row["linkable"]:
+            return "review dispatch description must begin with <step>#<try>"
         if family == "codex":
             if row or ident in self.past_generations:
                 return "review generation is already registered; use a new id for a different generation"
@@ -148,10 +168,23 @@ class Reviews:
         row = self.dispatches.get(verdict.get("dispatch"))
         if not row:
             return "no matching review dispatch in this round"
+        if not row["linkable"]:
+            return "review dispatch description must begin with <step>#<try>"
         if row["subject"] != (role, verdict.get("step"), verdict.get("try")):
             return "review role, step or try differs from the dispatch"
         if row["agents"] != {verdict.get("reviewer")} or row["conflicts"]:
             return "reviewer id is unbound or conflicts with dispatch evidence"
+        return None
+
+    def matching_legacy(self, kind, verdict):
+        key, _ = KINDS[kind]
+        for event in self.effective:
+            old = fields(event.get(key))
+            who = old.get("reviewer")
+            if (event.get("kind") == kind and not old.get("dispatch")
+                    and (old.get("step"), old.get("try")) == (verdict.get("step"), verdict.get("try"))
+                    and (who == verdict["reviewer"] or self.names.get(who) == {verdict["reviewer"]})):
+                return event
         return None
 
     def add_outcomes(self):
@@ -173,6 +206,8 @@ class Reviews:
                     self.effective.append(event)
                 continue
             issue = self.linked_problem(verdict, role)
+            if legacy := self.matching_legacy(event["kind"], verdict):
+                issue = f"legacy result {legacy.get('id')} already applies to this reviewer, step and try"
             if issue:
                 self.unmatched.append({"event": event.get("id"), "dispatch": verdict["dispatch"], "reason": issue})
                 continue
@@ -228,6 +263,10 @@ class Reviews:
             issue = self.linked_problem(verdict, role)
             if issue:
                 return "conflict", issue
+            if previous := self.matching_legacy(kind, verdict):
+                old = previous[KINDS[kind][0]]
+                same = (old.get("verdict"), old.get("points")) == (verdict["verdict"], verdict.get("points"))
+                return ("duplicate" if same else "conflict"), f"legacy review result {previous.get('id')} already records this reviewer, step and try"
             earlier = self.outcomes.get(verdict["dispatch"], [])
             if earlier:
                 if (earlier[0]["verdict"], earlier[0]["points"]) == (verdict["verdict"], verdict.get("points")):
@@ -240,25 +279,5 @@ class Reviews:
         return "unmatched", "no matching reviewer registration and dispatch for this new result"
 
     def report(self):
-        rows = []
-        for ident, d in self.dispatches.items():
-            role, step, attempt = d["subject"]
-            outcomes = self.outcomes.get(ident, [])
-            if d["conflicts"] or len({(result["verdict"], result["points"]) for result in outcomes}) > 1:
-                status = "conflict"
-            elif len(outcomes) > 1:
-                status = "duplicate"
-            elif outcomes:
-                status = "linked"
-            else:
-                status = "missing" if d["state"] == "completed" else "pending"
-            rows.append({"dispatch": ident, "family": d["family"], "type": role, "step": step, "try": attempt,
-                         "reviewers": sorted(d["agents"]), "state": d["state"], "status": status,
-                         "results": outcomes, "conflicts": d["conflicts"], "sourceEvent": d["evidence"]})
-        completed = [row for row in rows if row["state"] == "completed"]
-        return {"tracked": len(rows), "completed": len(completed),
-                "completedTries": len({(row["step"], row["try"]) for row in completed
-                                       if row["step"] and attempt_number(row["try"])}),
-                "properlyLinked": sum(row["status"] == "linked" for row in completed),
-                "dispatches": rows, "legacy": self.legacy_results, "unmatched": self.unmatched,
-                "rejected": self.rejections}
+        from review_report import evidence
+        return evidence(self)

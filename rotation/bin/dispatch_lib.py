@@ -33,8 +33,10 @@ gets it.
 import hashlib, json, os, re, secrets, sys
 
 sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; leave no __pycache__ in it
-from dispatch_audit import CHECK_KINDS, line, read_events  # noqa: E402
+from dispatch_audit import CHECK_KINDS, compare, line, read_events  # noqa: E402
 from dispatch_holds import holds  # noqa: E402
+from review_accounting import reviewer_type  # noqa: E402
+from review_lifecycle import late_stop, lifecycle, originating_round  # noqa: E402
 from permit_lib import claim, free_permits, model_matches, permit_fits  # noqa: E402
 from transcript_lib import actual, first_prompt, own_running_tasks, tool_use_id  # noqa: E402
 
@@ -206,24 +208,6 @@ def pre(payload, log, kdir):
     return out
 
 
-def compare(dispatch, act):
-    expected, subagent_type = dispatch.get("expected"), dispatch.get("subagentType")
-    if dispatch.get("projectType"):
-        return "agent.unverified", [], "project type"
-    if expected is None:
-        return ("agent.deviation", ["type"], f"{subagent_type} is not a rotation agent type") if subagent_type == "general-purpose" else (None, [], None)
-    diff = []
-    for k in ("model", "effort"):
-        v = act.get(k)
-        if v is not None and v != expected[k]:
-            diff.append(k)
-    if diff:
-        return "agent.deviation", diff, None
-    if act.get("missing"):
-        return "agent.unverified", [], act["missing"]
-    return "agent.verified", [], None
-
-
 def stop(payload, log, kdir):
     agent_id = payload.get("agent_id") or ""
     if not agent_id:
@@ -240,25 +224,32 @@ def stop(payload, log, kdir):
     # the dispatch this agent answers: the same tool call, else the same prompt; one check per dispatch and per agent
     checked = {(e.get("check") or {}).get("dispatch") for e in events if e.get("kind") in CHECK_KINDS} \
         | {(e.get("check") or {}).get("agentId") for e in events if e.get("kind") in CHECK_KINDS}
-    # an agent checked at an earlier stop (an executor stops once per reply) keeps the dispatch it was matched to
     linked = next((e["check"] for e in reversed(events) if e.get("kind") in CHECK_KINDS
                    and isinstance(e.get("check"), dict) and e["check"].get("agentId") == agent_id), None)
+    tid = tool_use_id(path)
+    if late := late_stop(events, os.environ.get("ROTATION_CURRENT_ID"), agent_id, tid, linked, start):
+        return [late]
     dispatch = None
     if agent_id not in checked and (os.environ.get("ROTATION_DISPATCH_MODE") or "observe") != "off":
         open_ = [e["dispatch"] for e in events if e.get("kind") == "agent.dispatch" and isinstance(e.get("dispatch"), dict)
                  and e["dispatch"].get("decision") == "allow" and e["dispatch"].get("id") not in checked]
-        tid = tool_use_id(path) if open_ else None
         dispatch = next((d for d in reversed(open_) if tid and d.get("toolUseId") == tid), None)
         if dispatch is None and open_ and path and os.path.isfile(path):
             p = first_prompt(path)
             sha = hashlib.sha256(p.encode()).hexdigest()[:16] if p else None
             dispatch = next((d for d in reversed(open_) if sha and d.get("promptSha") == sha), None)
-    if start is None and dispatch is None:
+    review_ref = dispatch or linked or {}
+    is_review = reviewer_type(review_ref)
+    origin = originating_round(events, review_ref.get("id") or review_ref.get("dispatch")) if is_review else None
+    if start is None and dispatch is None and not is_review:
         return []
     act = actual(path)
     bg = payload.get("background_tasks")
     out = []
-    if start is not None:
+    if is_review:
+        if status := lifecycle(events, review_ref, payload, act, start, origin):
+            out.append(status)
+    elif start is not None:
         doc = {"name": start.get("name"), "role": start.get("role"), "model": start.get("model"), "id": agent_id}
         kind = "agent.stop" if start.get("role") == "rotation" else ("agent.end" if not ended else None)
         paused = own_running_tasks(path, bg) if kind == "agent.end" else []
@@ -275,11 +266,12 @@ def stop(payload, log, kdir):
     if dispatch is not None:
         kind, diff, reason = compare(dispatch, act)
         if kind:
+            bound = {"reviewHookRound": origin} if origin else {}
             out.append(line(kind, check={
                 "dispatch": dispatch["id"], "toolUseId": dispatch.get("toolUseId"), "step": dispatch.get("step"),
                 "attempt": dispatch.get("attempt"), "agentId": agent_id, "subagentType": dispatch.get("subagentType"),
                 "type": dispatch.get("type"), "expected": dispatch.get("expected"), "actual": act, "diff": diff,
-                "reason": reason, "transcript": path}, backgroundTasks=bg if isinstance(bg, list) else None))
+                "reason": reason, "transcript": path}, backgroundTasks=bg if isinstance(bg, list) else None, **bound))
     return out
 
 

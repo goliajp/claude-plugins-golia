@@ -9,6 +9,7 @@ from pathlib import Path
 from dispatch_audit import read_events
 from dispatch_holds import failed_reviews
 from review_accounting import KINDS, Reviews, fields
+from review_lifecycle import originating_round
 
 
 def read_marker(name):
@@ -79,6 +80,20 @@ def check_submission(kind, doc, events, rid):
     return rejection, reason
 
 
+def checked_hook(record, path, origin):
+    record["rotationId"] = origin
+    observed = current_round()
+    if observed == origin and not any(e.get("kind") == "rotation.end" and e.get("rotationId") == origin
+                                      for e in read_events(path) if isinstance(e, dict)):
+        return [record]
+    check = fields(record.get("check"))
+    rejected = {"class": "late-end", "requestedKind": record["kind"], "observedRound": observed,
+                "dispatch": check.get("dispatch") or fields(record.get("dispatch")).get("id"),
+                "reviewer": check.get("agentId") or fields(record.get("agent")).get("id"),
+                "reason": "reviewer hook tried to append after the dispatch's rotation closed"}
+    return [ancillary(record, "review.rejected", "reviewRejection", rejected, review_rejection=True)]
+
+
 def checked_records(record, path, rid):
     record["rotationId"] = rid or None
     events = read_events(path)
@@ -92,9 +107,14 @@ def checked_records(record, path, rid):
     else:
         rejection, problem = check_submission(record["kind"], record, events, rid)
     if problem:
-        print(f"event.sh: {problem}", file=sys.stderr)
         rejection = rejection or {"requestedKind": record["kind"], "class": "conflict",
                                   "reason": problem, **evidence_fields(record)}
+        origin = originating_round(events, rejection.get("dispatch"))
+        if origin and origin != rid:
+            rejection.update(observedRound=rid, **{"class": "round-changed"})
+            rejection["reason"] = problem = "review dispatch belongs to a previous rotation in this lane"
+            record["rotationId"] = origin
+        print(f"event.sh: {problem}", file=sys.stderr)
         return [ancillary(record, "review.rejected", "reviewRejection", rejection, review_rejection=True)], 3
     if record["kind"] == "review.result" and record["review"].get("verdict") == "fail":
         step = record["review"]["step"]

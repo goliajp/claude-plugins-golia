@@ -30,13 +30,20 @@ claude_dispatch() {
   printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_use_id":"%s","tool_input":{"subagent_type":"%s","description":"%s#1 review","prompt":"fixture %s"}}\n' \
     "$1" "$2" "$3" "$1" | run bash "$BIN/dispatch_hook.sh" || exit 1
 }
+send_stop() {
+  printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"%s","agent_type":"%s","agent_transcript_path":"%s","background_tasks":%s}
+'     "$1" "$2" "$TMP/agent-$1.jsonl" "${3:-[]}" | run bash "$BIN/subagent_stop_hook.sh" || exit 1
+}
 claude_stop() {
-  local transcript="$TMP/agent-$2.jsonl"
-  printf '%s\n' '{"type":"assistant","effort":"medium","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"fixture"}]}}' \
-    '{"type":"user","message":{"content":[{"type":"tool_result","content":"fixture background job"}]}}' > "$transcript"
-  printf '{"toolUseId":"%s"}\n' "$1" > "${transcript%.jsonl}.meta.json"
-  printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"%s","agent_type":"%s","agent_transcript_path":"%s","background_tasks":%s}\n' \
-    "$2" "$3" "$transcript" "${4:-[]}" | run bash "$BIN/subagent_stop_hook.sh" || exit 1
+  local transcript="$TMP/agent-$2.jsonl" model=claude-opus-5-5
+  [ "$3" != plan-local ] || model=claude-fable-5-2
+  printf '{"type":"assistant","effort":"medium","message":{"role":"assistant","model":"%s","content":[{"type":"text","text":"fixture"}]}}
+'     "${5:-$model}" > "$transcript"
+  printf '%s
+' '{"type":"user","message":{"content":[{"type":"tool_result","content":"fixture background job"}]}}' >> "$transcript"
+  printf '{"toolUseId":"%s"}
+' "$1" > "${transcript%.jsonl}.meta.json"
+  send_stop "$2" "$3" "${4:-[]}"
 }
 num() { python3 - "$EV" "$1" <<'PY'
 import json,sys
@@ -135,7 +142,9 @@ row = json.load(open(sys.argv[1]))["results"]
 report = row["reviewEvidence"]
 by_id = {item["dispatch"]: item for item in report["dispatches"]}
 assert row["red"] == row["amber"] == []
-assert report["properlyLinked"] == 4 and report["completed"] == 6 and report["completedTries"] == 3
+assert report["properlyLinked"] == 3 and report["completed"] == 6 and report["completedTries"] == 3, report
+assert report["abnormalCompleted"] == 2, report
+assert by_id["claude-design"]["status"] == "abnormal" and by_id["claude-design"]["results"]
 assert by_id["codex-2"]["status"] == "missing"
 assert by_id["codex-3"]["state"] == "running" and by_id["claude-unresolved"]["state"] == "unresolved"
 assert by_id["claude-design"]["state"] == "completed"
@@ -146,7 +155,20 @@ eq 'close JSON use one denominator and distinguishes missing, unresolved and rej
 grep -q 'codex-2.*completed / missing' "$TMP/verdicts/r-review.verdict.md"
 eq 'close Markdown names the completed reviewer with no result' "$?" 0
 
-run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP"
-eq 'concurrent duplicates and round transitions are decided under the append lock' "$?" 0
+. "$HERE/fixtures/review_identity_cases.sh"
+
+for race in duplicate round; do
+  run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" "$race"
+  eq "$race is decided under the actual append lock" "$?" 0
+  out=$(run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" "$race" --without-lock 2>&1)
+  eq "$race rejects the no-flock control" "$?" 1
+  printf '%s
+' "$out"
+  grep -qF "$race: review writer did not block while the parent held the append lock" <<<"$out"
+  eq "$race negative control reached the emitter and failed the lock assertion" "$?" 0
+done
+run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" hook
+eq 'rotation change after actual stop hook decision preserves both late receipts in the dispatch round' "$?" 0
+. "$HERE/fixtures/review_lane_cases.sh"
 echo "review_accounting_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

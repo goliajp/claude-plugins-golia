@@ -40,7 +40,7 @@ fi
 [ -f "$EVENTS_LOG" ] || exit 0
 command -v python3 >/dev/null 2>&1 || { autorun_hook_error subagent_stop_hook "python3 not found"; exit 0; }
 err=$(mktemp "${TMPDIR:-/tmp}/rotation-hook.XXXXXX") || exit 0
-out=$(printf '%s' "$input" | python3 "$SCRIPT_DIR/dispatch_lib.py" stop - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)" 2>"$err")
+out=$(printf '%s' "$input" | ROTATION_CURRENT_ID=$(autorun_current_rotation_id) python3 "$SCRIPT_DIR/dispatch_lib.py" stop - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)" 2>"$err")
 rc=$?
 [ "$rc" -eq 0 ] || autorun_hook_error subagent_stop_hook "exit $rc: $(grep . "$err" | tail -1)"
 rm -f "${err:?}"

@@ -31,7 +31,12 @@ rc = 0
 fd = os.open(dest, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
 records = [out]
-if "ROTATION_REVIEW_ROUND" in os.environ and (out["kind"] in ("review.result", "design.review")
+if origin := out.pop("reviewHookRound", None):
+    sys.dont_write_bytecode = True
+    from review_append import checked_hook
+
+    records = checked_hook(out, dest, origin)
+elif "ROTATION_REVIEW_ROUND" in os.environ and (out["kind"] in ("review.result", "design.review")
         or (out["kind"] in ("agent.start", "agent.end") and isinstance(out.get("agent"), dict)
             and out["agent"].get("review"))):
     sys.dont_write_bytecode = True

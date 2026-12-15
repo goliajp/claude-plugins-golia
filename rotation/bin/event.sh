@@ -39,7 +39,7 @@
 #                     permit.effort= permit.step=<the step of the dispatch it allows> [permit.attempt=int: permit.tier=]
 #                     — one escalated dispatch of that type and step, in the round it is issued in (the event's
 #                     rotationId). Anyone who can run this script can issue one: who may is not checked yet
-#   design.review     design.step= design.verdict=pass|fail design.reviewer=  — the review of a step's revised design;
+#   design.review     design.step= design.try=int: design.verdict=pass|fail design.reviewer= design.dispatch=
 #                     a pass lets workers at a step that went back to design again. A review.result fail that is the
 #                     step's second in the round since its last passing design review also records step.redesign
 #
@@ -85,6 +85,8 @@ doc = {}
 for arg in args:
     if '=' not in arg:
         fail(f"expected key=value, got '{arg}'")
+    if arg.startswith('reviewHookRound='):
+        fail('reviewHookRound is reserved for the reviewer lifecycle hook')
     key, v = arg.split('=', 1)
     if v.startswith('int:'):
         try:

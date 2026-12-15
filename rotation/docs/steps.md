@@ -65,15 +65,25 @@ agent.review.dispatch=<dispatch id> agent.review.step= agent.review.attempt=int:
 the check can establish the same identity. A Codex dispatcher registers its actual agent id with the same fields,
 sets family to `codex` and uses a unique id for that generation in place of the Claude dispatch id. Close a manual
 review with `event.sh agent.end agent.name= agent.id= agent.review.dispatch=<generation id>`. Use the same id
-to link the result even when the result is recorded after completion.
+to link the result even when the result is recorded after completion. One real agent id has one review dispatch in a
+round across both families. Continuing a paused call reuses that recorded identity. For a distinct review assignment
+use an independently dispatched reviewer; a new display name or generation string is not a new execution.
 
 A second result for the same dispatch is refused and logged with its reason. Separate reviewers on one try each
 have their own dispatch and result. The close report distinguishes linked results, completed reviewers missing a
 result, conflicts, paused, abandoned or unresolved dispatches, and legacy records without a dispatch link. These
-findings are advisory. New results need a dispatch link. A command that omits the id can still succeed when one
+findings are advisory. A review dispatch without a description beginning with `<step>#<try>` is unlinkable and
+outside the completed-review denominator. Deviations and unverified stops are shown as abnormal evidence, apart from
+normal verification. New results need a dispatch link. A command that omits the id can still succeed when one
 registered identity or completion check uniquely establishes the link. Historical unlinked events remain visible
 even when later evidence identifies a role mismatch. Their decisions use the identity evidence available when the
-verdict was recorded. An abandoned reviewer is outside the completed-review denominator.
+verdict was recorded. An abandoned reviewer is outside the completed-review denominator. When a legacy result can
+already be associated with the same actual reviewer, step and try, a new linked result cannot add another verdict.
+
+The close fill reads the current lane's `EVENTS_LOG` resolved by its kernel entry point. Identical generation
+spelling across lane logs creates independent registrations. A completion or result that arrives after rotation
+closure is saved as a rejection in the dispatch's original lane and round with the observed round; it does not
+complete the review. Re-filling that round includes the later evidence.
 
 A step whose implementation review fails twice in a round goes back to design. The second effective failure since
 the step's last passing design review records `step.redesign` with the two result event ids. The dispatch hook holds
