@@ -36,6 +36,21 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(*step.sh rule *)",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/ruling_hook.sh\""
+          },
+          {
+            "type": "command",
+            "if": "Bash(*event.sh step.ruling *)",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/ruling_hook.sh\""
+          }
+        ]
+      },
+      {
         "matcher": "Agent",
         "hooks": [
           {

@@ -26,6 +26,8 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from step_lib import SIZE, TIERS, bound, class_rows, git, read_events, steps, table  # noqa: E402,F401
+from rework_lib import calculate  # noqa: E402
+from review_accounting import Reviews  # noqa: E402
 from evidence_lib import (CHECK_REMOTES, check_of, covers, for_step, launch_of, review_events_for_arbiter,  # noqa: E402,F401
                           review_try_matches, same, window)
 
@@ -298,6 +300,14 @@ def unattributed(events, cur, ctx, done):
 
 
 def run_step(ctx, st, events, prior):
+    state = calculate(Reviews(events, ctx['rid']), st['id'])
+    if state.status == 'manager-hold':
+        return [f"ARBITER to-manager step={st['id']} reason=manager ruling required after redesign {state.count}"], []
+    if state.status != 'clear':
+        return [f"ARBITER wait step={st['id']} reason={state.status}"], []
+    if state.released >= 0:
+        ctx = dict(ctx, review_events=[e for e in ctx['review_events'] if (e.get('review') or {}).get('verdict') != 'pass'
+                                       or e.get('id') in state.pass_events])
     """(lines, events to record) for the step's last try"""
     tr = st['tries'][-1]
     if any(r['ts'] > tr['ts'] for r in st['replans']):

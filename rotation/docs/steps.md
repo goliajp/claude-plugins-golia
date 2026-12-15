@@ -60,11 +60,12 @@ A check covers a try when its sha is the try's commit or a descendant of it. Whe
 or a remote gate job) covers several steps that have no verdict yet, the arbiter prints `ARBITER unattributed` and records nothing: run the steps' checks
 apart, or record `step.fail` on the step at fault.
 
-For an implementation review use `event.sh review.result review.step= review.try=int: review.verdict=pass|fail
+For an implementation review use `event.sh review.result review.step= review.sha=<commit> review.verdict=pass|fail
 review.points=int: review.reviewer=<agent id> review.dispatch=<dispatch id>`. For a design review use
 `event.sh design.review design.step= design.try=int: design.verdict=pass|fail design.reviewer=<agent id>
 design.dispatch=<dispatch id>`. The canonical reviewer type is `reviewer` for implementation and `reviewer-plan`
-for design. Use the step and try from the dispatch description. A change's implementer cannot review that change.
+for design. The kernel derives the implementation try from the dispatch and numbers outcomes for each step and
+review type. The reviewed commit is recorded as a full object id. A change's implementer cannot review that change.
 
 For Claude, copy the allowed Agent dispatch id and the actual agent id returned by the call. To submit before the
 completion hook, the dispatcher registers the identity first with `event.sh agent.start agent.name= agent.id=
@@ -102,12 +103,21 @@ closure is saved as a rejection in the dispatch's original lane and round with t
 complete the review. The observed round's close report automatically includes the rejection and names the original
 round. Re-filling the original round also includes the later evidence.
 
-A step whose implementation review fails twice in a round goes back to design. The second effective failure since
-the step's last effective passing design review records `step.redesign` with the two result event ids, whether the
-second failure becomes effective on submission or on its Claude check. The dispatch hook holds committing workers
-while the step has two effective failures after its last passing design review. A confirmed design pass resets the
-hold without calling the arbiter. If later identity evidence invalidates a failure, the hook recomputes the hold and
-keeps the earlier `step.redesign` event in the log. Duplicate submissions and reviews of an earlier round do not count.
+Two effective implementation review failures return a step to design and record the result ids in `step.redesign`.
+While the redesign is open, the kernel refuses implementation passes and completion, including submissions from the
+executor. A qualifying design pass clears the current batch. Completion after clearance needs a fresh trusted code
+review pass for the exact new commit descended from the clearance head. A late review confirmation can reopen a
+previously completed step.
+
+A second redesign for the same step and round waits for a manager ruling. Only `step.sh rule <id> split --into <a,b>
+--reason <text>`, `step.sh rule <id> abandon --reason <text>`, or `step.sh rule <id> change-plan --plan <file>
+--reason <text>` resolves that hold. A split child is registered with `step.sh add <child> --from <id> ...` and starts
+under design review. A changed plan also needs design review. A design pass alone does not release a manager hold.
+
+A pending manager ruling stays out of the completed count and is carried into the handoff and the next round's
+queue. The kernel compares the caller with the current manager session and records the available session and agent
+identifiers. The Claude Bash hook catches direct subagent calls to the ruling command. The hook guards against
+accidental invocation; script wrapping and processes with access to the event log require separate identity controls.
 
 Record debug findings with `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
 debug.report=`.

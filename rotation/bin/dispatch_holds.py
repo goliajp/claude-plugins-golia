@@ -14,6 +14,7 @@ The dispatch hook records the holds in agent.dispatch (`held`) in every mode and
 import os
 
 from review_accounting import Reviews
+from rework_lib import calculate
 
 COMMITTING = ("worker", "worker-mech")
 CHECK_KINDS = ("agent.verified", "agent.deviation", "agent.unverified")
@@ -90,8 +91,12 @@ def holds(events, rid, ty, step=None):
                         "why": f"{len(run)} committing workers of this round are running (ROTATION_MAX_COMMITTERS={cap}): "
                                f"{names}; dispatch this one when one of them has ended"})
     if ty in COMMITTING and step:
-        fails = failed_reviews(events, rid, step)
-        if len(fails) >= REVIEW_FAILS:
+        state = calculate(Reviews(events, rid), step)
+        fails = state.failures
+        if state.status == "manager-hold":
+            out.append({"hold": "manager-hold", "step": step, "reviews": fails,
+                        "why": f"step {step} reached redesign {state.count}; the manager must rule"})
+        elif state.status in ("redesign", "design-required", "closed"):
             out.append({"hold": "redesign", "step": step, "reviews": fails,
                         "why": f"step {step} failed review {len(fails)} times in this round and is back to design: no worker "
                                f"for it until its revised design passes review (`event.sh design.review design.step={step} "

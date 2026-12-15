@@ -76,7 +76,7 @@ def probed(marker, *args, payload=None):
 
 def result(marker):
     return probed(marker, str(bin_dir / "event.sh"), "review.result", f"review.dispatch={generation}", f"review.step={step}",
-                  "review.try=int:1", f"review.reviewer={actor}", "review.verdict=fail", "review.points=int:1")
+                  "review.try=int:1", f"review.reviewer={actor}", "review.verdict=fail", "review.points=int:1", "review.sha=HEAD")
 
 
 def observe_blocked(process, marker):

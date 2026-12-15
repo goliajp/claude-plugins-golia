@@ -128,6 +128,10 @@ def apply(st, k, s, e):
         st['state'], st['evidence'] = 'done', s.get('evidence', '')
         if tr:
             tr['done'] = {'sha': s.get('sha'), 'evidence': s.get('evidence'), 'ts': e.get('ts') or 0}
+    elif k == 'step.redesign' and s.get('schema') == 2 and st['state'] == 'done':
+        st['state'], st['evidence'] = 'started', None
+        if tr:
+            tr['done'] = None
     elif k == 'step.drop':
         st['state'], st['evidence'] = 'dropped', s.get('reason', '')
     elif k == 'step.fail':
@@ -158,8 +162,11 @@ def steps(events, rid=None):
         if not i:
             continue
         key = (e.get('rotationId'), i)
-        if k == 'step.add':
+        if k in ('step.add', 'step.carry'):
             out.setdefault(key, new_step(e, s, i))
+            if k == 'step.carry':
+                out[key]['state'] = 'started'
+                out[key]['note'] = 'manager ruling carried from ' + (s.get('originRound') or 'previous rotation')
         elif key in out:
             apply(out[key], k, s, e)
     return out
@@ -214,6 +221,18 @@ def view(log, rid, mode, arg=None, repo=None):
         rows = cur
     else:
         rows = list(steps(events, rid).values())
+    if mode in ("list", "json", "next"):
+        from review_accounting import Reviews
+        from rework_lib import calculate, effective_order
+
+        ledger = Reviews(events, rid)
+        ordered = effective_order(ledger)
+        for st in rows:
+            state = calculate(ledger, st["id"], ordered)
+            if state.status in ("manager-hold", "redesign", "design-required"):
+                st["state"] = "started"
+                st["note"] = f"{state.status}: redesign {state.count}"
+                st["rework"] = state.status
     if mode == 'bound':
         # the bundles this round's rplan.start events bound it to, one per line, in order
         seen = []
@@ -236,7 +255,7 @@ def view(log, rid, mode, arg=None, repo=None):
         print(json.dumps([{k: v for k, v in st.items() if k not in ('features',)} for st in rows], ensure_ascii=False))
     elif mode == 'next':
         for st in rows:
-            if st['state'] in ('planned', 'started'):
+            if st['state'] in ('planned', 'started') and st.get('rework') != 'manager-hold':
                 print('%s\t%s\t%s\t%s' % (st['id'], st['state'], st['text'], st['note'] or ''))
                 return 0
         return 1

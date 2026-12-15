@@ -100,7 +100,7 @@ def stop(ident, aid):
 
 def verdict(ident, aid):
     return ("review.result", "review.step=s-race", "review.try=int:1", f"review.reviewer={aid}",
-            f"review.dispatch={ident}", "review.verdict=fail", "review.points=int:1")
+            f"review.dispatch={ident}", "review.verdict=fail", "review.points=int:1", "review.sha=HEAD")
 
 
 def park(script, *args, key, position="before", payload=None, command="bash"):

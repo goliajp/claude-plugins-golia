@@ -7,11 +7,12 @@ import sys
 from pathlib import Path
 
 from dispatch_audit import CHECK_KINDS, read_events
-from dispatch_holds import REVIEW_FAILS, redesign_failures
 from review_accounting import Reviews
 from review_identity import KINDS, eligible_reviewers, fields
 from review_lifecycle import originating_round
 from review_results import result_problem
+from rework_lib import calculate
+from step_lib import steps
 
 
 def read_marker(name):
@@ -56,7 +57,7 @@ def ancillary(record, kind, key, value, reuse_id=False):
     return row
 
 
-def check_submission(kind, doc, ledger):
+def check_submission(kind, doc, ledger, release_proof):
     if kind == "agent.start":
         return None, ledger.registration_problem(fields(doc.get("agent")))
     if kind == "agent.end":
@@ -77,7 +78,24 @@ def check_submission(kind, doc, ledger):
             verdict.update(dispatch=ident, reviewer=actor)
             if verdict.get("try") is None and row["linkable"]:
                 verdict["try"] = row["subject"][2]
+    dispatch = verdict.get("dispatch")
+    row = ledger.dispatches.get(dispatch) if isinstance(dispatch, str) else None
+    if row:
+        if row["linkable"]:
+            verdict.setdefault("try", row["subject"][2])
     problem = result_problem(ledger, kind, verdict)
+    if problem is None and kind == "review.result" and verdict["verdict"] == "pass":
+        state = calculate(ledger, verdict["step"])
+        if state.status != "clear":
+            problem = "redesign-open", f"step {verdict['step']} is held for {state.status}"
+        elif state.released >= 0:
+            post_release = ledger.events[state.released + 1:]
+            if not state.release_event or release_proof != state.release_event:
+                problem = "stale-design", "review.sha must identify a commit after the recorded design clearance"
+            elif verdict.get("sha") in state.earlier_shas:
+                problem = "stale-design", "the reviewed commit was already recorded before design clearance"
+            elif not any(event.get("id") == row["evidence"] for event in post_release):
+                problem = "stale-design", "dispatch predates the latest design clearance"
     if problem is None:
         return None, None
     label, reason = problem
@@ -93,14 +111,17 @@ def check_submission(kind, doc, ledger):
 
 
 def review_transition(record, events, rid, step, dispatch, before):
-    after = Reviews(events + [record], rid).effective
+    ledger = Reviews(events + [record], rid)
+    after = ledger.effective
     records = [record]
-    failures = redesign_failures(after, step)
-    if len(failures) >= REVIEW_FAILS > len(redesign_failures(before, step)):
-        print(f"step {step} failed review twice this round: back to design (step.redesign); "
-              "no worker for it until a design.review pass", file=sys.stderr)
-        records.append(ancillary(record, "step.redesign", "step",
-                                 {"id": step, "fails": REVIEW_FAILS, "reviews": failures[:REVIEW_FAILS]}))
+    state = calculate(ledger, step)
+    known = {frozenset(fields(event.get("step")).get("reviews") or ()) for event in ledger.events
+             if event["kind"] == "step.redesign"}
+    for transition in state.transitions:
+        if frozenset(transition["reviews"]) not in known:
+            print(f"step {step} redesign {transition['ordinal']}: {transition['hold']} decision required",
+                  file=sys.stderr)
+            records.append(ancillary(record, "step.redesign", "step", transition))
     prior_ids = {event.get("id") for event in before}
     for event in after:
         result = fields(event.get("review"))
@@ -133,6 +154,7 @@ def checked_hook(record, path, origin):
 
 def checked_records(record, path, rid):
     record["rotationId"] = rid or None
+    release_proof = record.pop("reviewBasis", None)
     events = read_events(path)
     active = current_round()
     observed = observed_round(events, active)
@@ -145,7 +167,7 @@ def checked_records(record, path, rid):
             rejection["observedRound"] = observed
     else:
         ledger = Reviews(events, rid)
-        rejection, problem = check_submission(record["kind"], record, ledger)
+        rejection, problem = check_submission(record["kind"], record, ledger, release_proof)
         if rejection and rejection["class"] == "unlinkable":
             return [ancillary(record, "review.unlinked", "reviewUnlinked", rejection, reuse_id=True)], 4, None
     if problem:
@@ -158,6 +180,16 @@ def checked_records(record, path, rid):
             record["rotationId"] = origin
         print(f"event.sh: {problem}", file=sys.stderr)
         return [ancillary(record, "review.rejected", "reviewRejection", rejection, reuse_id=True)], 3, None
+    if record["kind"] in KINDS:
+        key, _ = KINDS[record["kind"]]
+        verdict = record[key]
+        kind = record["kind"]
+        verdict["ordinal"] = 1 + sum(1 for event in ledger.events if event["kind"] == kind
+                                    and fields(event.get(key)).get("step") == verdict["step"])
+        verdict["type"] = "code" if key == "review" else "design"
+        if key == "design":
+            plan = steps(ledger.events, rid).get((rid, verdict["step"]), {})
+            verdict.setdefault("planVersion", plan.get("planVersion"))
     if record["kind"] == "review.result":
         review = record["review"]
         return review_transition(record, events, rid, review["step"], review["dispatch"], ledger.effective)

@@ -112,7 +112,9 @@ registered_review() {
   local step=$1 try=$2 verdict=$3 type=$4 kind=$5 prefix=$6
   local id="$type-$step-$try-$verdict"
   henv bash "$KBIN/event.sh" agent.start "agent.id=$id" "agent.name=$id" agent.role=reviewer     agent.review.family=codex "agent.review.type=$type" "agent.review.dispatch=$id" "agent.review.step=$step"     "agent.review.attempt=int:$try" >/dev/null || return
-  henv bash "$KBIN/event.sh" "$kind" "$prefix.step=$step" "$prefix.try=int:$try" "$prefix.verdict=$verdict"     "$prefix.points=int:1" "$prefix.reviewer=$id" "$prefix.dispatch=$id" >/dev/null
+  local evidence=()
+  if [ "$kind" = review.result ]; then evidence=(review.sha=HEAD); fi
+  henv bash "$KBIN/event.sh" "$kind" ${evidence[@]+"${evidence[@]}"} "$prefix.step=$step" "$prefix.try=int:$try" "$prefix.verdict=$verdict"     "$prefix.points=int:1" "$prefix.reviewer=$id" "$prefix.dispatch=$id" >/dev/null
 }
 review() { registered_review "$@" reviewer review.result review; }
 design() { registered_review "$@" reviewer-plan design.review design; }

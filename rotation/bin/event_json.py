@@ -44,6 +44,17 @@ elif "ROTATION_REVIEW_ROUND" in os.environ and (out["kind"] in ("review.result",
     from review_append import checked_records
 
     records, rc, review_receipt = checked_records(out, dest, os.environ["ROTATION_REVIEW_ROUND"])
+elif "ROTATION_REVIEW_ROUND" in os.environ and (out["kind"] in ("step.done", "step.drop", "step.replan", "step.ruling")
+        or (out["kind"] == "step.add" and out.get("step", {}).get("from"))):
+    sys.dont_write_bytecode = True
+    from rework_append import checked_step
+
+    records, rc = checked_step(out, dest, os.environ["ROTATION_REVIEW_ROUND"])
+elif out["kind"] == "rotation.end":
+    sys.dont_write_bytecode = True
+    from rework_append import close_with_carry
+
+    records = close_with_carry(out, dest)
 data = "".join(map(encode, records)).encode()
 while data:
     data = data[os.write(fd, data):]
