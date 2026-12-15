@@ -47,7 +47,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-usage() { echo "usage: step.sh add|start|retry|note|done|fail|replan|drop <id> [options] [text...] | list [--json|--all] | next" >&2; exit 2; }
+usage() { echo "usage: step.sh add|start|retry|note|done|fail|replan|drop|rule <id> [options] [text...] | list [--json|--all] | next" >&2; exit 2; }
 [ "$#" -ge 1 ] || usage
 CMD=$1; shift
 RID=$(autorun_current_rotation_id)
@@ -58,21 +58,22 @@ case "$CMD" in
     case "${1:-}" in --json) view json ;; --all) view all "$PROJECT_DIR" ;; *) view list "$PROJECT_DIR" ;; esac
     exit 0 ;;
   next) view next; exit $? ;;
-  add|start|retry|note|done|fail|replan|drop) ;;
+  add|start|retry|note|done|fail|replan|drop|rule) ;;
   *) usage ;;
 esac
 [ "$#" -ge 1 ] || usage
 ID=$1; shift
 case "$ID" in ''|*[!A-Za-z0-9._-]*) echo "step.sh: id '$ID' must be letters, digits, . _ -" >&2; exit 2 ;; esac
 
-CLASS=""; PLAN=""; BY=""; AS=""; BRANCH=""; WORKTREE=""; TIER=""; FINAL=0; CLAIMS=(); WORDS=()
+CLASS=""; PLAN=""; BY=""; AS=""; BRANCH=""; WORKTREE=""; TIER=""; FINAL=0; INTO=""; FROM=""; REASON=""; CLAIMS=(); WORDS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --class|--plan|--by|--as|--branch|--worktree|--tier|--claim)
+    --class|--plan|--by|--as|--branch|--worktree|--tier|--claim|--into|--from|--reason)
       [ "$#" -ge 2 ] || usage
       case "$1" in
         --class) CLASS=$2 ;; --plan) PLAN=$2 ;; --by) BY=$2 ;; --as) AS=$2 ;; --branch) BRANCH=$2 ;;
-        --worktree) WORKTREE=$2 ;; --tier) TIER=$2 ;; --claim) CLAIMS+=("$2") ;;
+        --worktree) WORKTREE=$2 ;;
+        --into) INTO=$2 ;; --from) FROM=$2 ;; --reason) REASON=$2 ;; --tier) TIER=$2 ;; --claim) CLAIMS+=("$2") ;;
       esac
       shift 2 ;;
     --final) FINAL=1; shift ;;
@@ -186,6 +187,7 @@ case "$CMD" in
     if [ "${#CLAIMS[@]}" -gt 0 ]; then
       KV+=("step.claim=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${CLAIMS[@]}")")
     fi
+    [ -z "$FROM" ] || KV+=("step.from=$FROM")
     rec step.add "step.id=$ID" "step.text=$TEXT" "${KV[@]}" ;;
   start)
     need planned started
@@ -240,6 +242,21 @@ case "$CMD" in
     to=$(printf '%s\n' "$PK" | sed -n 's/^step.planVersion=//p')
     [ "$to" != "$PLANVER" ] || { echo "step.sh: step '$ID' is already at plan version $to" >&2; exit 2; }
     rec step.replan "step.id=$ID" "step.from=${PLANVER:-}" "step.to=$to" "step.plan=$PLAN" ;;
+  rule)
+    KV=()
+    case "$TEXT" in
+      split)
+        [ -n "$INTO" ] || usage
+        KV+=("step.into=list:$INTO") ;;
+      abandon) ;;
+      change-plan)
+        [ -n "$PLAN" ] || usage
+        pk=$(plan_kv "$PLAN") || exit 2
+        to=$(printf '%s\n' "$pk" | sed -n 's/^step.planVersion=//p')
+        KV+=("step.plan=$PLAN" "step.to=$to") ;;
+      *) usage ;;
+    esac
+    rec step.ruling "step.id=$ID" "step.action=$TEXT" "step.reason=$REASON" "${KV[@]}" ;;
   drop)
     [ -n "$TEXT" ] || { echo "step.sh: drop needs the reason" >&2; exit 2; }
     need planned started

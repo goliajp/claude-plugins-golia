@@ -1,0 +1,128 @@
+"""Check the Bash matcher and send each case through the actual ruling hook."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+bin_dir = Path(sys.argv[1]).resolve()
+rules = json.loads((bin_dir.parent / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+hooks = [hook for rule in rules if rule["matcher"] == "Bash" for hook in rule["hooks"]]
+assert len(hooks) == 1 and "if" not in hooks[0] and hooks[0]["timeout"] == 10
+invocation = hooks[0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(bin_dir.parent))
+ruling = "hardev step rule s1 abandon --reason x"
+refused = (
+    ruling,
+    "hardev step [r]ule s1 abandon --reason x",
+    "bash step.sh ru[l]e s1 abandon --reason x",
+    "hardev step r*e s1 abandon --reason x",
+    "hardev step r?le s1 x > /tmp/o",
+    "hardev step r?le s1 x 2>&1",
+    "hardev step r?le s1 x &",
+    "hardev step 'r?le' s1 x 'unterminated",
+    "cd docs && hardev --lane main step r*e s1 abandon --reason x",
+    "bash .claude/rotation/step.sh rule s1 abandon --reason x",
+    "bash .claude/rotation/event.sh step.ruling step.id=s1",
+    'hardev st""ep rule s1 abandon --reason x',
+    'hardev event add step.rul""ing step.id=s1',
+    'hardev event add "step".ruling step.id=s1',
+    r"hardev step r\ule s1 abandon --reason x",
+    r"hardev step $'\x72ule' s1 abandon --reason x",
+    r"hardev step $'\162ule' s1 abandon --reason x",
+    "bash bin/Step.sh rule s1 abandon --reason x",
+    'hardev step ru$""le s1 abandon --reason x',
+    "hardev step ru$()le s1 abandon --reason x",
+    "hardev step ru``le s1 abandon --reason x",
+    r"grep 'x$' f; hardev step rul\e s1 abandon --reason 'fixture'",
+    r"hardev event add step.ruli\ng step.id=s1",
+    r"hardev st\ep rule s1 abandon --reason x",
+    "hardev step r{u,}le s1 abandon --reason x",
+    "hardev event add step.ruling step.id=s1",
+    "hardev --project . step rule held abandon --reason x",
+    "hardev step -- rule held abandon --reason x",
+    "hardev --lane main event add step.ruling step.id=s1",
+    "FOO=1 " + ruling,
+    f'bash "{bin_dir}/step.sh" rule held abandon --reason x',
+    "hardev step --lane=main rule held abandon --reason x",
+    "true && " + ruling,
+    f'out="$({ruling})"',
+    f'out=`{ruling}`',
+    f"sh -c '{ruling}'",
+    f"bash -lc '{ruling}'",
+    f"bash <<< '{ruling}'",
+    f"echo '{ruling}' | sh",
+    f"cat <<'DOC'\n{ruling}\nDOC",
+    f"cat it's\n{ruling}",
+    f"printf %s $'can\\'t'\n{ruling}",
+    *(f"{prefix} {ruling}" for prefix in ("exec", "env -i", "timeout 60", "nohup", "time -p", "xargs")),
+    f"{{ {ruling}; }}",
+    f"if false; then true; else {ruling}; fi",
+    f"> result.txt {ruling}",
+    "har\\\ndev st\\\nep ru\\\nle s1 abandon --reason x",
+    "H=hardev; $H step rule s1 abandon --reason x",
+    "$H step rule s1 abandon --reason x",
+    f'cat "$({ruling})"',
+    "cat step.ruling > notes.txt",
+    "cat step.ruling <(bash script.sh)",
+    "sed -n 'w step.ruling' events.jsonl",
+    "sed -n '1e touch step.ruling' events.jsonl",
+    """awk 'BEGIN {system("touch step.ruling")}'""",
+    "awk -f step.ruling events.jsonl",
+    "rg --pre=step.ruling event",
+    "rg --hostname-bin step.ruling event",
+    "git diff --output=step.ruling",
+    "git show --ext-diff step.ruling",
+    "less -ostep.ruling events.jsonl",
+)
+allowed = (
+    "git grep 'step.ruling'",
+    "git log --oneline -- step.ruling",
+    "git show HEAD:step.ruling",
+    "git diff -- step.ruling",
+    "rg -n 'hardev step rule' docs | head -n 2",
+    "grep -c step.ruling events.jsonl && wc -l events.jsonl",
+    "cat notes.txt; tail -n 1 step.ruling",
+    "sed -n '1,3p' step.ruling",
+    "awk '/step.ruling/ {print $1}' events.jsonl",
+    "jq '.[] | select(.kind == \"step.ruling\")' events.json",
+    "less -N step.ruling",
+    "rg 'step.ruling' docs\ncat notes.txt",
+    "cd docs && rg -n 'step.ruling' ./*.md 2>/dev/null | head -n 2",
+    "rg -- 'step.ruling' *.md 2> /dev/null",
+    "grep -n 'step.ruling' *.md 2>/dev/null",
+    'hardev step note s1 "lint rule fixed"',
+    'hardev --project . step --lane main add s1 "review rule"',
+    'hardev step start s1 --branch rule',
+    'hardev step -- done s1 "rule checked"',
+    'cd docs && hardev step note s1 "step.ruling explained"',
+    *(f'hardev step {verb} s1 "lint rule fixed"' for verb in ("fail", "drop", "retry", "replan", "list", "next")),
+    *(f'bash "{bin_dir}/step.sh" {verb} s1 "rule fixed"'
+      for verb in ("note", "add", "start", "done", "fail", "drop", "retry", "replan")),
+    f'"{bin_dir}/step.sh" note s1 "rule fixed"',
+    "hardev step note s1 progress",
+)
+indirect_limits = (
+    "S=step; hardev $S rule s1 abandon --reason x",
+    "R=rule; hardev step $R s1 abandon --reason x",
+    "echo rule s1 abandon --reason x | xargs hardev step",
+    'set -- rule s1 abandon --reason x; hardev step "$@"',
+    'read -r R; hardev step "$R" s1 abandon --reason x',
+)
+for command, denied in [(c, True) for c in refused] + [(c, False) for c in (*allowed, *indirect_limits)]:
+    for agent in ("child", None):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                   "tool_input": {"command": command}, "session_id": "s1"}
+        if agent:
+            payload["agent_id"] = agent
+        result = subprocess.run(["bash", "-c", invocation], input=json.dumps(payload),
+                                capture_output=True, text=True, check=True)
+        if agent and denied:
+            assert result.stdout, command
+            assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny", command
+        else:
+            assert not result.stdout, (command, result.stdout)
+for raw in ("{", "[]", '{"tool_input":null}', '{"tool_input":{"command":1}}'):
+    result = subprocess.run(["bash", "-c", invocation], input=raw, capture_output=True, text=True)
+    assert result.returncode == 1 and not result.stdout, (raw, result)
+print(f"ruling hook: {len(refused)} denied and {len(allowed)} allowed for subagents; {len(indirect_limits)} indirect limits; all allowed for managers")

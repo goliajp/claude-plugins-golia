@@ -16,8 +16,8 @@ for lane in redlane bluelane; do
 <!-- results:end -->
 ' > "$TMP/$lane-verdict/r-$lane.verdict.md"
 done
-lane_event redlane review.result review.step=s1 review.try=int:1 review.reviewer=redlane review.dispatch=same-generation   review.verdict=pass review.points=int:0 >/dev/null || exit 1
-lane_event bluelane review.result review.step=s1 review.try=int:1 review.reviewer=redlane review.dispatch=same-generation   review.verdict=pass review.points=int:0 >/dev/null 2>&1
+lane_event redlane review.result review.sha=HEAD review.step=s1 review.try=int:1 review.reviewer=redlane review.dispatch=same-generation   review.verdict=pass review.points=int:0 >/dev/null || exit 1
+lane_event bluelane review.result review.sha=HEAD review.step=s1 review.try=int:1 review.reviewer=redlane review.dispatch=same-generation   review.verdict=pass review.points=int:0 >/dev/null 2>&1
 eq 'matching generation spelling cannot cross to another lane actor' "$?" 2
 for lane in redlane bluelane; do
   run env ROTATION_LANE="$lane" ROTATION_STATE_DIR="$TMP/$lane" ROTATION_STAMP_DIR="$TMP"     ROTATION_VERDICT_DIR="$TMP/$lane-verdict" bash "$BIN/close_verdict_fill.sh" "r-$lane" >/dev/null || exit 1

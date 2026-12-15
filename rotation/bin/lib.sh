@@ -342,7 +342,7 @@ autorun_record_event() {
   # id: the event's handle for the pages and rulings that cite it, <ts>-<8 hex>; events before 2.6.0 have none
   local now_ts
   now_ts=$(date +%s)
-  AUTORUN_APPEND_TO="$EVENTS_LOG" AUTORUN_EVENT_INTENT="$INTENT_FILE" \
+  AUTORUN_APPEND_TO="$EVENTS_LOG" AUTORUN_EVENT_INTENT="$INTENT_FILE" AUTORUN_EVENT_PROJECT="$PROJECT_DIR" \
     AUTORUN_EVENT_ROTATIONS="$ROTATIONS_LOG" AUTORUN_EVENT_INITIAL="$STATE_DIR/rotation.current" autorun_emit_jsonl \
     "at=$(autorun_now_iso)" \
     "ts=int:$now_ts" \

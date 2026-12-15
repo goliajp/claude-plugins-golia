@@ -142,7 +142,7 @@ fi
 rotation_id=$(autorun_new_id)
 
 # 0. the session that ends here, under the id it ran as, before the new id is written
-autorun_record_event rotation.end "trigger=$TRIGGER" "next=$rotation_id"
+rotation_id=$(ROTATION_CAPTURE_CLOSE_NEXT=1 autorun_record_event rotation.end "trigger=$TRIGGER" "next=$rotation_id") || exit 2
 
 # 1. intent file (read by the Stop hook; also a discoverable trace).
 printf '%s\n' "$rotation_id" > "$INTENT_FILE"
@@ -150,6 +150,10 @@ printf '%s\n' "$rotation_id" > "$INTENT_FILE"
 # 2. JSON log line, and the handoff the new session starts from, kept under its id.
 autorun_record_rotation "$rotation_id" "$TRIGGER"
 if [ -f "$HANDOFF_FILE" ]; then
+  carried=$(python3 "$SCRIPT_DIR/rework_append.py" "$EVENTS_LOG" "$rotation_id") || exit 2
+  if [ -n "$carried" ]; then
+    printf '\n%s\n' "$carried" >> "$HANDOFF_FILE"
+  fi
   mkdir -p "$HANDOFF_HISTORY"
   cp "$HANDOFF_FILE" "$HANDOFF_HISTORY/$rotation_id.md"
 fi

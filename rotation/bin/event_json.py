@@ -29,6 +29,7 @@ if not dest:
     raise SystemExit
 rc = 0
 review_receipt = None
+close_next = None
 fd = os.open(dest, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
 records = [out]
@@ -44,10 +45,23 @@ elif "ROTATION_REVIEW_ROUND" in os.environ and (out["kind"] in ("review.result",
     from review_append import checked_records
 
     records, rc, review_receipt = checked_records(out, dest, os.environ["ROTATION_REVIEW_ROUND"])
+elif "ROTATION_REVIEW_ROUND" in os.environ and out["kind"] in (
+        "step.add", "step.done", "step.drop", "step.replan", "step.ruling"):
+    sys.dont_write_bytecode = True
+    from rework_append import checked_step
+
+    records, rc = checked_step(out, dest, os.environ["ROTATION_REVIEW_ROUND"])
+elif out["kind"] == "rotation.end":
+    sys.dont_write_bytecode = True
+    from rework_append import close_with_carry
+
+    records, close_next = close_with_carry(out, dest)
 data = "".join(map(encode, records)).encode()
 while data:
     data = data[os.write(fd, data):]
 os.close(fd)
 if review_receipt is not None and os.environ.get("ROTATION_CAPTURE_REVIEW_RECEIPT") == "1":
     print(json.dumps(review_receipt))
+if close_next is not None and os.environ.get("ROTATION_CAPTURE_CLOSE_NEXT") == "1":
+    print(close_next)
 sys.exit(rc)

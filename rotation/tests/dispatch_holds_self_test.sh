@@ -113,7 +113,9 @@ registered_review() {
   local step=$1 try=$2 verdict=$3 type=$4 kind=$5 prefix=$6
   local id="$type-$step-$try-$verdict"
   henv bash "$KBIN/event.sh" agent.start "agent.id=$id" "agent.name=$id" agent.role=reviewer     agent.review.family=codex "agent.review.type=$type" "agent.review.dispatch=$id" "agent.review.step=$step"     "agent.review.attempt=int:$try" >/dev/null || return
-  henv bash "$KBIN/event.sh" "$kind" "$prefix.step=$step" "$prefix.try=int:$try" "$prefix.verdict=$verdict"     "$prefix.points=int:1" "$prefix.reviewer=$id" "$prefix.dispatch=$id" >/dev/null
+  local evidence=()
+  if [ "$kind" = review.result ]; then evidence=(review.sha=HEAD); fi
+  henv bash "$KBIN/event.sh" "$kind" ${evidence[@]+"${evidence[@]}"} "$prefix.step=$step" "$prefix.try=int:$try" "$prefix.verdict=$verdict"     "$prefix.points=int:1" "$prefix.reviewer=$id" "$prefix.dispatch=$id" >/dev/null
 }
 review() { registered_review "$@" reviewer review.result review; }
 design() { registered_review "$@" reviewer-plan design.review design; }
@@ -129,7 +131,7 @@ review s7 4 fail
 expect_eq "fixture: event.sh recorded the four reviews (and the two of the earlier round)" "$(count "$STATE/events.jsonl" review.result)" 6
 expect_eq "a third failed review records no second step.redesign" "$(count "$STATE/events.jsonl" step.redesign)" 1
 r=$(reason "$(pre tw2 rotation:worker 's7#5 again')")
-expect_has "a worker for the step is refused" "$r" "step s7 failed review 3 times in this round.*design\.review"
+expect_has "a worker for the step is refused" "$r" "step s7 failed review 2 times in this round.*design\.review"
 r=$(reason "$(pre tw3 rotation:worker-mech 's7#5 again')")
 expect_has "worker-mech for the step is refused" "$r" "step s7"
 expect_eq "another step's worker is allowed" "$(pre tw4 rotation:worker 's8#1 other')" ""

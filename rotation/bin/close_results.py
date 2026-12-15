@@ -49,6 +49,10 @@ def render(v, msg, join_names, join_sentences):
         out += [msg("results_none"), ""]
     if res.get("notices"):
         out += [msg("results_notices", items=join_sentences(res["notices"])), ""]
+    if holds := res.get("managerHolds"):
+        out += ["### Steps awaiting a manager ruling", ""]
+        out.extend(f"- `{item['id']}` · redesign {item['ordinal']} · carried forward" for item in holds)
+        out.append("")
     out.extend(review_markdown(res.get("reviewEvidence")))
     out.append(RESULTS_END)
     return "\n".join(out)

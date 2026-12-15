@@ -236,7 +236,13 @@ out=$(CONF=$(conf ROTATION_ARBITER_MODE=off) arb); expect_eq "11 ROTATION_ARBITE
 
 # event.sh holds review.result and debug.result to their fields and their writer
 fresh evsh; opening; done_try 1 bbb222
-e() { envs bash "$BIN/event.sh" "$@" 2>&1; }
+e() {
+  if [ "$1" = review.result ]; then
+    envs bash "$BIN/event.sh" "$@" review.sha=HEAD 2>&1
+  else
+    envs bash "$BIN/event.sh" "$@" 2>&1
+  fi
+}
 out=$(e review.result review.step=s3 review.try=int:1 review.verdict=pass review.points=int:0 review.reviewer=rvx); rc=$?
 expect_eq "12a a review with no reviewer dispatched or registered is refused" "$rc" 2
 expect_has "12b … saying why" "$out" "no matching reviewer registration"

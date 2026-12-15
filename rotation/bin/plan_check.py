@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 
-FIELDS = ('class', 'intent', 'change', 'claim', 'how', 'accept', 'expect', 'baseline', 'deps', 'return')
+FIELDS = ('class', 'intent', 'change', 'affected', 'claim', 'how', 'accept', 'expect', 'baseline', 'deps', 'return')
 # return is optional; a mech step's change may list files only and its how may be one list or command
 REQUIRED = ('class', 'intent', 'change', 'how', 'accept', 'expect', 'baseline', 'deps')
 OUTSIDE = re.compile(r'见\s*bundle|同上|同步骤|见步骤|see the bundle|same as above|as in step|see step', re.I)
@@ -91,6 +91,32 @@ def change_files(change):
     return out
 
 
+def affected_problems(sid, affected, cls):
+    if not affected:
+        return [f'FAIL {sid} field affected is empty or missing'] if cls in ('general', 'hard') else []
+    header, *rows = affected.splitlines()
+    match = re.fullmatch(r'`[^`]+`\s+hits=(\d+)(?:\s+(?:—|--)\s+(\S.*))?', header)
+    if not match:
+        return [f'FAIL {sid} affected needs a command in backquotes followed by hits=<number>']
+    hits, reason = int(match.group(1)), match.group(2)
+    if hits == 0:
+        if (reason and not rows) or (not reason and len(rows) == 1
+                                    and re.fullmatch(r'-\s+none\s+(?:—|--)\s+\S.*', rows[0])):
+            return []
+        return [f'FAIL {sid} affected hits=0 needs a reason on the header or a single none entry']
+    if reason:
+        return [f'FAIL {sid} affected header reason is only for hits=0']
+    count = 0
+    for row in rows:
+        item = re.fullmatch(r'-\s+\S+(?:\s+x([1-9]\d*))?\s+(?:—|--)\s+(?:change|keep):\s+\S.*', row)
+        if not item:
+            return [f'FAIL {sid} affected entry needs a path and a change or keep decision with a reason']
+        count += int(item.group(1) or 1)
+    if count != hits:
+        return [f'FAIL {sid} affected lists {count} matches, expected hits={match.group(1)}']
+    return []
+
+
 def check_step(sid, f, repo, base):
     out = []
     cls = f.get('class', '').split()[0] if f.get('class') else ''
@@ -99,6 +125,7 @@ def check_step(sid, f, repo, base):
             out.append(f'FAIL {sid} field {k} is empty or missing')
     if cls and cls not in ('mech', 'general', 'hard'):
         out.append(f"FAIL {sid} class '{cls}' is not mech | general | hard")
+    out += affected_problems(sid, f.get('affected'), cls)
     files = change_files(f.get('change', ''))
     if f.get('change') and not files:
         out.append(f'FAIL {sid} change names no file (write each path in backquotes)')

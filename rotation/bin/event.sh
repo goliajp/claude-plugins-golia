@@ -40,8 +40,8 @@
 #                     — one escalated dispatch of that type and step, in the round it is issued in (the event's
 #                     rotationId). Anyone who can run this script can issue one: who may is not checked yet
 #   design.review     design.step= design.try=int: design.verdict=pass|fail design.reviewer= design.dispatch=
-#                     a pass lets workers at a step that went back to design again. A review.result fail that is the
-#                     step's second in the round since its last passing design review also records step.redesign
+#                     a qualifying pass clears the first redesign. Two effective code failures record step.redesign;
+#                     a repeated redesign needs a manager ruling.
 #
 # With ROTATION_LANE unset, a call from inside a lane's tree is refused (autorun_lane_of_cwd: under
 # .claude/lanes/<lane>/, or a worktree on a lane's branch): there the first lane's log is what the links resolve
@@ -65,15 +65,15 @@ if [ -z "$ROTATION_LANE" ]; then
 fi
 KIND=$1
 shift
-case "$KIND" in review.rejected|review.unlinked) echo "event.sh: $KIND is recorded by review submission" >&2; exit 2 ;; esac
+case "$KIND" in review.rejected|review.unlinked|step.redesign|step.rejected|step.carry|step.reopen) echo "event.sh: $KIND is recorded by review submission" >&2; exit 2 ;; esac
 
 # a wait on a window is checked against every lane's log (a lane waits on a window another lane opened)
 [ "$KIND" != executor.waiting ] || export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
 case "$KIND" in
-  review.result|design.review|agent.start|agent.end) export ROTATION_REVIEW_ROUND="$(autorun_current_rotation_id)" ;;
+  review.result|design.review|agent.start|agent.end|step.done|step.drop|step.replan|step.ruling|step.add) export ROTATION_REVIEW_ROUND="$(autorun_current_rotation_id)" ;;
 esac
 pairs=$(python3 - "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@" <<'PY'
-import json, os, re, sys
+import json, os, re, subprocess, sys
 roles_tsv, events_log, kind, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(roles_tsv), 'bin'))
@@ -104,7 +104,7 @@ for arg in args:
             fail(f"{key}: not valid JSON")
     node = doc
     parts = key.split('.')
-    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound') or not all(parts):
+    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound', 'reviewBasis', 'splitCarry') or not all(parts):
         fail(f"key '{key}' is reserved or empty")
     for p in parts[:-1]:
         node = node.setdefault(p, {})
@@ -260,6 +260,45 @@ if gone:
     fail(f"{kind} needs " + ' '.join(f'{k}=' for k in gone))
 # an acceptance or a round's binding carries a sha256 bundle.sh computed after the mechanical check; written by hand
 # it would bind a plan nobody checked
+if kind in ("review.result", "design.review"):
+    key = "review" if kind == "review.result" else "design"
+    verdict = doc[key]
+    if "ordinal" in verdict or "type" in verdict:
+        fail(f"{key}.ordinal and {key}.type are assigned by the kernel")
+    if key == "review":
+        if not isinstance(verdict.get("sha"), str) or not verdict["sha"]:
+            fail("review.result needs review.sha=<reviewed commit>")
+        sha = subprocess.run(["git", "-C", os.environ.get("ROTATION_PROJECT_DIR") or os.getcwd(),
+                              "rev-parse", "--verify", "--end-of-options", verdict["sha"] + "^{commit}"],
+                             text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if sha.returncode:
+            fail("review.sha does not resolve to a commit")
+        verdict["sha"] = sha.stdout.strip()
+        if verdict.get("verdict") == "pass":
+            from dispatch_audit import read_events
+            from review_accounting import Reviews
+            from rework_lib import calculate
+            ledger = Reviews(read_events(events_log), os.environ.get("ROTATION_REVIEW_ROUND"))
+            state = calculate(ledger, verdict["step"])
+            if state.released >= 0:
+                clearance = ledger.events[state.released]
+                head = clearance.get("head")
+                if head:
+                    ago = subprocess.run(
+                        ["git", "-C", os.environ.get("ROTATION_PROJECT_DIR") or os.getcwd(),
+                         "merge-base", "--is-ancestor", head, verdict["sha"]],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if ago.returncode == 0 and not verdict["sha"].startswith(head):
+                        doc["reviewBasis"] = state.release_event
+    elif "sha" in verdict:
+        fail("design.review uses design.planVersion")
+if kind == "step.ruling":
+    if "managerSession" in doc or "managerAgent" in doc:
+        fail("manager identity is taken from the calling session")
+    doc["managerSession"] = os.environ.get("CLAUDE_CODE_SESSION_ID") or (
+        "codex:" + os.environ["CODEX_THREAD_ID"] if os.environ.get("CODEX_THREAD_ID") else None
+    )
+    doc["managerAgent"] = os.environ.get("CLAUDE_CODE_AGENT_ID") or os.environ.get("CODEX_THREAD_ID")
 if kind in ('rplan.accept', 'rplan.start', 'bundle.accept') and os.environ.get('ROTATION_BUNDLE_WRITER') != '1':
     fail(f"{kind} is written only by bundle.sh (hardev rplan|bundle …), which checks and freezes the plan first")
 if kind == 'debug.result':

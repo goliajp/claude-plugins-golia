@@ -10,6 +10,7 @@ STATE="$TMP/state"
 EV="$STATE/events.jsonl"
 mkdir -p "$STATE" "$REPO/.claude/rotation" "$TMP/verdicts"
 git -C "$REPO" init -q -b develop
+git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m "test: reviewed fixture"
 printf 'r-review\n' > "$STATE/rotation.current"
 printf 'ROTATION_AGENT_TYPE_REVIEWER_PLAN=plan-local\n' > "$TMP/conf"
 printf 'ROTATION_CLOSE_RULES=%s\n' "$TMP/rules" >> "$TMP/conf"
@@ -18,7 +19,17 @@ pass=0
 fail=0
 eq() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); echo "ok   $1"; else fail=$((fail + 1)); printf 'FAIL %s\n     expected [%s], got [%s]\n' "$1" "$3" "$2"; fi; }
 run() { env -u CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID=s1 ROTATION_PROJECT_DIR="$REPO" ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$TMP/conf" ROTATION_PROJECT_SH=/dev/null "$@"; }
-event() { run bash "$BIN/event.sh" "$@"; }
+event() {
+  if [ "$1" = review.result ]; then
+    local arg
+    for arg in "$@"; do
+      case "$arg" in review.sha=*) run bash "$BIN/event.sh" "$@"; return ;; esac
+    done
+    run bash "$BIN/event.sh" "$@" review.sha=HEAD
+  else
+    run bash "$BIN/event.sh" "$@"
+  fi
+}
 event_ok() { event "$@" >/dev/null || exit 1; }
 start() { event_ok agent.start "agent.name=$1" "agent.id=$1" agent.role=reviewer "agent.review.dispatch=$2" \
   "agent.review.family=$3" "agent.review.type=$4" "agent.review.step=$5" agent.review.attempt=int:1; }
@@ -115,10 +126,10 @@ printf '%s\n' '{"kind":"review.result","id":"historical-first","rotationId":"r-r
 claude_stop late-role late-id plan-local
 PYTHONPATH="$BIN" PYTHONDONTWRITEBYTECODE=1 python3 - "$EV" <<'PY'
 import json,sys
-from dispatch_holds import failed_reviews
 from review_accounting import Reviews
+from rework_lib import calculate
 events = [json.loads(line) for line in open(sys.argv[1])]
-assert failed_reviews(events, "r-review", "s8") == ["historical-first"]
+assert calculate(Reviews(events, "r-review"), "s8").failures == ["historical-first"]
 assert any(item["event"] == "historical-first" and "conflicts" in item["reason"]
            for item in Reviews(events, "r-review").report()["unmatched"])
 PY
@@ -157,7 +168,7 @@ eq 'close Markdown names the completed reviewer with no result' "$?" 0
 
 . "$HERE/fixtures/review_identity_cases.sh"
 
-for race in duplicate round; do
+for race in duplicate round rework; do
   run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" "$race"
   eq "$race is decided under the actual append lock" "$?" 0
   out=$(run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" "$race" --without-lock 2>&1)
@@ -169,11 +180,13 @@ for race in duplicate round; do
 done
 run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" hook
 eq 'rotation change after actual stop hook decision preserves both late receipts in the dispatch round' "$?" 0
+run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" step-round
+eq 'a step add is rejected when its rotation changes while waiting for the lock' "$?" 0
 . "$HERE/fixtures/review_lane_cases.sh"
 . "$HERE/fixtures/review_audit_cases.sh"
 . "$HERE/fixtures/review_confirmation_cases.sh"
 . "$HERE/fixtures/review_arbiter_cases.sh"
-for race in hook result intent trusted receipt; do
+for race in hook result intent trusted receipt retry-close; do
   run python3 "$HERE/fixtures/review_handover_race.py" "$BIN" "$TMP/handover-$race" "$race"
   eq "review handover preserves $race evidence through the real append and close entries" "$?" 0
 done
@@ -182,5 +195,6 @@ eq 'a stale receipt fails the regression when its effective-result guard is remo
 printf '%s\n' "$out"
 grep -qE 'effective-result guard did not stop advice: .*ARBITER .*suggestions=1' <<<"$out"
 eq 'the isolated negative control issues and records advice after invalidation' "$?" 0
+. "$HERE/fixtures/review_rework_cases.sh"
 echo "review_accounting_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
