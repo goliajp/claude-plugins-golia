@@ -343,9 +343,11 @@ def run_step(ctx, st, events, prior):
 
 
 def run(ctx, only=None):
+    lock_path = os.path.join(ctx['state'], 'arbiter.lock')
     os.makedirs(ctx['state'], exist_ok=True)
-    fd = os.open(os.path.join(ctx['state'], 'arbiter.lock'), os.O_CREAT | os.O_RDWR, 0o644)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
     fcntl.flock(fd, fcntl.LOCK_EX)
+    # observe: every line is a record only, the executor is asked for nothing
     def say(line):
         print(line + (OBSERVE if ctx['mode'] == 'observe' else ''))
     try:
@@ -353,6 +355,7 @@ def run(ctx, only=None):
         ctx['review_events'] = review_events_for_arbiter(events, ctx['rid'])
         if ctx['review_events'] is None:
             return 0
+        rungs = ctx['ladder']
         cur = [st for st in steps(events, ctx['rid']).values() if st['tries'] and (only is None or st['id'] == only)]
         if ctx.get('after'):
             # after an adapter run: only the steps whose commit the run covers
@@ -360,7 +363,7 @@ def run(ctx, only=None):
         prior = [e['arbiter'] for e in events if e.get('kind') == 'arbiter.suggest' and isinstance(e.get('arbiter'), dict)
                  and str(e['arbiter'].get('key') or '').startswith(f"{ctx['rid']}/")]
         for st in cur:
-            infer_tries(events, st, ctx['ladder'])
+            infer_tries(events, st, rungs)
         done = {}
         for p in prior:
             done.setdefault(p.get('step'), set()).add(p.get('try'))
@@ -369,7 +372,7 @@ def run(ctx, only=None):
             say(f"ARBITER unattributed steps={','.join(ids)} check={g} reason=one failing check covers steps with no verdict yet")
             skip.update(ids)
         for st in cur:
-            if st['id'] in skip or st['state'] == 'dropped' or not review_try_matches(st['tries'][-1]):
+            if st['id'] in skip or st['state'] in ('dropped',) or not review_try_matches(st['tries'][-1]):
                 continue
             lines, recs = run_step(ctx, st, events, prior)
             for kind, doc in recs:

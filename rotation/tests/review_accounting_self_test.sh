@@ -173,9 +173,14 @@ eq 'rotation change after actual stop hook decision preserves both late receipts
 . "$HERE/fixtures/review_audit_cases.sh"
 . "$HERE/fixtures/review_confirmation_cases.sh"
 . "$HERE/fixtures/review_arbiter_cases.sh"
-for race in hook result intent trusted; do
+for race in hook result intent trusted receipt; do
   run python3 "$HERE/fixtures/review_handover_race.py" "$BIN" "$TMP/handover-$race" "$race"
   eq "review handover preserves $race evidence through the real append and close entries" "$?" 0
 done
+out=$(run python3 "$HERE/fixtures/review_handover_race.py" "$BIN" "$TMP/stale-receipt-control" receipt --without-effective-check 2>&1)
+eq 'a stale receipt fails the regression when its effective-result guard is removed' "$?" 1
+printf '%s\n' "$out"
+grep -qE 'effective-result guard did not stop advice: .*ARBITER .*suggestions=1' <<<"$out"
+eq 'the isolated negative control issues and records advice after invalidation' "$?" 0
 echo "review_accounting_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

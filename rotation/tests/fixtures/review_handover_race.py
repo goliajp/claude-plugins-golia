@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,21 @@ verdicts = scratch / "verdicts"
 events = state / "events.jsonl"
 intent = repo / ".claude" / "autorun-intent"
 origin = "r-race-origin"
+if sys.argv[4:] == ["--without-effective-check"]:
+    scratch.mkdir(parents=True)
+    copy = scratch / "rotation"
+    shutil.copytree(kernel.parent, copy)
+    kernel = copy / "bin"
+    source = kernel / "evidence_lib.py"
+    guard = 'not any(e.get("id") == expected for e in effective)\n                     or '
+    text = source.read_text()
+    assert text.count(guard) == 1
+    source.write_text(text.replace(guard, ""))
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(kernel))
+from review_accounting import Reviews  # noqa: E402
+from step_lib import steps  # noqa: E402
+
 fixture = dict(os.environ, ROTATION_PROJECT_DIR=str(repo), ROTATION_STATE_DIR=str(state),
                ROTATION_STAMP_DIR=str(scratch), ROTATION_VERDICT_DIR=str(verdicts))
 processes = []
@@ -74,7 +90,7 @@ def dispatch(ident, role="reviewer"):
 
 
 def stop(ident, aid):
-    transcript = scratch / f"{ident}.jsonl"
+    transcript = scratch / f"{ident}-{aid}.jsonl"
     transcript.write_text(json.dumps({"type": "assistant", "effort": "medium",
                                        "message": {"model": "claude-opus-5-5"}}) + "\n")
     transcript.with_suffix(".meta.json").write_text(json.dumps({"toolUseId": ident}))
@@ -168,6 +184,48 @@ def trusted_collision():
     print("trusted: two actual checks conflict, original marker retained, enforcing dispatch now allowed")
 
 
+def stale_receipt():
+    call("step.sh", "add", "s-race", "--class", "general", "test")
+    call("step.sh", "start", "s-race")
+    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    call("step.sh", "done", "s-race", head)
+    call("event.sh", "gate.end", f"gate.sha={head}", "gate.pass=int:1", "gate.fail=int:1", "gate.skip=int:0")
+    dispatch("shared-call")
+    call("event.sh", "agent.start", "agent.name=primary", "agent.id=primary", "agent.role=reviewer",
+         "agent.review.dispatch=shared-call", "agent.review.type=reviewer", "agent.review.family=claude",
+         "agent.review.step=s-race", "agent.review.attempt=int:1")
+    call("event.sh", *verdict("shared-call", "primary"))
+    second, release = park("subagent_stop_hook.sh", key="second", payload=stop("shared-call", "secondary"))
+    assert not any(row.get("check", {}).get("dispatch") == "shared-call" for row in rows())
+    barrier = scratch / "recorded-conflict.json"
+    callback = Path(__file__).with_name("review_arbiter_race_callback.py")
+    command = shlex.join(map(str, (sys.executable, callback, kernel, events, origin, release, barrier)))
+    primary = spawn("subagent_stop_hook.sh", payload=stop("shared-call", "primary"),
+                    env=dict(fixture, ROTATION_AFTER_WRITE_CMD=command))
+    first_out, first_err = primary.communicate(timeout=40)
+    second_out, second_err = second.communicate(timeout=40)
+    assert primary.returncode == second.returncode == 0, (first_out, first_err, second_out, second_err)
+    assert barrier.exists(), "second check did not append between receipt emission and arbiter"
+    before = json.loads(barrier.read_text())
+    log = rows()
+    checked = [row for row in log if row.get("check", {}).get("dispatch") == "shared-call"]
+    assert [row["id"] for row in checked] == before["checks"], checked
+    assert all(row["kind"] == "agent.verified" and row["rotationId"] == origin for row in checked), checked
+    assert [row["check"]["agentId"] for row in checked] == ["primary", "secondary"], checked
+    assert (state / "rotation.current").read_text().strip() == origin and not any(
+        row["kind"] == "rotation.end" for row in log)
+    assert [attempt["try"] for attempt in steps(log, origin)[(origin, "s-race")]["tries"]] == [1]
+    ledger = Reviews(log, origin)
+    review = next(row for row in ledger.report()["dispatches"] if row["dispatch"] == "shared-call")
+    assert review["conflicts"] and set(review["observedReviewers"]) == {"primary", "secondary"}, review
+    assert not any(row.get("id") == before["result"] for row in ledger.effective), ledger.effective
+    advice = [line for line in (first_out + first_err + second_out + second_err).splitlines() if line.startswith("ARBITER ")]
+    suggestions = [row for row in log if row["kind"] == "arbiter.suggest"]
+    print(f"receipt: {origin}/s-race/1, {before['result']} invalidated by checks {before['checks']}; "
+          f"ARBITER={len(advice)}, suggestions={len(suggestions)}")
+    assert not advice and not suggestions, f"effective-result guard did not stop advice: {advice}, suggestions={len(suggestions)}"
+
+
 prepare()
 (scratch / "probe.py").write_text('''
 import os, sys, time
@@ -198,6 +256,8 @@ exec(compile(text, str(source), "exec"))
 try:
     if scenario == "trusted":
         trusted_collision()
+    elif scenario == "receipt":
+        stale_receipt()
     else:
         crossed_rounds()
 finally:
