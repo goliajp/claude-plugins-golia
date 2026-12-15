@@ -36,7 +36,10 @@ class Reviews:
         self.dispatches = {}
         self.names = defaultdict(set)
         self.bindings = {}
-        self.rejections = []
+        self.rejections = [dict(rejection, event=e.get("id"), originRound=e.get("rotationId"))
+                           for e in events if isinstance(e, dict) and rid and e.get("kind") == "review.rejected"
+                           for rejection in [fields(e.get("reviewRejection"))]
+                           if rid in (e.get("rotationId"), rejection.get("observedRound"))]
         self.unlinked = defaultdict(list)
         for event in self.events:
             kind = event.get("kind")
@@ -46,8 +49,6 @@ class Reviews:
                 self.add_registration(event)
             elif kind in CHECK_KINDS:
                 self.add_check(event)
-            elif kind == "review.rejected":
-                self.rejections.append(dict(fields(event.get("reviewRejection")), event=event.get("id")))
             elif kind == "review.unlinked":
                 result = fields(event.get("reviewUnlinked"))
                 self.unlinked[result.get("dispatch")].append(dict(result, event=event.get("id")))
@@ -126,13 +127,14 @@ class Reviews:
                 row = self.dispatches.get(c.get("dispatch"))
                 if row and c.get("agentId") and c.get("reason") != "no stop matched" and row["state"] not in ("paused", "abandoned"):
                     row["state"] = "completed"
-            elif kind in ("agent.start", "agent.end", "agent.stop") and a.get("id"):
+            elif kind in ("agent.start", "agent.end", "agent.stop"):
+                names = self.names.get(a.get("name"), ())
+                aid = a.get("id") or (next(iter(names)) if kind == "agent.end" and len(names) == 1 else None)
                 ident = fields(event.get("dispatch")).get("id") or fields(a.get("review")).get("dispatch")
-                row = self.dispatches.get(ident)
-                if not ident and kind != "agent.start":
-                    options = [r for r in self.dispatches.values() if a["id"] in r["agents"]]
-                    row = options[0] if len(options) == 1 and options[0]["family"] == "claude" else None
-                if row and a["id"] in row["agents"]:
+                row = self.dispatches.get(ident or self.bindings.get(aid))
+                if not ident and (kind == "agent.start" or (row and row["family"] != "claude")):
+                    continue
+                if row and aid in row["agents"] and row["state"] != "abandoned":
                     state = {"agent.start": "running", "agent.end": "completed", "agent.stop": "paused"}[kind]
                     row["state"] = "abandoned" if kind == "agent.end" and a.get("status") == "abandoned" else state
 

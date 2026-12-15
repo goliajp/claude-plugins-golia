@@ -99,11 +99,14 @@ def checked_records(record, path, rid):
     events = read_events(path)
     round_ended = any(e.get("kind") == "rotation.end" and e.get("rotationId") == rid
                       for e in events if isinstance(e, dict))
-    if not rid or current_round() != rid or round_ended:
+    observed = current_round()
+    if not rid or observed != rid or round_ended:
         value = evidence_fields(record)
         rejection = {k: value.get(k) for k in ("dispatch", "step", "try", "reviewer", "verdict", "points")}
         problem = "review round closed or changed before the event could be recorded"
         rejection.update(requestedKind=record["kind"], **{"class": "round-changed"}, reason=problem)
+        if observed != rid:
+            rejection["observedRound"] = observed
     else:
         rejection, problem = check_submission(record["kind"], record, events, rid)
         if rejection and rejection["class"] == "unlinkable":

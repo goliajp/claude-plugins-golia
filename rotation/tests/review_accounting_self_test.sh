@@ -142,9 +142,9 @@ row = json.load(open(sys.argv[1]))["results"]
 report = row["reviewEvidence"]
 by_id = {item["dispatch"]: item for item in report["dispatches"]}
 assert row["red"] == row["amber"] == []
-assert report["properlyLinked"] == 3 and report["completed"] == 6 and report["completedTries"] == 3, report
+assert report["properlyLinked"] == 4 and report["completed"] == 6 and report["completedTries"] == 3, report
 assert report["abnormalCompleted"] == 2, report
-assert by_id["claude-design"]["status"] == "abnormal" and by_id["claude-design"]["results"]
+assert by_id["claude-design"]["status"] == "linked" and by_id["claude-design"]["abnormal"]
 assert by_id["codex-2"]["status"] == "missing"
 assert by_id["codex-3"]["state"] == "running" and by_id["claude-unresolved"]["state"] == "unresolved"
 assert by_id["claude-design"]["state"] == "completed"
@@ -170,5 +170,6 @@ done
 run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" hook
 eq 'rotation change after actual stop hook decision preserves both late receipts in the dispatch round' "$?" 0
 . "$HERE/fixtures/review_lane_cases.sh"
+. "$HERE/fixtures/review_audit_cases.sh"
 echo "review_accounting_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

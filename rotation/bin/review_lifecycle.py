@@ -36,11 +36,17 @@ def late_stop(events, rid, aid, tool_id, linked, registration):
 def lifecycle(events, ref, payload, actual, start, origin):
     ident = ref.get("id") or ref.get("dispatch")
     aid = payload["agent_id"]
-    previous = next((event for event in reversed(events)
+    round_events = [event for event in events if event.get("rotationId") == origin]
+    name = (start or {}).get("name")
+    owners = {a["id"] for event in round_events if event.get("kind") == "agent.start"
+              for a in [fields(event.get("agent"))] if a.get("id") and a.get("name") == name}
+    previous = next((event for event in reversed(round_events) for a in [fields(event.get("agent"))]
                      if event.get("kind") in ("agent.stop", "agent.end")
-                     and fields(event.get("agent")).get("id") == aid
+                     and (a.get("id") == aid or (not a.get("id") and name and a.get("name") == name and owners == {aid}))
                      and (fields(event.get("dispatch")).get("id") == ident
-                          or fields(fields(event.get("agent")).get("review")).get("dispatch") == ident)), {})
+                          or fields(a.get("review")).get("dispatch") == ident
+                          or (event["kind"] == "agent.end" and not event.get("dispatch")
+                              and not fields(a.get("review")).get("dispatch")))), {})
     if previous.get("kind") == "agent.end":
         return None
     path = payload.get("agent_transcript_path")
@@ -51,7 +57,7 @@ def lifecycle(events, ref, payload, actual, start, origin):
                                        and t.get("status") == "running" and t.get("id") in prior})
     if not (start or paused or previous):
         return None  # a first terminal check already suffices for an unregistered reviewer
-    agent = {"name": (start or {}).get("name") or aid, "role": "reviewer", "id": aid}
+    agent = {"name": name or aid, "role": "reviewer", "id": aid}
     if paused:
         agent["paused"] = paused
     else:

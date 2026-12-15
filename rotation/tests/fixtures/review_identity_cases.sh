@@ -119,7 +119,7 @@ assert rows["scope-free"]["status"] == "unlinkable" and report["unlinkableComple
 result = rows["scope-free"]["unlinkedResults"]
 assert len(result) == 1 and (result[0]["verdict"], result[0]["step"], result[0]["try"]) == ("fail", "s3", 1)
 assert not any(e.get("kind") == "review.result" and e.get("review", {}).get("reviewer") == "scope-id" for e in ledger.effective)
-assert rows["drift-model"]["status"] == "abnormal"
+assert rows["drift-model"]["status"] == "missing" and rows["drift-model"]["abnormal"]
 assert rows["late-done"]["state"] == "unresolved"
 assert any(e["dispatch"] == "late-done" and e["observedRound"] == "r-next" for e in report["rejected"])
 assert sum(e.get("review", {}).get("step") == "s-old" for e in ledger.effective) == 1

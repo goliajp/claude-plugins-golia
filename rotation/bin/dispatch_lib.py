@@ -1,39 +1,25 @@
 #!/usr/bin/env python3
 """Dispatch records for the two hooks: what an Agent call asked for, and what the agent actually ran on.
 
-  pre  - <events log> <kernel dir>      (the hook payload on stdin)
-      PreToolUse(Agent). Prints one event line (`agent.dispatch`, and `permit.use` when a one-time permit was
-      taken), then `DENY <reason>` when the call is refused, or nothing at all when the call is outside the round.
-  stop - <events log> <kernel dir>
-      SubagentStop. Prints the end event of a registered agent (agent.stop / agent.end, as before, now with the
-      actual model and effort and the payload's background_tasks), and, when the agent answers an agent.dispatch
-      of this log, one check event: agent.verified, agent.deviation or agent.unverified (no evidence).
+  pre  - <events log> <kernel dir>   PreToolUse, prints dispatch, permit use and denial when applicable.
+  stop - <events log> <kernel dir>   SubagentStop, prints lifecycle evidence and a dispatch check when matched.
+  Both read the hook payload on stdin and print tab-separated event fields as key=raw:<json>.
 
-An event line is `<kind>` followed by `key=raw:<json>` fields, tab-separated (json never holds a literal tab).
+Environment: ROTATION_DISPATCH_MODE (observe | enforce | off, default observe), ROTATION_AGENT_TYPE_<TYPE> overrides.
 
-Environment: ROTATION_DISPATCH_MODE (observe | enforce | off, default observe; rotation.conf), the project's
-ROTATION_AGENT_TYPE_<TYPE> overrides (rotation.conf).
+A call belongs to the round if it comes from its active manager session or an agent registered or dispatched
+in its chain. Calls from another session and its agents are ignored.
 
-A call belongs to the round when it comes from the manager session (the top-level session whose id the last
-manager.start / manager.spawn recorded, with no manager.stop after it) or from an agent of the round's chain (one
-registered by agent.start, or one whose own dispatch this log recorded and allowed). Every other session of the
-project, and the agents it starts, are outside: nothing is recorded and nothing refused.
+A project-defined type has no kernel model expectation and is checked as agent.unverified, reason="project type".
 
-A dispatch of a project's own type (ROTATION_AGENT_TYPE_<TYPE>) has no expectation: the project's definition sets its
-model and effort, so its stop is checked as agent.unverified reason="project type".
-
-The expected model and effort of a dispatch come from roles.tsv (type → tier) and the tiers.tsv claude row in force
-for that tier, or from an unused `permit.issue` event of this log (a one-time escalation; the dispatch that takes it
-records `permit.use`). A permit is taken only by a dispatch of the current round (ROTATION_CURRENT_ID, the rotationId
-the issue event carries), of its type, for its step (`permit.step`, and `permit.attempt` when the permit names one,
-against the description's `<step>#<attempt>`), that passes `model` explicitly (and `effort` only when equal); a
-permit is spent by creating <state dir>/permits/<id>.used exclusively, so of two dispatches racing for one only one
-gets it.
+The expected model and effort come from roles.tsv and the active tier in tiers.tsv or a one-time permit.
+A permit matches the current round, type, step and optional attempt in the description, and requires
+the explicit model and any supplied effort to match. Exclusive creation of its .used file claims it.
 """
 import hashlib, json, os, re, secrets, sys
 
 sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; leave no __pycache__ in it
-from dispatch_audit import CHECK_KINDS, compare, line, read_events  # noqa: E402
+from dispatch_audit import CHECK_KINDS, line, read_events  # noqa: E402
 from dispatch_holds import holds  # noqa: E402
 from review_accounting import reviewer_type  # noqa: E402
 from review_lifecycle import late_stop, lifecycle, originating_round  # noqa: E402
@@ -210,6 +196,24 @@ def pre(payload, log, kdir):
     return out
 
 
+def compare(dispatch, act):
+    expected, subagent_type = dispatch.get("expected"), dispatch.get("subagentType")
+    if dispatch.get("projectType"):
+        return "agent.unverified", [], "project type"
+    if expected is None:
+        return ("agent.deviation", ["type"], f"{subagent_type} is not a rotation agent type") if subagent_type == "general-purpose" else (None, [], None)
+    diff = []
+    for k in ("model", "effort"):
+        v = act.get(k)
+        if v is not None and v != expected[k]:
+            diff.append(k)
+    if diff:
+        return "agent.deviation", diff, None
+    if act.get("missing"):
+        return "agent.unverified", [], act["missing"]
+    return "agent.verified", [], None
+
+
 def stop(payload, log, kdir):
     agent_id = payload.get("agent_id") or ""
     if not agent_id:
@@ -220,7 +224,8 @@ def stop(payload, log, kdir):
         a = e.get("agent") if isinstance(e.get("agent"), dict) else {}
         if e.get("kind") == "agent.start" and a.get("id") == agent_id:
             start, ended = a, False
-        elif e.get("kind") == "agent.end" and start and a.get("name") == start.get("name"):
+        elif e.get("kind") == "agent.end" and start and (
+                a.get("id") == agent_id or (not a.get("id") and a.get("name") == start.get("name"))):
             ended = True
     path = payload.get("agent_transcript_path")
     # the dispatch this agent answers: the same tool call, else the same prompt; one check per dispatch and per agent

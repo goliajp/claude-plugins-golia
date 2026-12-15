@@ -36,24 +36,6 @@ def line(kind, **fields):
     return "\t".join([kind] + [f"{k}=raw:{json.dumps(v, ensure_ascii=False, separators=(',', ':'))}" for k, v in fields.items()])
 
 
-def compare(dispatch, act):
-    expected, subagent_type = dispatch.get("expected"), dispatch.get("subagentType")
-    if dispatch.get("projectType"):
-        return "agent.unverified", [], "project type"
-    if expected is None:
-        return ("agent.deviation", ["type"], f"{subagent_type} is not a rotation agent type") if subagent_type == "general-purpose" else (None, [], None)
-    diff = []
-    for k in ("model", "effort"):
-        v = act.get(k)
-        if v is not None and v != expected[k]:
-            diff.append(k)
-    if diff:
-        return "agent.deviation", diff, None
-    if act.get("missing"):
-        return "agent.unverified", [], act["missing"]
-    return "agent.verified", [], None
-
-
 def checked_ids(events):
     return {(e.get("check") or {}).get("dispatch") for e in events if e.get("kind") in CHECK_KINDS and isinstance(e.get("check"), dict)}
 

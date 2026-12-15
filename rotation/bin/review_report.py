@@ -10,27 +10,25 @@ def evidence(ledger):
             status = "conflict"
         elif not d["linkable"]:
             status = "unlinkable"
-        elif any(check["kind"] != "agent.verified" for check in d["checks"]):
-            status = "abnormal"
         elif len(outcomes) > 1:
             status = "duplicate"
         elif outcomes:
             status = "linked"
         else:
             status = "missing" if d["state"] == "completed" else "pending"
+        abnormal = any(check["kind"] != "agent.verified" for check in d["checks"])
         rows.append({"dispatch": ident, "family": d["family"], "type": role, "step": step, "try": attempt,
                      "reviewers": sorted(d["agents"]), "state": d["state"], "status": status,
                      "results": outcomes, "conflicts": d["conflicts"], "sourceEvent": d["evidence"], "linkable": d["linkable"],
-                     "checks": d["checks"], "unlinkedResults": ledger.unlinked.get(ident, [])})
+                     "checks": d["checks"], "abnormal": abnormal, "unlinkedResults": ledger.unlinked.get(ident, [])})
     completed = [row for row in rows if row["state"] == "completed" and row["linkable"]]
     return {"tracked": len(rows), "completed": len(completed),
             "completedTries": len({(row["step"], row["try"]) for row in completed
                                    if row["step"] and type(row["try"]) is int}),
             "properlyLinked": sum(row["status"] == "linked" for row in completed),
-            "abnormalCompleted": sum(any(check["kind"] != "agent.verified" for check in row["checks"])
-                                     for row in completed),
+            "abnormalCompleted": sum(row["abnormal"] for row in completed),
             "unlinkableCompleted": sum(row["state"] == "completed" and not row["linkable"] for row in rows),
-            "abnormal": [row["dispatch"] for row in rows if any(check["kind"] != "agent.verified" for check in row["checks"])],
+            "abnormal": [row["dispatch"] for row in rows if row["abnormal"]],
             "dispatches": rows, "legacy": ledger.legacy_results, "unmatched": ledger.unmatched,
             "rejected": ledger.rejections}
 
@@ -63,5 +61,6 @@ def markdown(report):
             link = item.get("dispatch") or item.get("step") or "unknown subject"
             references = [f"`{item[field]}`" for field in ("priorResult", "dispatchEvent") if item.get(field)]
             source = f" (see {', '.join(references)})" if references else ""
-            lines.append(f"- {item.get('class', key)} · `{item['event']}` · `{link}`: {item['reason']}{source}")
+            origin = f" · original rotation `{item['originRound']}`" if item.get("originRound") and item.get("observedRound") else ""
+            lines.append(f"- {item.get('class', key)} · `{item['event']}` · `{link}`{origin}: {item['reason']}{source}")
     return lines + [""]

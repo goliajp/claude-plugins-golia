@@ -82,12 +82,12 @@ def fail(msg):
     raise SystemExit(2)
 if not re.fullmatch(r'[a-z]+(\.[a-z]+)+', kind):
     fail(f"kind must look like word.word, got '{kind}'")
+if (kinds_lib.row(kind) or {}).get('writer') == 'hook' or kind == 'agent.unverified':
+    fail(f"{kind} is recorded only by the kernel")
 doc = {}
 for arg in args:
     if '=' not in arg:
         fail(f"expected key=value, got '{arg}'")
-    if arg.startswith(('kind=', 'reviewHookRound=')):
-        fail(f"{arg.split('=', 1)[0]} is reserved for the event writer")
     key, v = arg.split('=', 1)
     if v.startswith('int:'):
         try:
@@ -103,7 +103,7 @@ for arg in args:
             fail(f"{key}: not valid JSON")
     node = doc
     parts = key.split('.')
-    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run') or not all(parts):
+    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound') or not all(parts):
         fail(f"key '{key}' is reserved or empty")
     for p in parts[:-1]:
         node = node.setdefault(p, {})
