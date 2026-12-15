@@ -29,7 +29,11 @@
 #   gate --collect <sha>                  no job is run: the gate.end (and remote.end) of a gate that ended on its
 #                                         runner after the session holding its ssh died, from the project's
 #                                         ROTATION_GATE_COLLECT_CMD (gate_collect.sh; its exit codes are its own:
-#                                         0 F = 0 · 1 F > 0 · 2..11 refused, nothing recorded)
+#                                         0 F = 0 · 1 F > 0 · 2..12 refused, nothing recorded); the batch check
+#                                         and the arbiter get the full sha of the gate.end it appended
+#
+# Every gate run records gate.exit (exit{sha,rc}: the sha as given, or the exported full sha, and the command's
+# exit) after the command ends; `gate --collect` refuses a run whose recorded exit is 0, 1 or 2.
 #
 # A gate gets the gated commit exported clean (gate_export.sh) when rotation.conf sets ROTATION_GATE_EXPORT=1 (off by default until the project's gate command syncs ROTATION_GATE_TREE): the
 # command runs with ROTATION_GATE_TREE (the exported tree, to sync instead of the main tree) and ROTATION_GATE_SHA (the
@@ -52,12 +56,27 @@ shift
 # collected gate as they follow a gate that ran; a refusal recorded nothing for them to read
 if [ "$WHAT" = gate ] && [ "${1:-}" = --collect ]; then
   shift
+  before=0
+  [ -f "$EVENTS_LOG" ] && before=$(wc -l < "$EVENTS_LOG" | tr -d ' ')
   bash "$SCRIPT_DIR/gate_collect.sh" "$@"
   rc=$?
   case "$rc" in
     0|1)
+      # collected only when a gate.end was appended; its full sha, not the prefix given, goes on downstream
+      FULL=$(tail -n +"$(( before + 1 ))" "$EVENTS_LOG" 2>/dev/null | python3 -c '
+import json, sys
+sha = ""
+for l in sys.stdin:
+    try:
+        e = json.loads(l)
+    except ValueError:
+        continue
+    if isinstance(e, dict) and e.get("kind") == "gate.end" and isinstance(e.get("gate"), dict) and e["gate"].get("via") == "collect":
+        sha = e["gate"].get("sha") or ""
+print(sha)')
+      [ -n "$FULL" ] || { echo "adapter_run: gate --collect exited $rc and appended no gate.end: an internal error, not a result" >&2; exit 2; }
       [ "$rc" -ne 0 ] || bash "$SCRIPT_DIR/trig_gate.sh" --commits 2>&1 | sed 's/^/batch-check: /' >&2
-      bash "$SCRIPT_DIR/arbiter.sh" --after gate --rc "$rc" --sha "$1" 2>&1 | sed 's/^/arbiter: /' >&2 || true ;;
+      bash "$SCRIPT_DIR/arbiter.sh" --after gate --rc "$rc" --sha "$FULL" 2>&1 | sed 's/^/arbiter: /' >&2 || true ;;
   esac
   exit "$rc"
 fi
@@ -95,6 +114,11 @@ if [ "$WHAT" = gate ] && [ "${ROTATION_GATE_EXPORT:-0}" = 1 ]; then
 fi
 bash "$CMD" "$@" | tee "$OUT"
 rc=${PIPESTATUS[0]}
+# the gate command's exit, on record for `gate --collect`: a run that finished (0, 1, 2) is not collected
+if [ "$WHAT" = gate ]; then
+  autorun_record_event gate.exit "exit=raw:$(python3 -c 'import json,sys; print(json.dumps({"sha": sys.argv[1] or None, "rc": int(sys.argv[2])}))' \
+    "${ROTATION_GATE_SHA:-${1:-}}" "$rc")"
+fi
 # the arbiter reads the run's events for the steps whose commit it covers; its line goes to stderr and it never
 # changes this script's exit code
 case "$WHAT" in preflight) ARB_SHA=$(autorun_git_head) ;; *) ARB_SHA=${1:-} ;; esac

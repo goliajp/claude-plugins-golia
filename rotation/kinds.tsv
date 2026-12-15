@@ -32,6 +32,7 @@ remote.abandon	manager	no	remote.reason	event.sh: the manager gives up a lost jo
 remote.*	job	yes	-	-
 gate.end	job	yes	-	adapter_run.sh gate
 gate.export	job	yes	export.sha export.tree	adapter_run.sh gate: the clean tree of the gated commit the gate command syncs
+gate.exit	job	yes	exit.rc	adapter_run.sh gate: the gate command's exit (exit.sha as given or exported); gate --collect refuses a run that exited 0, 1 or 2
 gate.*	job	yes	-	-
 preflight.end	job	yes	-	adapter_run.sh preflight
 close.plan	job	yes	-	close_plan.sh
