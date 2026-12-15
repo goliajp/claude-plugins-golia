@@ -69,10 +69,11 @@ to link the result even when the result is recorded after completion.
 
 A second result for the same dispatch is refused and logged with its reason. Separate reviewers on one try each
 have their own dispatch and result. The close report distinguishes linked results, completed reviewers missing a
-result, conflicts, paused or unresolved dispatches, and legacy records without a dispatch link. These findings
-are advisory. Old review records may omit the dispatch id; a separately registered legacy reviewer can still
-submit an unlinked result. The report keeps the historical event even when later evidence identifies a role
-mismatch. Decisions based on legacy records use the identity evidence available when the verdict was recorded.
+result, conflicts, paused, abandoned or unresolved dispatches, and legacy records without a dispatch link. These
+findings are advisory. New results need a dispatch link. A command that omits the id can still succeed when one
+registered identity or completion check uniquely establishes the link. Historical unlinked events remain visible
+even when later evidence identifies a role mismatch. Their decisions use the identity evidence available when the
+verdict was recorded. An abandoned reviewer is outside the completed-review denominator.
 
 A step whose implementation review fails twice in a round goes back to design. The second effective failure since
 the step's last passing design review records `step.redesign` with the two result event ids. The dispatch hook holds

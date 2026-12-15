@@ -88,6 +88,19 @@ start codex-missing codex-2 codex reviewer s2
 finish codex-missing codex-2
 start codex-open codex-3 codex reviewer s3
 claude_dispatch claude-unresolved rotation:reviewer s3
+claude_dispatch claude-abandoned rotation:reviewer s3
+start aid-abandoned claude-abandoned claude reviewer s3
+event_ok agent.end agent.name=aid-abandoned agent.id=aid-abandoned agent.status=abandoned   agent.review.dispatch=claude-abandoned
+claude_stop claude-abandoned aid-abandoned rotation:reviewer
+
+event_ok agent.start agent.name=old-manual agent.id=old-manual agent.role=reviewer
+before_reviews=$(num review.result)
+before_redesigns=$(num step.redesign)
+for submission in 1 2; do
+  event review.result review.step=s-legacy review.try=int:1 review.reviewer=old-manual     review.verdict=fail review.points=int:1 >/dev/null 2>&1
+  eq "old manual registration cannot write fresh unlinked fail $submission" "$?" 2
+done
+eq 'the two unlinked submissions add no verdict or K267 hold' "$(num review.result):$(num step.redesign)"   "$before_reviews:$before_redesigns"
 
 # A legacy result whose reviewer-plan identity only arrived on the later stop.
 claude_dispatch late-role plan-local s8
@@ -126,6 +139,7 @@ assert report["properlyLinked"] == 4 and report["completed"] == 6 and report["co
 assert by_id["codex-2"]["status"] == "missing"
 assert by_id["codex-3"]["state"] == "running" and by_id["claude-unresolved"]["state"] == "unresolved"
 assert by_id["claude-design"]["state"] == "completed"
+assert by_id["claude-abandoned"]["state"] == "abandoned"
 assert {item["class"] for item in report["rejected"]} >= {"duplicate", "conflict"}
 PY
 eq 'close JSON use one denominator and distinguishes missing, unresolved and rejected results' "$?" 0

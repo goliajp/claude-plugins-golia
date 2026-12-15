@@ -229,8 +229,11 @@ gate bbb222 0
 out=$(e review.result review.step=s3 review.try=int:1 review.verdict=fail review.points=int:2 review.reviewer=rvnew)
 expect_eq "12e an unrelated dispatch does not prove reviewer identity" "$?" 2
 ev '"kind":"agent.start","agent":{"id":"rvnew","name":"rvnew","role":"reviewer"}'
+out=$(e review.result review.step=s3 review.try=int:1 review.verdict=fail review.points=int:2 review.reviewer=rvnew)
+expect_eq "12e a legacy registration alone cannot submit a new review" "$?" 2
+e agent.start agent.id=rvnew agent.name=rvnew agent.role=reviewer agent.review.family=codex   agent.review.dispatch=manual-rvnew agent.review.type=reviewer agent.review.step=s3 agent.review.attempt=int:1 >/dev/null || exit 1
 out=$(e review.result review.step=s3 review.try=int:1 review.verdict=fail review.points=int:2 review.reviewer=rvnew); rc=$?
-expect_eq "12e a known legacy reviewer's review is recorded" "$rc" 0
+expect_eq "12e the same command links a uniquely registered generation" "$rc" 0
 expect_has "12f … and the arbiter reads it at once" "$out" "ARBITER retry-same step=s3 try=1"
 out=$(e debug.result debug.step=s3 debug.try=int:1 debug.cause=maybe debug.report=r); expect_eq "12g debug.cause must be code|plan|env" "$?" 2
 out=$(e debug.result debug.step=s3 debug.try=int:1 debug.cause=env debug.report=r); expect_eq "12h a debug.result is recorded" "$?" 0

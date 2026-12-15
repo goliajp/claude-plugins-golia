@@ -35,7 +35,6 @@ class Reviews:
                                  and fields(fields(e.get("agent")).get("review")).get("family") == "codex"}
         self.dispatches = {}
         self.names = defaultdict(set)
-        self.legacy = set()
         self.rejections = []
         for event in self.events:
             kind = event.get("kind")
@@ -76,8 +75,6 @@ class Reviews:
         aid = a.get("id")
         if a.get("name") and aid:
             self.names[a["name"]].add(aid)
-        if a.get("role") == "reviewer":
-            self.legacy.update(x for x in (aid, a.get("name")) if x)
         if role not in TYPES or not ident or not aid or family not in {"claude", "codex"}:
             return
         target = subject(registration, role)
@@ -107,7 +104,7 @@ class Reviews:
             a, c = fields(event.get("agent")), fields(event.get("check"))
             if kind in CHECK_KINDS:
                 row = self.dispatches.get(c.get("dispatch"))
-                if row and c.get("agentId") and c.get("reason") != "no stop matched" and row["state"] != "paused":
+                if row and c.get("agentId") and c.get("reason") != "no stop matched" and row["state"] not in ("paused", "abandoned"):
                     row["state"] = "completed"
             elif kind in ("agent.start", "agent.end", "agent.stop") and a.get("id"):
                 ident = fields(event.get("dispatch")).get("id") or fields(a.get("review")).get("dispatch")
@@ -116,7 +113,8 @@ class Reviews:
                     options = [r for r in self.dispatches.values() if a["id"] in r["agents"]]
                     row = options[0] if len(options) == 1 and options[0]["family"] == "claude" else None
                 if row and a["id"] in row["agents"]:
-                    row["state"] = {"agent.start": "running", "agent.end": "completed", "agent.stop": "paused"}[kind]
+                    state = {"agent.start": "running", "agent.end": "completed", "agent.stop": "paused"}[kind]
+                    row["state"] = "abandoned" if kind == "agent.end" and a.get("status") == "abandoned" else state
 
     def registration_problem(self, agent):
         r = fields(agent.get("review"))
@@ -239,12 +237,7 @@ class Reviews:
         issue = self.legacy_mismatch(verdict, role, self.events)
         if issue:
             return "conflict", issue
-        ids = self.candidate_ids(verdict["reviewer"])
-        if any(row["agents"] & ids for row in self.dispatches.values()):
-            return "unmatched", "a tracked reviewer must supply the dispatch id"
-        if ids & self.legacy:
-            return None
-        return "unmatched", "no matching reviewer registration in this round"
+        return "unmatched", "no matching reviewer registration and dispatch for this new result"
 
     def report(self):
         rows = []
