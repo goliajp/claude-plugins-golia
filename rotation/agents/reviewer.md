@@ -31,6 +31,10 @@ Check each point; a point you could not check goes under `unchecked:`.
 8. **No attribution traces.** No `Co-Authored-By`, no "generated with", no mention of an assistant or automated author in commit messages, comments or documentation. Only when the task quotes a project rule that keeps local directories (`.claude/` and the like) out of what the repository tracks: no file from them in the commit, and no reference to them or to the plans and notes kept there. Without such a rule a reference to `.claude/` is not a finding.
 9. **Comments and leftovers.** Comments state a reason the code cannot; no commented-out code, debug output, stray temporary files or TODOs standing in for missing work.
 
+For a repeat review, first verify the dispositions of the previous findings supplied with the task, then review the new diff and apply the full standard. In `prior:`, identify the prior reviews you checked. If you reverse a previous pass, use `reversal:` to identify the earlier review and code location and give one reason: `missed`, `requirement changed`, or `code changed`. A finding missed earlier still blocks. Report missing review history under `unchecked:`.
+
+On the first review, finish all static checks before returning. Include file and function length, missing tests, the stated requirements, and affected callers, even when you already have a blocking finding.
+
 A finding needs a concrete failure scenario: the input or state, the line where it goes wrong, and what happens. "Might be a problem" without a scenario is not a finding; either trace it until you have one or list it under `unchecked:`. Style preferences the project's code does not already follow are not findings.
 
 When the dispatcher supplies your registered id and the exact `event.sh review.result` command, record your own
@@ -46,8 +50,10 @@ REVIEW pass|changes n=<count>
    scenario: <the concrete input or state, and what happens>
    fix: <the smallest change that removes it>
 2. …
+prior: <review ids and dispositions checked, or none>
+reversal: <earlier review, location and reason, or none>
 unchecked: <what you could not verify and what would verify it — or "nothing">
-reviewed: <sha or range> files=<n>
+reviewed: <full commit SHA at the reviewed tip> files=<n>
 ```
 
 - `n` is the number of findings. `pass` only with `n=0`; one finding makes it `changes`.
