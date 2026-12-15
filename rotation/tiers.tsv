@@ -12,4 +12,4 @@ t4	main	codex	gpt-6.2-sol	medium	active	2026-12-10	codex_model.sh model; effort 
 t5	lean	claude	claude-sonnet-5-5	low	canary	2026-12-10	no quality data yet	-	-
 t6	lean	codex	gpt-6.2-sol	low	canary	2026-12-10	used before at this effort; no quality data	-	-
 t7	best	codex	gpt-6.3-astra	medium	active	2026-12-12	operator 2026-12-12: newest astra replaces 6.2-astra; per family only the newest of a line	-	t2
-t8	sonnet-medium	claude	claude-sonnet-5-5	medium	canary	2026-12-15	implementation pilot for general and mech steps	-	-
+t8	sonnet-medium	claude	claude-sonnet-5-5	medium	canary	2026-12-15	first implementation of general and mech steps	-	-

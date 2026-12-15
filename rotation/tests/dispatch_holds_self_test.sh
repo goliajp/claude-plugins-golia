@@ -57,10 +57,10 @@ ev() { printf '%s\n' "$1" >> "$STATE/events.jsonl"; }
 pre() {
   python3 -c '
 import json, sys
-tid, st, desc = sys.argv[1:4]
-print(json.dumps({"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": tid,
-                  "tool_input": {"subagent_type": st, "description": desc, "prompt": "p " + tid}, "cwd": sys.argv[4]}))' \
-    "$1" "$2" "$3" "$REPO" | henv bash "$KBIN/dispatch_hook.sh"
+tid, st, desc, cwd, session = sys.argv[1:6]
+print(json.dumps({"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": tid,
+                  "tool_input": {"subagent_type": st, "description": desc, "prompt": "p " + tid}, "cwd": cwd}))' \
+    "$1" "$2" "$3" "$REPO" "${4:-s1}" | henv bash "$KBIN/dispatch_hook.sh"
 }
 reason() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["permissionDecisionReason"] if t.strip() else "")'; }
 
@@ -152,6 +152,10 @@ henv bash "$KBIN/step.sh" add s4 classify >/dev/null 2>&1 || exit 1
 expect_has "Sonnet refuses a hard step" "$(reason "$(pre ts3 rotation:worker-sonnet 's3#1 design')")" "general or mech"
 expect_has "Sonnet refuses an unclassified step" "$(reason "$(pre ts4 rotation:worker-sonnet 's4#1 classify')")" "general or mech"
 expect_has "Sonnet requires a step in the active plan" "$(reason "$(pre ts5 rotation:worker-sonnet 's5#1 unknown')")" "general or mech"
+expect_has "a clean general step cannot start with Sonnet at attempt two" "$(reason "$(pre ts-attempt rotation:worker-sonnet 's1#2 implement')")" "first implementation attempt"
+expect_has "Sonnet cannot start from outside the registered round" "$(reason "$(pre ts-outside rotation:worker-sonnet 's1#1 implement' other-session)")" "registered round"
+printf 'ROTATION_AGENT_TYPE_WORKER_SONNET=project-sonnet\n' >> "$CONF"
+expect_has "a project alias cannot stand in for the shipped Sonnet definition" "$(reason "$(pre ts-custom project-sonnet 's1#1 implement')")" "shipped rotation:worker-sonnet definition"
 expect_eq "Claude Sonnet may implement general" "$(pre ts1 rotation:worker-sonnet 's1#1 implement')" ""
 expect_eq "Sonnet has the medium Claude tier"   "$(last_dispatch "$STATE/events.jsonl" 'd["expected"]["model"], d["expected"]["effort"], d["expected"]["tier"]')"   "('claude-sonnet-5-5', 'medium', 'sonnet-medium')"
 expect_has "a Sonnet worker occupies the shared cap" "$(reason "$(pre tw1 rotation:worker 's2#1 rename')")" "ROTATION_MAX_COMMITTERS=1"
@@ -197,20 +201,26 @@ expect_has "a product failure is enough before the arbiter runs" "$(reason "$(pr
 
 fresh earlier_review
 printf 'r-prev\n' > "$STATE/rotation.current"
+ev '{"kind":"step.add","rotationId":"r-prev","step":{"id":"s1","class":"general","text":"implement","plan":"bundle-a/r1.plan.aaaaaaaa.md#s1","planVersion":"aaaaaaaa"}}'
 review s1 1 fail || exit 1
 printf 'r-cur\n' > "$STATE/rotation.current"
-henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1
-expect_has "a trusted failure in a previous round blocks Sonnet" "$(reason "$(pre ts-earlier rotation:worker-sonnet 's1#1 retry')")" 'retry it through the Opus worker route'
+ev '{"kind":"step.add","rotationId":"r-cur","step":{"id":"s1","class":"general","text":"implement","plan":"bundle-a/r1.plan.bbbbbbbb.md#s1","planVersion":"bbbbbbbb"}}'
+expect_has "a trusted failure in a prior version of the same plan blocks Sonnet" "$(reason "$(pre ts-earlier rotation:worker-sonnet 's1#1 retry')")" 'retry it through the Opus worker route'
 
 fresh earlier_product
+ev '{"kind":"step.add","rotationId":"r-prev","step":{"id":"s1","class":"general","plan":"bundle-a/r1.plan.aaaaaaaa.md"}}'
 ev '{"kind":"arbiter.suggest","rotationId":"r-prev","arbiter":{"step":"s1","action":"retry-same"}}'
-ev '{"kind":"step.add","rotationId":"r-prev","step":{"id":"s2","class":"general","text":"repair"}}'
+ev '{"kind":"step.add","rotationId":"r-prev","step":{"id":"s2","class":"general","plan":"bundle-a/r1.plan.md"}}'
 ev '{"kind":"step.start","rotationId":"r-prev","step":{"id":"s2","base":"bbb222","tier":"main"}}'
 ev '{"kind":"step.fail","rotationId":"r-prev","step":{"id":"s2","try":1,"evidence":"product failure"}}'
-henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1
-henv bash "$KBIN/step.sh" add s2 --class general repair >/dev/null || exit 1
-expect_has "an earlier round product suggestion blocks Sonnet" "$(reason "$(pre ts-earlier-advice rotation:worker-sonnet 's1#1 retry')")" 'product rework'
-expect_has "an earlier round product failure without a suggestion blocks Sonnet" "$(reason "$(pre ts-earlier-fail rotation:worker-sonnet 's2#1 retry')")" 'product rework'
+ev '{"kind":"step.add","rotationId":"r-old","step":{"id":"s3","class":"general","plan":"bundle-a/r1.plan.md"}}'
+ev '{"kind":"arbiter.suggest","rotationId":"r-old","arbiter":{"step":"s3","action":"retry-same"}}'
+ev '{"kind":"step.add","rotationId":"r-cur","step":{"id":"s1","class":"general","plan":"bundle-a/r1.plan.bbbbbbbb.md"}}'
+ev '{"kind":"step.add","rotationId":"r-cur","step":{"id":"s2","class":"general","plan":"bundle-a/r1.plan.md"}}'
+ev '{"kind":"step.add","rotationId":"r-cur","step":{"id":"s3","class":"general","plan":"bundle-b/r1.plan.md"}}'
+expect_has "an earlier round product suggestion for the same plan blocks Sonnet" "$(reason "$(pre ts-earlier-advice rotation:worker-sonnet 's1#1 retry')")" 'product rework'
+expect_has "an earlier round product failure for the same plan blocks Sonnet" "$(reason "$(pre ts-earlier-fail rotation:worker-sonnet 's2#1 retry')")" 'product rework'
+expect_eq "another plan can reuse an id with a prior product failure" "$(pre ts-other-plan rotation:worker-sonnet 's3#1 implement')" ""
 
 fresh off_mode
 henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1

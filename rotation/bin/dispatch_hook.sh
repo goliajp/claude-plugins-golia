@@ -16,7 +16,7 @@
 #   off                skip ordinary dispatches; record and refuse worker-sonnet
 #
 # The lane: the one whose events register the caller's agent_id, else the lane of the payload's cwd, else the
-# first lane. Always exits 0; a refusal is the permissionDecision on stdout. A failure of the hook itself (no
+# first lane. A refusal is the permissionDecision on stdout. Ordinary calls keep exit 0 after lane handoff. A failure of the hook itself (no
 # python3, tiers.tsv unreadable or short of a column, a payload that is not JSON) allows the call, as it must not
 # break the session, and adds one line to rotation-state/hook-errors.log, which doctor.sh reports: under enforce
 # that line is the only sign the call went through unchecked. worker-sonnet requires enforce and a successful
@@ -71,7 +71,9 @@ if caller:
   fi
   if [ -n "$lane" ] && [ -d "$CLAUDE_DIR/rotation-lanes/$lane" ]; then
     printf '%s' "$input" | ROTATION_LANE=$lane bash "$0"
-    exit "$?"
+    rc=$?
+    "$sonnet" || exit 0
+    exit "$rc"
   fi
 fi
 
