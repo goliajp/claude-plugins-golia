@@ -413,7 +413,6 @@ mk_stamps
 
 # ── TRIG-7 — the sweep line ───────────────────────────────────────────
 mk_log "$TMP/rot.jsonl" 7200 12
-
 printf '%s\n' "## rotate-trigger" "" "$GOOD_AXIS" "$GOOD_CLOSED" "$GOOD_GATE" > "$TMP/handoff.md"
 run_case "15 no sweep line" 1 "TRIG-7 FAIL.*no 'sweep:' line"
 
@@ -423,8 +422,8 @@ run_case "16 hand-edited counter" 1 'TRIG-7 FAIL.*disagrees.*passTotal=36974'
 mk_handoff "$GOOD_AXIS" "$GOOD_CLOSED" "$GOOD_GATE"
 run_case "17 pasted sweep line" 0 'TRIG-7 PASS'
 
+# 29 — no sweep command configured: FAIL, not SKIP.
 SWEEP_CMD= run_case "29 no sweep line command" 1 'TRIG-7 FAIL.*no sweep line configured'
-
 # 30 — the sweep stamp is gone: FAIL, not SKIP ("stamp lost" must not look like a pass).
 rm -f "$TMP/stamps/sweep-latest.json"
 run_case "30 sweep stamp missing" 1 'TRIG-7 FAIL.*no sweep stamp'
