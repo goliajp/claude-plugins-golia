@@ -144,7 +144,15 @@ def glob_ruling(command):
         return any(fnmatchcase("rule", verb) for words, _ in shell_segments(command)
                    if (verb := step_verb(words)) is not None)
     except ValueError:
-        return False
+        decoded = ANSI_QUOTED.sub(lambda match: ANSI_ESCAPE.sub(ansi_escape, match[1]), command)
+        normalized = (RULING_CHARS.sub("", text.lower()) for text in (command, decoded))
+        if not any("hardev" in text or "step.sh" in text for text in normalized):
+            return False
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            words = command.split()
+        return any(fnmatchcase("rule", word.replace("'", "").replace('"', "")) for word in words)
 
 
 def permitted(command):
