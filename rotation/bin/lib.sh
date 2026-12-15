@@ -523,15 +523,14 @@ autorun_commits_since_last_self() {
 #                   left is work the main tree received from the manager (or
 #                   anyone else) while no executor was running.
 #
-# The round's events are those with ts ≥ the last self row's ts. On a cold
-# start (no self row) both are unknown.
+# The round starts at the last self row's timestamp. Without that row both values are unknown.
 autorun_round_measures() {
   local row last_ts last_head
   row=$(autorun_last_self_row)
   [ -n "$row" ] || { printf '\t\n'; return; }
   last_ts=$(printf '%s\n' "$row" | cut -f1)
   last_head=$(printf '%s\n' "$row" | cut -f2)
-  python3 - "$EVENTS_LOG" "$last_ts" "$(date +%s)" "$PROJECT_DIR" "$last_head" "$AGENT_ORIGIN_PATTERN" <<'PY'
+  python3 - "$EVENTS_LOG" "$last_ts" "${ROTATION_NOW:-$(date +%s)}" "$PROJECT_DIR" "$last_head" "$AGENT_ORIGIN_PATTERN" <<'PY'
 import json, os, subprocess, sys
 log, round_ts, now, repo, prev, origin = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6]
 events = []

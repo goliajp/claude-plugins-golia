@@ -1100,10 +1100,10 @@ open_round 2400
 out=$(CONF="$TMP/open1800.conf" watch); expect_eq "ROTATION_OPEN_WORKER_STALE=1800 in the conf: 40 min open is STALE" "$?" "11"
 expect_has "and the line says over 1800 s" "$out" " s (over 1800 s) since "
 printf '%s\n' "$ROT_SAVED" > "$ROT"
-
-unset ROTATION_NOW
-
 # ── windows: window.sh records them, status derives them from the events, the watchdog reads them ──
+WINDOW_NOW=$((NOW - NOW % 3600 + 1))
+WINDOW_END=$((WINDOW_NOW + 3598))
+export ROTATION_NOW="$WINDOW_NOW"
 win_round() {
   reset
   ev 3500 rotation.end '"trigger":"self"'
@@ -1112,13 +1112,12 @@ win_round() {
 win_round
 out=$(run "$BIN/window.sh" status bench); rc=$?
 expect_eq "window: none recorded → status CLOSED, exit 1" "$rc:$out" "1:CLOSED name=bench"
-run "$BIN/window.sh" open bench --host mini --until +3600 --reason "r77 close bench" >/dev/null
-expect_eq "window: open is recorded" "$?" "0"
+ROTATION_NOW=$((WINDOW_NOW - 2)) run "$BIN/window.sh" open bench --host mini --until +3600 --reason "r77 close bench" >/dev/null
+expect_eq "window: open is recorded one second before the hour" "$?" "0"
 out=$(run "$BIN/window.sh" status bench); rc=$?
 expect_eq "window: open → status exit 0" "$rc" "0"
-expect_has "window: status prints the OPEN line" "$out" "OPEN name=bench host=mini until=$(fixture_utc_at "$((NOW + 3600))" '%Y-%m-%dT%H')"
-expect_has "window: not overdue before its end" "$out" "overdue=no"
-expect_has "window.open carries the end as epoch and ISO, host and reason" "$(grep '"window.open"' "$EV")" '"host":"mini","reason":"r77 close bench"'
+expect_eq "window: status one second after the hour preserves the full deadline" "$out" "OPEN name=bench host=mini until=$(fixture_utc_at "$WINDOW_END") overdue=no"
+expect_has "window.open carries the exact deadline as epoch and ISO, host and reason" "$(grep '"window.open"' "$EV")" "\"until\":$WINDOW_END,\"untilAt\":\"$(fixture_utc_at "$WINDOW_END")\",\"host\":\"mini\",\"reason\":\"r77 close bench\""
 expect_eq "window: status --json" "$(run "$BIN/window.sh" status bench --json | python3 -c 'import json,sys; w=json.load(sys.stdin); print(w["open"], w["host"], isinstance(w["until"], int), w["overdue"])')" "True mini True False"
 expect_eq "window: status without a name lists the open ones" "$(run "$BIN/window.sh" status)" "$out"
 out=$(run "$BIN/window.sh" open bench --until +7200); rc=$?
@@ -1126,10 +1125,10 @@ expect_has "window: opening an open window records an extend" "$rc:$out" "0:wind
 expect_eq "window: one open, one extend on record" "$(grep -c '"window.open"' "$EV"):$(grep -c '"window.extend"' "$EV")" "1:1"
 expect_has "window: the extend kept the host" "$(run "$BIN/window.sh" status bench)" "host=mini"
 watch >/dev/null; expect_eq "window open, end ahead: watchdog OK" "$?" "0"
-run "$BIN/window.sh" extend bench --until "$((NOW - 400))" >/dev/null
+run "$BIN/window.sh" extend bench --until "$((WINDOW_NOW - 400))" >/dev/null
 out=$(watch); rc=$?
 expect_eq "window end 400 s past, no extend or close since: WINDOW-OVERDUE (16)" "$rc" "16"
-expect_has "WINDOW-OVERDUE names the window and its host" "$out" "WINDOW-OVERDUE name=bench host=mini until=$(fixture_utc_at "$((NOW - 400))") passed"
+expect_has "WINDOW-OVERDUE names the window and its host" "$out" "WINDOW-OVERDUE name=bench host=mini until=$(fixture_utc_at "$((WINDOW_NOW - 400))") passed"
 watch --wake 1000 >/dev/null; expect_eq "WINDOW-OVERDUE waits --wake past the end (--wake 1000: OK)" "$?" "0"
 expect_has "window: status says overdue" "$(run "$BIN/window.sh" status bench)" "overdue=yes"
 run "$BIN/window.sh" extend bench --until +600 >/dev/null
