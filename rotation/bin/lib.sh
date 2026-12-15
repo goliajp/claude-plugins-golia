@@ -1,4 +1,5 @@
 # rotation kernel — common bash helpers.
+# CARVE-OUT: shared shell library for the rotation kernel
 #
 # Source me, don't run me:
 #   . "$(dirname "$0")/lib.sh"
@@ -25,7 +26,7 @@ set -u
 # (lane_lib.sh autorun_run_all) start each lane from it, or a lane would inherit the previous lane's exports
 : "${_ROTATION_ENTRY_EXPORTS=$(export -p)}"
 
-ROTATION_KERNEL_VERSION="2.6.11"
+ROTATION_KERNEL_VERSION="2.6.12"
 # The rotation.conf format this kernel reads; a conf states it as
 # ROTATION_CONF_KERNEL. Independent of the product version: it rises only
 # when an existing key changes meaning incompatibly, never for a release or
@@ -228,13 +229,11 @@ autorun_git_head() {
 
 # Returns mtime-age in seconds, or empty string if file missing.
 autorun_file_age_sec() {
-  local f=$1
-  if [ ! -f "$f" ]; then
-    echo ""
-    return
-  fi
-  local mtime now
-  mtime=$(stat -f %m "$f" 2>/dev/null) || { echo ""; return; }
+  local f=$1 mtime now
+  [ -f "$f" ] || { echo ""; return; }
+  mtime=$(python3 -c 'import os, sys; print(os.lstat(sys.argv[1]).st_mtime_ns // 1_000_000_000)' "$f" 2>/dev/null) || {
+    echo ""; return
+  }
   now=$(date +%s)
   echo $(( now - mtime ))
 }

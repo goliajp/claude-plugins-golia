@@ -255,13 +255,7 @@ expect_has "11 every required variable is named" "$out" '^FAIL project.ROTATION_
 expect_eq "11 the count matches the FAIL lines" "$(last "$out")" "DOCTOR FAIL n=$(nfails "$out")"
 expect_has "11 doctor.result lists them all" "$(last_event)" '^doctor.result FAIL project.sh,project.ROTATION_STAMP_DIR,.*project.ROTATION_BENCH_CMD '
 
-# ── 12. a directory the kernel cannot write ─────────────────────────────
-setup readonly
-chmod 555 "$STAMPS"
-out=$(doctor); rc=$?
-chmod 755 "$STAMPS"
-expect_eq "12 exit 1" "$rc" 1
-expect_has "12 stamp.dir named" "$out" '^FAIL stamp.dir not a writable directory'
+. "$SCRIPT_DIR/fixtures/doctor_stamp_permissions.sh"
 
 # ── 13. no rotation.conf at all ─────────────────────────────────────────
 setup noconf
@@ -327,7 +321,7 @@ p, ty, tools = sys.argv[1:4]
 rows = open(p).read().split("\n")
 for i, l in enumerate(rows):
     c = l.split("\t")
-    if c[0] == ty and len(c) == 7:
+    if c[0] == ty and len(c) == 8:
         c[3] = tools
         rows[i] = "\t".join(c)
 open(p, "w").write("\n".join(rows))' "$K3/roles.tsv" "$1" "$2"

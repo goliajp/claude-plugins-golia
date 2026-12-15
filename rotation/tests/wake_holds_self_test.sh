@@ -25,6 +25,7 @@
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
+. "$SCRIPT_DIR/fixtures/timestamps.sh"
 KDIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 TMP=$(mktemp -d)
 trap 'rm -rf "${TMP:?}"' EXIT
@@ -56,11 +57,6 @@ EOF
 printf '#!/bin/sh\nexit 3\n' > "$TMP/grep_unknown.sh"
 chmod +x "$TMP/grep_seen.sh" "$TMP/grep_unknown.sh"
 
-ev() {
-  local ts=$((NOW - $1))
-  printf '{"at":"%s","ts":%s,"kind":"%s","rotationId":"r-test","head":"x"%s}\n' \
-    "$(date -u -r "$ts" +%Y-%m-%dT%H:%M:%SZ)" "$ts" "$2" "${3:+,$3}" >> "$EV"
-}
 agent() { printf '"agent":{"name":"%s","role":"%s","model":"m"%s}' "$1" "$2" "${3:+,$3}"; }
 CONF=/dev/null
 run() {
@@ -82,7 +78,7 @@ tx() {
           '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu9","content":"Command running in background with ID: bx1. Output is being written to: /tmp/x"}]}}' \
           '{"type":"assistant","message":{"content":[{"type":"text","text":"waiting for the notification"}]}}' > "$f" ;;
   esac
-  touch -t "$(date -r "$((NOW - $3))" +%Y%m%d%H%M.%S)" "$f"
+  set_fixture_mtime "$f" "$((NOW - $3))"
 }
 fresh() {  # an executor (ag-ex, sess-A) whose reply ended 400 s ago
   rm -rf "${TMP:?}/cfg" "${TMP:?}/state"

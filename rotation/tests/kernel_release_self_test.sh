@@ -61,7 +61,17 @@ expect_eq "install: current → releases/1.0.0, a relative symlink" "$(cur)" "re
 expect_eq "install: the tag's files are in the release" "$(cat "$ROTATION_KERNEL_HOME/current/bin/which")" "1.0.0"
 expect_has "install: .rotation-release names the version and the tag's commit" "$(cat "$ROTATION_KERNEL_HOME/releases/1.0.0/.rotation-release")" \
   "^commit=$(g rev-parse 'rotation--v1.0.0^{commit}')$"
-expect_eq "install: the release is read-only" "$([ -w "$ROTATION_KERNEL_HOME/releases/1.0.0/bin/which" ] && echo writable || echo ro)" ro
+writable=$(python3 - "$ROTATION_KERNEL_HOME/releases/1.0.0" <<'PYTHON'
+from pathlib import Path
+import sys
+
+release = Path(sys.argv[1])
+for path in [release, *release.rglob("*")]:
+    if path.lstat().st_mode & 0o222:
+        print(path)
+PYTHON
+) || exit 1
+expect_eq "install: the release tree has no write bits" "$writable" ""
 expect_has "install: history records it" "$(cat "$ROTATION_KERNEL_HOME/history.tsv")" $'\tinstall\t1\\.0\\.0\t-$'
 out=$(KR install 1.0.0 --repo "$SRC" 2>&1); rc=$?
 expect_eq "install of the same version again: exit 0, not re-extracted" "$rc:$(printf '%s\n' "$out" | head -1)" "0:release 1.0.0 already extracted ($(g rev-parse 'rotation--v1.0.0^{commit}'))"

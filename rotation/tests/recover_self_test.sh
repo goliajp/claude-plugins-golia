@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# CARVE-OUT: integration fixtures for recovery and watchdog decisions
 #
 # Self-test for recover.sh / watchdog.sh / event.sh / agent_log.sh ids,
 # and for kill_stray_shells.sh ending only registered pids: a throwaway
@@ -10,6 +11,7 @@
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
+. "$SCRIPT_DIR/fixtures/timestamps.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 REPO="$TMP/repo"
@@ -43,12 +45,6 @@ grep -qE -- "$2" "$1"
 EOF
 chmod +x "$TMP/fake_grep.sh"
 
-# ev <seconds ago> <kind> [<json members>]
-ev() {
-  local ts=$((NOW - $1))
-  printf '{"at":"%s","ts":%s,"kind":"%s","rotationId":"r-test","head":"x"%s}\n' \
-    "$(date -u -r "$ts" +%Y-%m-%dT%H:%M:%SZ)" "$ts" "$2" "${3:+,$3}" >> "$EV"
-}
 reset() { : > "$EV"; }
 # MARKER: the manager marker the FOREIGN-COMMIT check keys on; absent for every case but its own
 MARKER="$TMP/no-marker"
@@ -386,7 +382,7 @@ ev 100 quota.hit "\"quota\":{\"resets\":$((NOW - 10)),\"agent\":\"ag-123\"}"
 out=$(watch); expect_eq "QUOTA: reset time passed → exit 12" "$?" "12"
 expect_has "QUOTA line names the agent" "$out" "agent=ag-123"
 reset
-ev 100 quota.hit "\"quota\":{\"resets\":\"$(date -u -r $((NOW + 600)) +%Y-%m-%dT%H:%M:%SZ)\"}"
+ev 100 quota.hit "\"quota\":{\"resets\":\"$(fixture_utc_at "$((NOW + 600))")\"}"
 watch >/dev/null; expect_eq "no QUOTA before the reset time" "$?" "0"
 reset
 ev 100 quota.hit "\"quota\":{\"resets\":$((NOW - 50))}"
@@ -435,7 +431,7 @@ reset
 ev 1500 preflight.end '"preflight":{"result":"PASS"}'
 echo x > "$REPO/stray.txt"
 watch --stale 99999 >/dev/null; expect_eq "no DIRTY for a file written just now" "$?" "0"
-touch -t "$(date -r $((NOW - 700)) +%Y%m%d%H%M.%S)" "$REPO/stray.txt"
+set_fixture_mtime "$REPO/stray.txt" "$((NOW - 700))"
 out=$(watch --stale 99999); expect_eq "DIRTY → exit 13" "$?" "13"
 expect_has "DIRTY line names the file" "$out" "files=stray.txt"
 ev 60 preflight.end '"preflight":{"result":"PASS"}'
@@ -740,7 +736,7 @@ export ROTATION_NOW="$NOW"
 tr_file() {  # tr_file <config dir> <session> <agent id> <seconds ago>
   local f="$1/projects/-x-repo/$2/subagents/agent-$3.jsonl"
   mkdir -p "$(dirname "$f")"; echo '{}' > "$f"
-  touch -t "$(date -r "$((NOW - $4))" +%Y%m%d%H%M.%S)" "$f"
+  set_fixture_mtime "$f" "$((NOW - $4))"
 }
 reset
 ev 3500 rotation.end '"trigger":"self"'
@@ -772,7 +768,7 @@ ev 100 manager.resume '"managerSession":"sess-A","manager":{"agent":{"id":"ag-ex
 watch >/dev/null; expect_eq "dead?: relayed by a manager.resume, no WAKE" "$?" "0"
 out=$(run "$BIN/recover.sh" --no-probe)
 expect_has "relayed: the page still shows dead?" "$out" "dead? w9: its transcript"
-expect_has "relayed: the page says when it was relayed" "$out" "relayed $(date -u -r "$((NOW - 100))" +%Y-%m-%dT%H:%M:%SZ) (manager.resume"
+expect_has "relayed: the page says when it was relayed" "$out" "relayed $(fixture_utc_at "$((NOW - 100))") (manager.resume"
 # another worker that went dead? after that resume was never relayed: a WAKE naming it alone
 ev 90 agent.start "$(agent w10 worker '"id":"ag-w10"')"
 tr_file "$TMP/cfg-b" sess-A ag-w10 1250
@@ -817,7 +813,7 @@ tr_file_open() {  # tr_file_open <config dir> <session> <agent id> <seconds ago>
   mkdir -p "$(dirname "$f")"
   printf '%s\n' '{"type":"user","message":{"content":"go"}}' \
     '{"type":"assistant","message":{"content":[{"type":"text","text":"polling"},{"type":"tool_use","id":"tu1","name":"Bash","input":{}}]}}' > "$f"
-  touch -t "$(date -r "$((NOW - $4))" +%Y%m%d%H%M.%S)" "$f"
+  set_fixture_mtime "$f" "$((NOW - $4))"
 }
 reset
 ev 3500 rotation.end '"trigger":"self"'
@@ -837,7 +833,7 @@ expect_has "that WAKE says why" "$out" "ask the executor before re-dispatching"
 # a transcript ending on an answered call is a plain dead?
 f="$TMP/cfg-b/projects/-x-repo/sess-A/subagents/agent-ag-w6.jsonl"
 printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1"}]}}' >> "$f"
-touch -t "$(date -r "$((NOW - 1500))" +%Y%m%d%H%M.%S)" "$f"
+set_fixture_mtime "$f" "$((NOW - 1500))"
 expect_has "answered call: the re-dispatch line is back" "$(run "$BIN/recover.sh" --no-probe)" "dispatch a fresh isolated worker"
 watch >/dev/null; expect_eq "answered call, 1500 s: a WAKE" "$?" "10"
 # the executor recorded that it waits on the worker: softened the same way
@@ -853,7 +849,7 @@ tr_file_cmd() {  # tr_file_cmd <seconds ago> <command>: last entry an open Bash 
   mkdir -p "$(dirname "$f")"
   printf '%s\n' '{"type":"user","message":{"content":"go"}}' \
     "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"tu2\",\"name\":\"Bash\",\"input\":{\"command\":\"$2\"}}]}}" > "$f"
-  touch -t "$(date -r "$((NOW - $1))" +%Y%m%d%H%M.%S)" "$f"
+  set_fixture_mtime "$f" "$((NOW - $1))"
 }
 reset
 ev 3500 rotation.end '"trigger":"self"'
@@ -1120,7 +1116,7 @@ run "$BIN/window.sh" open bench --host mini --until +3600 --reason "r77 close be
 expect_eq "window: open is recorded" "$?" "0"
 out=$(run "$BIN/window.sh" status bench); rc=$?
 expect_eq "window: open → status exit 0" "$rc" "0"
-expect_has "window: status prints the OPEN line" "$out" "OPEN name=bench host=mini until=$(date -u -r $((NOW + 3600)) +%Y-%m-%dT%H)"
+expect_has "window: status prints the OPEN line" "$out" "OPEN name=bench host=mini until=$(fixture_utc_at "$((NOW + 3600))" '%Y-%m-%dT%H')"
 expect_has "window: not overdue before its end" "$out" "overdue=no"
 expect_has "window.open carries the end as epoch and ISO, host and reason" "$(grep '"window.open"' "$EV")" '"host":"mini","reason":"r77 close bench"'
 expect_eq "window: status --json" "$(run "$BIN/window.sh" status bench --json | python3 -c 'import json,sys; w=json.load(sys.stdin); print(w["open"], w["host"], isinstance(w["until"], int), w["overdue"])')" "True mini True False"
@@ -1133,7 +1129,7 @@ watch >/dev/null; expect_eq "window open, end ahead: watchdog OK" "$?" "0"
 run "$BIN/window.sh" extend bench --until "$((NOW - 400))" >/dev/null
 out=$(watch); rc=$?
 expect_eq "window end 400 s past, no extend or close since: WINDOW-OVERDUE (16)" "$rc" "16"
-expect_has "WINDOW-OVERDUE names the window and its host" "$out" "WINDOW-OVERDUE name=bench host=mini until=$(date -u -r $((NOW - 400)) +%Y-%m-%dT%H:%M:%SZ) passed"
+expect_has "WINDOW-OVERDUE names the window and its host" "$out" "WINDOW-OVERDUE name=bench host=mini until=$(fixture_utc_at "$((NOW - 400))") passed"
 watch --wake 1000 >/dev/null; expect_eq "WINDOW-OVERDUE waits --wake past the end (--wake 1000: OK)" "$?" "0"
 expect_has "window: status says overdue" "$(run "$BIN/window.sh" status bench)" "overdue=yes"
 run "$BIN/window.sh" extend bench --until +600 >/dev/null
@@ -1175,7 +1171,7 @@ ev 4000 close.plan '"plan":{"rid":"r-test"}'
 ev 100 close.result '"result":{"rid":"r-test","red":1,"amber":2}'
 out=$(watch); rc=$?
 expect_eq "close.plan 4000 s ago, round not ended: CLOSE-OVERDUE (18)" "$rc" "18"
-expect_has "CLOSE-OVERDUE names the round, its age and the last result" "$out" "CLOSE-OVERDUE rid=r-test close.plan at $(date -u -r $((NOW - 4000)) +%Y-%m-%dT%H:%M:%SZ), open 66 min (limit 60 min), report 1, last close.result red=1 amber=2"
+expect_has "CLOSE-OVERDUE names the round, its age and the last result" "$out" "CLOSE-OVERDUE rid=r-test close.plan at $(fixture_utc_at "$((NOW - 4000))"), open 66 min (limit 60 min), report 1, last close.result red=1 amber=2"
 expect_not "CLOSE-OVERDUE prints one line" "$out" '"openSec"'
 expect_has "CLOSE-OVERDUE is recorded as close.overdue" "$(grep '"close.overdue"' "$EV")" '"close":{"rid":"r-test","openSec":4000,"limitSec":3600,"report":1}'
 watch >/dev/null; expect_eq "reported once: the next pass is OK until another limit passes" "$?" "0"
@@ -1208,7 +1204,7 @@ watch >/dev/null; expect_eq "…and after that gate's end: still none until the 
 ev 3800 close.plan "\"head\":\"$CN\",\"plan\":{\"rid\":\"r-test\"}"
 out=$(watch); rc=$?
 expect_eq "the close planned again past the limit: CLOSE-OVERDUE (18)" "$rc" "18"
-expect_has "…counted from the latest close.plan" "$out" "CLOSE-OVERDUE rid=r-test close.plan at $(date -u -r $((NOW - 3800)) +%Y-%m-%dT%H:%M:%SZ), open 63 min (limit 60 min), report 1,"
+expect_has "…counted from the latest close.plan" "$out" "CLOSE-OVERDUE rid=r-test close.plan at $(fixture_utc_at "$((NOW - 3800))"), open 63 min (limit 60 min), report 1,"
 close_round
 ev 5000 close.plan "\"head\":\"$CP\",\"plan\":{\"rid\":\"r-test\"}"
 ev 1000 close.plan "\"head\":\"$CP\",\"plan\":{\"rid\":\"r-test\"}"
@@ -1346,7 +1342,7 @@ tr_exec() {  # tr_exec <done|open|user> <seconds ago>: the executor's (ag-ex, se
     user) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{}}]}}' \
             '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"x"}]}}' > "$f" ;;
   esac
-  touch -t "$(date -r "$((NOW - $2))" +%Y%m%d%H%M.%S)" "$f"
+  set_fixture_mtime "$f" "$((NOW - $2))"
 }
 stop_round() {
   rm -rf "$TMP/cfg-b"

@@ -76,9 +76,9 @@ run_case "case-1 GREEN happy" 0 "INV-3 PASS"
 
 # ── case 2 — INV-1 stale handoff ────────────────────────────────────────
 echo "[case 2] INV-1 stale handoff (-200s mtime) → exit 1 + INV-1 FAIL"
-touch -t "$(date -v-200S +%Y%m%d%H%M.%S)" "$HANDOFF"
-run_case "case-2 INV-1 stale" 1 "INV-1 FAIL"
-touch -m "$HANDOFF"
+python3 -c 'import os, sys, time; old = int(time.time()) - 200; os.utime(sys.argv[1], (old, old))' "$HANDOFF" || exit 1
+run_case "case-2 INV-1 stale" 1 '^INV-1 FAIL handoff.md age [0-9][0-9]*s >= 90 (stale)$'
+touch -m "$HANDOFF" || exit 1
 
 # ── case 3 — INV-2 dirty tree ───────────────────────────────────────────
 echo "[case 3] INV-2 dirty tree (untracked file) → exit 1 + INV-2 FAIL"

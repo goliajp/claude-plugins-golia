@@ -27,8 +27,8 @@
 # After the recorded round the Stop hook runs from a subdirectory with the intent
 # pending: a dirty tree keeps the intent (INV-2 red), a clean one consumes it.
 # Then a third round is interrupted in every way the recovery tools know, with the
-# real scripts writing the events (the clock is the scripts' own; thresholds are
-# lowered through --stale and --wake, never by waiting them out):
+# real scripts writing the events. The watchdog clock is pinned to the recorded
+# event times where the test checks a short deadline:
 #   session lost       recover.sh from the registering session → RESUME <id>; from another
 #                      session → RESPAWN …(id,mismatch); without a session id → (id,no-session)
 #   executor silent    registered and never wrote again → watchdog STALE (11) once --stale passed
@@ -336,9 +336,11 @@ blocked_keeps_running() {
 }
 
 
+. "$SCRIPT_DIR/fixtures/e2e_watchdog_deadlines.sh"
+
 # ── the interrupted round ───────────────────────────────────────────────
 # The fixture's commits are a day old, so only what this section does counts as activity and nothing on
-# the main tree answers a remote.end by accident. The wait after a remote.end is --wake 2 here.
+# the main tree answers a remote.end by accident.
 interruption() {
   local tag='[interrupted]' out rc cmd seg_log
   GIT_COMMITTER_DATE="$(( $(date +%s) - 86400 )) +0000" setup_round interrupted
@@ -360,14 +362,7 @@ interruption() {
     "$(senv sess-new "$KERNEL/recover.sh" --json | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["action"], s["session"]["verdict"])')" \
     "RESPAWN executor leftover=executor:rot-x(ag-x,mismatch) mismatch"
 
-  # executor silent: registered, then nothing — STALE once --stale seconds passed (1800 by default; 2 here)
-  out=$(w); rc=$?
-  expect_eq "$tag watchdog right after the registration: OK" "$rc" 0
-  expect_has "$tag OK line" "$out" '^OK '
-  sleep 2
-  out=$(w --stale 2); rc=$?
-  expect_eq "$tag no event since the registration for --stale seconds: STALE (11)" "$rc" 11
-  expect_has "$tag STALE line: the last sign of life is the registration" "$out" '^STALE no event and no commit for [0-9]+ s \(last: event rotation.start at .*\) · agent=ag-x$'
+  check_stale_deadline "$tag"
 
   # remote job lost: a segment whose end nobody recorded
   seg_log="$LOGS/rc-seg-$HEAD-plan.log"
@@ -404,27 +399,7 @@ interruption() {
   expect_has "$tag WAKE line names the worker and the executor" "$out" '^WAKE workers=w1 is done, executor silent [0-9]+ s since .* · agent=ag-x$'
   expect_has "$tag page: the wait is satisfied" "$(page sess-mgr)" '^executor.waiting: .* for workers w1 · still waiting=yes · satisfied=yes$'
 
-  # WAKE without a wait on record: a remote.end followed by silence for --wake seconds
-  kenv "$KERNEL/adapter_run.sh" preflight -q >/dev/null 2>&1
-  out=$(kenv "$KERNEL/adapter_run.sh" close-segment "$HEAD" plan "$VERDICTS/none.json" 2>&1); rc=$?
-  expect_eq "$tag a segment with its end on record (exit 0)" "$rc" 0
-  w --wake 2 >/dev/null; rc=$?
-  expect_eq "$tag no WAKE right after the remote.end" "$rc" 0
-  sleep 2
-  out=$(w --wake 2); rc=$?
-  expect_eq "$tag remote.end and nothing from the executor for --wake seconds: WAKE (10)" "$rc" 10
-  expect_has "$tag WAKE line counts from the remote.end" "$out" "^WAKE remote.end kind=close.plan sha=$HEAD log=$seg_log is on record and no executor event followed for [0-9]+ s since remote.end .* · agent=ag-x$"
-  expect_has "$tag page: the silence after the remote.end" "$(page sess-mgr)" "^last remote.end: .* kind=close.plan sha=$HEAD · executor moved since=no$"
-
-  # QUOTA: the reset passed and nothing followed; the manager continuing the executor answers it
-  kenv "$KERNEL/event.sh" quota.hit "quota.resets=int:$(( $(date +%s) - 1 ))" quota.agent=ag-x >/dev/null
-  out=$(w); rc=$?
-  expect_eq "$tag quota.hit whose reset passed, nothing after: QUOTA (12)" "$rc" 12
-  expect_has "$tag QUOTA line" "$out" '^QUOTA resets=.* passed, no event since .* · agent=ag-x$'
-  senv sess-mgr "$KERNEL/manager_log.sh" resume ag-x quota rot-x >/dev/null
-  w --wake 2 >/dev/null; rc=$?
-  expect_eq "$tag manager.resume recorded: no QUOTA, and the WAKE clock restarted" "$rc" 0
-  expect_has "$tag page: the quota is answered" "$(page sess-mgr)" '^quota.hit: .* agent=ag-x resets=.* · due=yes · events since=yes$'
+  check_remote_deadline "$tag" "$seg_log"
 
   # MULTI-EXECUTOR: a second running executor of the round
   ROTATION_AGENT_ID=ag-y senv sess-mgr "$KERNEL/agent_log.sh" start rot-y rotation m "a second executor" >/dev/null
