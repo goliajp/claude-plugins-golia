@@ -18,7 +18,12 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 KBIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 TMP=$(mktemp -d)
-trap 'rm -rf "${TMP:?}"' EXIT
+FROZEN_LOG=""
+cleanup() {
+  [ -z "$FROZEN_LOG" ] || chflags nouchg "$FROZEN_LOG" || return
+  rm -rf "${TMP:?}"
+}
+trap cleanup EXIT
 TMP=$(cd "$TMP" && pwd -P)
 pass=0
 fail=0
@@ -266,9 +271,22 @@ printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
 fresh append_error
 henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN" implement >/dev/null || exit 1
 before=$(count "$STATE/events.jsonl" agent.dispatch)
-out=$(ulimit -f 0; pre ts-unwritable rotation:worker-sonnet 's1#1 implement' 2>/dev/null)
-expect_has "a Sonnet dispatch fails closed when its event cannot be appended" "$(reason "$out")" 'could not be recorded'
+cp "$STATE/events.jsonl" "$TMP/full-dispatch-log.jsonl"
+if [ "$(uname -s)" = Darwin ]; then
+  # Bash 3.2 needs to write temporary here-documents before the hook appends its event.
+  FROZEN_LOG="$STATE/events.jsonl"
+  chflags uchg "$FROZEN_LOG" || exit 1
+  out=$(pre ts-unwritable rotation:worker-sonnet 's1#1 implement' 2>/dev/null)
+  chflags nouchg "$FROZEN_LOG" || exit 1
+  FROZEN_LOG=""
+else
+  out=$(ulimit -f 0; pre ts-unwritable rotation:worker-sonnet 's1#1 implement' 2>/dev/null)
+fi
+expect_eq "a Sonnet dispatch fails closed when its event cannot be appended" "$(reason "$out")" 'worker-sonnet dispatch could not be recorded'
 expect_eq "the unwritable log gained no dispatch" "$(count "$STATE/events.jsonl" agent.dispatch)" "$before"
+cmp -s "$STATE/events.jsonl" "$TMP/full-dispatch-log.jsonl" && ok "the rejected append left every byte intact" || bad "the rejected append changed the log"
+expect_eq "the same dispatch succeeds with a writable log" "$(pre ts-unwritable rotation:worker-sonnet 's1#1 implement')" ""
+expect_eq "the control records one new dispatch" "$(count "$STATE/events.jsonl" agent.dispatch)" "$((before + 1))"
 
 fresh policy_error
 before=$(count "$STATE/events.jsonl" agent.dispatch)
