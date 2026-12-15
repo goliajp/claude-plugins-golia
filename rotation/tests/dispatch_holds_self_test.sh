@@ -211,7 +211,14 @@ expect_has "a product failure is enough before the arbiter runs" "$(reason "$(pr
 
 fresh earlier_review
 printf 'r-prev\n' > "$STATE/rotation.current"
-HENV_CWD="$REPO/subdir" henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN#s1" implement >/dev/null || exit 1
+case_plan="$PLAN_DIR/R1.plan.md"
+if [ -f "$REPO/$case_plan" ]; then
+  echo "plan alias: native case-insensitive lookup"
+else
+  ln -s r1.plan.md "$REPO/$case_plan"
+  echo "plan alias: symlink on a case-sensitive volume"
+fi
+HENV_CWD="$REPO/subdir" henv bash "$KBIN/step.sh" add s1 --class general --plan "$case_plan#s1" implement >/dev/null || exit 1
 henv bash "$KBIN/step.sh" add s2 --class general implement >/dev/null || exit 1
 henv bash "$KBIN/step.sh" add s3 --class general --plan "$PLAN" implement >/dev/null || exit 1
 review s1 1 fail || exit 1
@@ -223,8 +230,8 @@ printf 'r-cur\n' > "$STATE/rotation.current"
 henv bash "$KBIN/step.sh" add s1 --class general --plan "$REPO/$PLAN#s1" implement >/dev/null || exit 1
 henv bash "$KBIN/step.sh" add s2 --class general --plan "$PLAN" implement >/dev/null || exit 1
 henv bash "$KBIN/step.sh" add s3 --class general --plan "$PLAN" implement >/dev/null || exit 1
-expect_eq "relative and absolute plan inputs record the same path" "$(grep -Fc "\"plan\":\"$REPO/$PLAN#s1\"" "$STATE/events.jsonl")" 2
-expect_has "a prior review of the same plan blocks Sonnet from a different cwd" "$(reason "$(HENV_CWD="$REPO/subdir" pre ts-earlier rotation:worker-sonnet 's1#1 retry')")" 'retry it through the Opus worker route'
+expect_eq "mixed-case relative and canonical absolute inputs record the same plan path" "$(grep -Fc "\"plan\":\"$REPO/$PLAN#s1\"" "$STATE/events.jsonl")" 2
+expect_has "a prior review on the mixed-case alias blocks Sonnet under the canonical plan" "$(reason "$(HENV_CWD="$REPO/subdir" pre ts-earlier rotation:worker-sonnet 's1#1 retry')")" 'retry it through the Opus worker route'
 expect_eq "a historical review without a plan does not block a known plan" "$(pre ts-old-no-plan rotation:worker-sonnet 's2#1 implement')" ""
 expect_has "a historical failure follows the original plan after that round replans" "$(reason "$(pre ts-return-plan rotation:worker-sonnet 's3#1 retry')")" 'retry it through the Opus worker route'
 review s2 2 fail || exit 1

@@ -152,5 +152,15 @@ expect_eq "56 bound round: the project root named api does not authorize the web
 step add b1 --class mech --plan ".claude/bundles/main/api/r1.plan.md#b1" change it >/dev/null 2>&1
 expect_eq "57 bound round: a plan under the bound bundle is recorded" "$?" 0
 
+printf '## step b1\nrevise it\n' > "$REPO/.claude/bundles/main/web/r2.plan.md"
+cp "$REPO/.claude/bundles/main/web/r2.plan.md" "$REPO/.claude/bundles/main/api/r2.plan.md"
+out=$(step replan b1 --plan ".claude/bundles/main/web/r2.plan.md#b1" 2>&1); rc=$?
+expect_eq "58 bound round: a replan cannot move the step to another bundle" "$rc" 2
+expect_has "59 the replan refusal names the bound bundle" "$out" "not under a bundle this round is bound to (api)"
+expect_eq "60 the rejected replan wrote no event for the step" "$(last step.replan | grep -Fc '"id":"b1"')" 0
+out=$(step replan b1 --plan ".claude/bundles/main/api/r2.plan.md#b1" 2>&1); rc=$?
+expect_eq "61 bound round: a replan in the bound bundle is recorded" "$rc" 0
+expect_has "62 the accepted replan records the new plan" "$(last step.replan)" '/api/r2.plan.md#b1'
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

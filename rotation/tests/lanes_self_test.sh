@@ -88,11 +88,11 @@ MEV="$REPO/.claude/rotation-state/events.jsonl"
 expect_eq "lane event: in the lane's log, tagged with the lane" "$(grep -c '"kind":"harness.note".*"lane":"b".*in-lane' "$LEV")" 1
 expect_eq "lane event: not in the main lane's log" "$(grep -c 'in-lane' "$MEV")" 0
 expect_eq "main event: in the main lane's log, no lane field" "$(grep -c 'in-main' "$MEV"):$(grep -c '"lane"' "$MEV")" "1:0"
+
 # ── hooks: the main lane's hook serves the lanes ─────────────────────────
 henv() { ( cd "$REPO" && env CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$REPO" CLAUDE_CODE_SESSION_ID=sess-L "$@" ); }
 stop_payload() { printf '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false}'; }
-payload() { printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"%s","agent_type":"general-purpose","agent_transcript_path":"/t/%s.jsonl"}' "$1" "$1"; }
-. "$SCRIPT_DIR/fixtures/lanes_dispatch_cases.sh"
+# the lane's intent with a handoff that passes INV-1..6, the main lane with none
 printf 'r-lane-1\n' > "$LANE/autorun-intent"
 printf '# lane handoff\n\nHEAD %s\n\n## rotate-trigger\n\naxis: A\nclosed: %s first\ngate: 1/0/0\n' "$SHA" "$SHA" > "$LANE/handoff.md"
 printf '{"rotationId":"r-lane-1","ts":1,"trigger":"self","project":"repo","prevHead":"%s"}\n' "$SHA" > "$REPO/.claude/rotation-state/lanes/b/rotations.jsonl"
@@ -102,7 +102,9 @@ expect_has "stop hook: the lane's intent is judged by the lane child" "$out" 'ro
 [ -e "$LANE/autorun-intent" ] && lane_intent=kept || lane_intent=consumed
 expect_has "stop hook: the lane's verdict matches what happened to its intent" "$out $lane_intent" '(green.*consumed|blocked.*kept)'
 [ -e "$REPO/.claude/autorun-intent" ] && bad "stop hook: a main-lane intent appeared" || ok "stop hook: the main lane has no intent and none was made"
+# a registered lane agent: the main lane's hook writes its agent.end into the lane's events
 (cd "$REPO" && ROTATION_AGENT_ID=ag-lane-w1 bash .claude/rotation-lanes/b/agent_log.sh start w-lane worker opus "lane work" >/dev/null 2>&1)
+payload() { printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"%s","agent_type":"general-purpose","agent_transcript_path":"/t/%s.jsonl"}' "$1" "$1"; }
 out=$(payload ag-lane-w1 | henv bash "$KBIN/subagent_stop_hook.sh" 2>&1); rc=$?
 expect_eq "subagent stop hook (main lane): exit 0" "$rc" 0
 expect_eq "subagent stop hook: the lane agent's end is in the lane's events" "$(grep -c '"kind":"agent.end".*ag-lane-w1' "$LEV")" 1
@@ -110,6 +112,7 @@ expect_eq "subagent stop hook: nothing about it in the main lane's events" "$(gr
 out=$(payload ag-lane-w1 | henv bash "$KBIN/subagent_stop_hook.sh" 2>&1)
 expect_eq "subagent stop hook: a second stop writes no second end" "$(grep -c '"kind":"agent.end".*ag-lane-w1' "$LEV")" 1
 
+. "$SCRIPT_DIR/fixtures/lanes_dispatch_cases.sh"
 # ── lane_enter.sh in a worktree ─────────────────────────────────────────
 printf 'ROTATION_LANE_SHARED_DIRS=.dev\n' >> "$LANE/rotation.conf"
 WT="$TMP/wt"
