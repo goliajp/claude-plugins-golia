@@ -103,6 +103,7 @@ expect_eq "observe: the hold is recorded" "$(last_dispatch "$STATE/events.jsonl"
 printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=0\n' > "$CONF"
 fresh redesign
 ev '{"kind":"agent.start","ts":1,"rotationId":"r-cur","agent":{"name":"rv1","id":"r1","role":"reviewer"}}'
+ev '{"kind":"agent.start","ts":1,"rotationId":"r-cur","agent":{"name":"rp1","id":"plan1","role":"reviewer"}}'
 # two fails of the same step in an earlier round
 for t in 1 2; do
   ev "{\"kind\":\"review.result\",\"ts\":1,\"rotationId\":\"r-old\",\"review\":{\"step\":\"s9\",\"try\":$t,\"verdict\":\"fail\",\"points\":1,\"reviewer\":\"rv1\"}}"

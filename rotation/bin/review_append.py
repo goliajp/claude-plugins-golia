@@ -1,0 +1,107 @@
+"""Check and commit one review submission while the event log is locked."""
+
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+
+from dispatch_audit import read_events
+from dispatch_holds import failed_reviews
+from review_accounting import KINDS, Reviews, fields
+
+
+def read_marker(name):
+    path = Path(os.environ[name])
+    if path.is_file():
+        with path.open(encoding="utf-8") as source:
+            return "".join(source.readline().split())
+    return ""
+
+
+def current_round():
+    intent = read_marker("AUTORUN_EVENT_INTENT")
+    if intent:
+        return intent
+    rotations = read_events(os.environ["AUTORUN_EVENT_ROTATIONS"])
+    return next((e["rotationId"] for e in reversed(rotations) if isinstance(e, dict) and e.get("rotationId")), "") \
+        or read_marker("AUTORUN_EVENT_INITIAL")
+
+
+def evidence_fields(record):
+    key = {"review.result": "review", "design.review": "design"}.get(record["kind"])
+    if key:
+        return fields(record.get(key))
+    agent = fields(record.get("agent"))
+    return {**fields(agent.get("review")), "reviewer": agent.get("id")}
+
+
+def ancillary(record, kind, key, value, review_rejection=False):
+    row = {k: v for k, v in record.items() if k in ("at", "ts", "rotationId", "head", "lane")}
+    row.update(id=record["id"] if review_rejection else f"{row['ts']}-{secrets.token_hex(4)}", kind=kind)
+    row[key] = value
+    return row
+
+
+def check_submission(kind, doc, events, rid):
+    ledger = Reviews(events, rid)
+    if kind == "agent.start":
+        return None, ledger.registration_problem(fields(doc.get("agent")))
+    if kind == "agent.end":
+        return None, ledger.end_problem(fields(doc.get("agent")))
+    key, role = KINDS[kind]
+    verdict = fields(doc.get(key))
+    if "dispatch" not in verdict and isinstance(verdict.get("reviewer"), str):
+        # A completion check or early registration can supply the one immutable identity for an old command.
+        names = ledger.names.get(verdict["reviewer"], set())
+        ids = ledger.candidate_ids(verdict["reviewer"]) if len(names) < 2 else set()
+        candidates = [(ident, row) for ident, row in ledger.dispatches.items()
+                      if len(row["agents"]) == 1 and row["agents"] & ids
+                      and row["subject"][:2] == (role, verdict.get("step"))
+                      and (verdict.get("try") is None or row["subject"][2] == verdict["try"])]
+        if len(candidates) == 1:
+            ident, row = candidates[0]
+            verdict.update(dispatch=ident, reviewer=next(iter(row["agents"])))
+            if verdict.get("try") is None:
+                verdict["try"] = row["subject"][2]
+    problem = ledger.result_problem(kind, verdict)
+    if problem is None:
+        return None, None
+    label, reason = problem
+    rejection = {key: verdict.get(key) for key in ("dispatch", "step", "try", "reviewer", "verdict", "points")}
+    rejection.update(requestedKind=kind, **{"class": label}, reason=reason)
+    link = verdict.get("dispatch")
+    if isinstance(link, str):
+        if earlier := ledger.outcomes.get(link):
+            rejection["priorResult"] = earlier[0]["event"]
+        if source := ledger.dispatches.get(link):
+            rejection["dispatchEvent"] = source["evidence"]
+    return rejection, reason
+
+
+def checked_records(record, path, rid):
+    record["rotationId"] = rid or None
+    events = read_events(path)
+    round_ended = any(e.get("kind") == "rotation.end" and e.get("rotationId") == rid
+                      for e in events if isinstance(e, dict))
+    if not rid or current_round() != rid or round_ended:
+        value = evidence_fields(record)
+        rejection = {k: value.get(k) for k in ("dispatch", "step", "try", "reviewer", "verdict", "points")}
+        problem = "review round closed or changed before the event could be recorded"
+        rejection.update(requestedKind=record["kind"], **{"class": "round-changed"}, reason=problem)
+    else:
+        rejection, problem = check_submission(record["kind"], record, events, rid)
+    if problem:
+        print(f"event.sh: {problem}", file=sys.stderr)
+        rejection = rejection or {"requestedKind": record["kind"], "class": "conflict",
+                                  "reason": problem, **evidence_fields(record)}
+        return [ancillary(record, "review.rejected", "reviewRejection", rejection, review_rejection=True)], 3
+    if record["kind"] == "review.result" and record["review"].get("verdict") == "fail":
+        step = record["review"]["step"]
+        failures = failed_reviews(events + [record], rid, step)
+        if len(failures) == 2 and failures[-1] == record["id"]:
+            print(f"step {step} failed review twice this round: back to design (step.redesign); "
+                  "no worker for it until a design.review pass", file=sys.stderr)
+            return [record, ancillary(record, "step.redesign", "step",
+                                      {"id": step, "fails": 2, "reviews": failures})], 0
+    return [record], 0

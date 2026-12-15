@@ -67,6 +67,9 @@ shift
 
 # a wait on a window is checked against every lane's log (a lane waits on a window another lane opened)
 [ "$KIND" != executor.waiting ] || export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
+case "$KIND" in
+  review.result|design.review|agent.start|agent.end) export ROTATION_REVIEW_ROUND="$(autorun_current_rotation_id)" ;;
+esac
 pairs=$(python3 - "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@" <<'PY'
 import json, os, re, sys
 roles_tsv, events_log, kind, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -215,8 +218,6 @@ if kind.startswith('manager.'):
         fail('manager.resume needs manager.reason=quota|restart|wake')
     if kind == 'manager.verify' and (not isinstance(m.get('checks'), dict) or not m['checks'] or m.get('result') not in ('pass', 'fail')):
         fail('manager.verify needs manager.checks=raw:{"<n>":"pass|fail",…} and manager.result=pass|fail')
-if kind == 'design.review' and (doc.get('design') or {}).get('verdict') not in ('pass', 'fail'):
-    fail('design.review needs design.verdict=pass|fail')
 if kind == 'permit.issue':
     pm = doc.get('permit') if isinstance(doc.get('permit'), dict) else {}
     missing = [k for k in ('id', 'type', 'model', 'effort', 'step') if not isinstance(pm.get(k), str) or not pm.get(k)]
@@ -255,23 +256,27 @@ if gone:
 # it would bind a plan nobody checked
 if kind in ('rplan.accept', 'rplan.start', 'bundle.accept') and os.environ.get('ROTATION_BUNDLE_WRITER') != '1':
     fail(f"{kind} is written only by bundle.sh (hardev rplan|bundle …), which checks and freezes the plan first")
-if kind in ('review.result', 'debug.result'):
+if kind == 'debug.result':
     import arbiter_lib
-    bad = arbiter_lib.verdict_problem(kind, doc, arbiter_lib.read_events(events_log))
-    if bad:
+    if bad := arbiter_lib.debug_problem(doc):
         fail(bad)
 for k, v in doc.items():
     print(f"{k}=raw:{json.dumps(v, ensure_ascii=False)}")
 PY
 ) || exit 2
-
 args=()
 while IFS= read -r line; do
   [ -n "$line" ] && args+=("$line")
 done <<EOF
 $pairs
 EOF
-if ! autorun_record_event "$KIND" ${args[@]+"${args[@]}"}; then
+rec_rc=0
+autorun_record_event "$KIND" ${args[@]+"${args[@]}"} || rec_rc=$?
+if [ "$rec_rc" -eq 3 ]; then
+  autorun_after_write
+  exit 2
+fi
+if [ "$rec_rc" -ne 0 ]; then
   case "$KIND" in
     gate.*|remote.*)
       if [[ ${ROTATION_GATE_RUN:-} =~ ^[0-9a-f]{32}$ ]]; then
@@ -283,21 +288,4 @@ if ! autorun_record_event "$KIND" ${args[@]+"${args[@]}"}; then
   exit 2
 fi
 echo "event: $KIND → $EVENTS_LOG"
-# a verdict on a step: the arbiter reads it now (advice only, never this script's exit code)
-case "$KIND" in
-  review.result|debug.result)
-    for a in "${args[@]}"; do
-      case "$a" in "${KIND%%.*}=raw:"*)
-        sid=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("step") or "")' "${a#*=raw:}")
-        # the step's second failed review of the round: back to design, workers held until its design passes review
-        if [ "$KIND" = review.result ]; then
-          due=$(python3 "$SCRIPT_DIR/dispatch_holds.py" redesign-due "$EVENTS_LOG" "$(autorun_current_rotation_id)" "$sid")
-          if [ -n "$due" ]; then
-            autorun_record_event step.redesign "step=raw:$due"
-            echo "step $sid failed review twice this round: back to design (step.redesign); no worker for it until a design.review pass" >&2
-          fi
-        fi
-        bash "$SCRIPT_DIR/arbiter.sh" --step "$sid" >&2 || true ;;
-      esac
-    done ;;
-esac
+. "$SCRIPT_DIR/review_effects.sh"

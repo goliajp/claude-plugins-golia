@@ -220,14 +220,17 @@ fresh evsh; opening; done_try 1 bbb222
 e() { envs bash "$BIN/event.sh" "$@" 2>&1; }
 out=$(e review.result review.step=s3 review.try=int:1 review.verdict=pass review.points=int:0 review.reviewer=rvx); rc=$?
 expect_eq "12a a review with no reviewer dispatched or registered is refused" "$rc" 2
-expect_has "12b … saying why" "$out" "no reviewer"
+expect_has "12b … saying why" "$out" "no matching reviewer registration"
 out=$(e review.result review.step=s3 review.try=int:1 review.verdict=maybe review.points=int:0 review.reviewer=rvx); expect_eq "12c verdict must be pass|fail" "$?" 2
 ev '"kind":"agent.verified","check":{"agentId":"w1","subagentType":"rotation:worker","step":"s3"}'
 ev '"kind":"agent.dispatch","dispatch":{"id":"dr","subagentType":"rotation:reviewer"}'
 out=$(e review.result review.step=s3 review.try=int:1 review.verdict=pass review.points=int:0 review.reviewer=w1); expect_eq "12d the step's implementer cannot review it" "$?" 2
 gate bbb222 0
+out=$(e review.result review.step=s3 review.try=int:1 review.verdict=fail review.points=int:2 review.reviewer=rvnew)
+expect_eq "12e an unrelated dispatch does not prove reviewer identity" "$?" 2
+ev '"kind":"agent.start","agent":{"id":"rvnew","name":"rvnew","role":"reviewer"}'
 out=$(e review.result review.step=s3 review.try=int:1 review.verdict=fail review.points=int:2 review.reviewer=rvnew); rc=$?
-expect_eq "12e a dispatched reviewer's review is recorded" "$rc" 0
+expect_eq "12e a known legacy reviewer's review is recorded" "$rc" 0
 expect_has "12f … and the arbiter reads it at once" "$out" "ARBITER retry-same step=s3 try=1"
 out=$(e debug.result debug.step=s3 debug.try=int:1 debug.cause=maybe debug.report=r); expect_eq "12g debug.cause must be code|plan|env" "$?" 2
 out=$(e debug.result debug.step=s3 debug.try=int:1 debug.cause=env debug.report=r); expect_eq "12h a debug.result is recorded" "$?" 0

@@ -52,18 +52,35 @@ A check covers a try when its sha is the try's commit or a descendant of it. Whe
 or a remote gate job) covers several steps that have no verdict yet, the arbiter prints `ARBITER unattributed` and records nothing: run the steps' checks
 apart, or record `step.fail` on the step at fault.
 
-Reviews and debug results are events: `event.sh review.result review.step= review.try=int: review.verdict=pass|fail
-review.points=int: review.reviewer=` and `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
-debug.report=`. A review by the step's own implementer, or with no reviewer dispatched or registered in the log, is
-refused.
+For an implementation review use `event.sh review.result review.step= review.try=int: review.verdict=pass|fail
+review.points=int: review.reviewer=<agent id> review.dispatch=<dispatch id>`. For a design review use
+`event.sh design.review design.step= design.try=int: design.verdict=pass|fail design.reviewer=<agent id>
+design.dispatch=<dispatch id>`. The canonical reviewer type is `reviewer` for implementation and `reviewer-plan`
+for design. Use the step and try from the dispatch description. A change's implementer cannot review that change.
 
-A step whose review fails twice in a round goes back to design. The second `review.result verdict=fail` of the step
-in the round (counted since the step's last passing design review) also records `step.redesign`
-(`step{id,fails,reviews[<review event ids>]}`), and from then on the dispatch hook holds every `worker` and
-`worker-mech` dispatch whose description starts with that step (`redesign` in the dispatch's `held`, refused in
-enforce mode) until the revised design passes review: `event.sh design.review design.step=<step>
-design.verdict=pass|fail design.reviewer=<the reviewer-plan agent>`. A failing design review keeps the hold; reviews
-of an earlier round never count.
+For Claude, copy the allowed Agent dispatch id and the actual agent id returned by the call. To submit before the
+completion hook, the dispatcher registers the identity first with `event.sh agent.start agent.name= agent.id=
+agent.role=reviewer agent.review.family=claude agent.review.type=<reviewer or reviewer-plan>
+agent.review.dispatch=<dispatch id> agent.review.step= agent.review.attempt=int:<try>`. After the completion hook
+the check can establish the same identity. A Codex dispatcher registers its actual agent id with the same fields,
+sets family to `codex` and uses a unique id for that generation in place of the Claude dispatch id. Close a manual
+review with `event.sh agent.end agent.name= agent.id= agent.review.dispatch=<generation id>`. Use the same id
+to link the result even when the result is recorded after completion.
+
+A second result for the same dispatch is refused and logged with its reason. Separate reviewers on one try each
+have their own dispatch and result. The close report distinguishes linked results, completed reviewers missing a
+result, conflicts, paused or unresolved dispatches, and legacy records without a dispatch link. These findings
+are advisory. Old review records may omit the dispatch id; a separately registered legacy reviewer can still
+submit an unlinked result. The report keeps the historical event even when later evidence identifies a role
+mismatch. Decisions based on legacy records use the identity evidence available when the verdict was recorded.
+
+A step whose implementation review fails twice in a round goes back to design. The second effective failure since
+the step's last passing design review records `step.redesign` with the two result event ids. The dispatch hook holds
+committing workers for that step until the revised design gets a passing `design.review`. Duplicate submissions do
+not count against the step. A failing design review keeps the hold; reviews of an earlier round never count.
+
+Record debug findings with `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
+debug.report=`.
 
 Each suggestion is recorded once as `arbiter.suggest` under `<round>/<lane>/<step>/<plan version>/<try>/<action>`;
 asking again prints the recorded line with `duplicate`. A try that once had a failing verdict never gets `pass`.

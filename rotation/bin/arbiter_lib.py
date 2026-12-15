@@ -25,6 +25,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from review_accounting import Reviews  # noqa: E402
 from step_lib import SIZE, TIERS, bound, class_rows, git, read_events, steps, table  # noqa: E402,F401
 from evidence_lib import CHECK_REMOTES, check_of, covers, for_step, launch_of, same, window  # noqa: E402,F401
 
@@ -59,6 +60,8 @@ def used(st, tr, action, rows):
 
 def reviewed_by(events, rv):
     """a review counts once its writer is known as a reviewer: a check or a registration of a reviewer type"""
+    if rv.get('dispatch'):
+        return True  # the linked result passed the review ledger's checks
     who = rv.get('reviewer')
     for e in events:
         c = e.get('check') if isinstance(e.get('check'), dict) else {}
@@ -76,7 +79,7 @@ def signals(events, st, tr, ctx):
     chk = check_of(events, tr, repo)
     if ctx.get('rc') in ENV_RC and covers(repo, (tr.get('done') or {}).get('sha'), ctx.get('sha')):
         chk = {'state': 'env', 'reason': f"{ctx['after']}:rc({ctx['rc']})", 'evidence': {'rc': ctx['rc']}, 'ts': 1 << 62}
-    rv = for_step(events, 'review.result', 'review', st['id'], tr)
+    rv = for_step(ctx['review_events'], 'review.result', 'review', st['id'], tr)
     dbg = for_step(events, 'debug.result', 'debug', st['id'], tr)
     hard, env = [], None
     if chk and chk['state'] == 'fail':
@@ -176,30 +179,12 @@ def would_permit(events, st, tr, to_tier, kdir):
     return {'subagentType': sub, 'model': row.get('model'), 'effort': row.get('effort'), 'fromTier': tr.get('tier'), 'toTier': to_tier}
 
 
-def verdict_problem(kind, doc, events):
-    """event.sh's check of review.result / debug.result: what is wrong, or None"""
-    key = kind.split('.')[0]
-    v = doc.get(key) if isinstance(doc.get(key), dict) else {}
-    if not isinstance(v.get('step'), str) or not v['step'] or not isinstance(v.get('try'), int) or isinstance(v.get('try'), bool):
-        return f"{kind} needs {key}.step= and {key}.try=int:<n>"
-    if kind == 'debug.result':
-        if v.get('cause') not in ('code', 'plan', 'env') or not v.get('report'):
-            return 'debug.result needs debug.cause=code|plan|env and debug.report=<path or text>'
-        return None
-    if v.get('verdict') not in ('pass', 'fail') or not isinstance(v.get('points'), int) or not v.get('reviewer'):
-        return 'review.result needs review.verdict=pass|fail review.points=int:<n> review.reviewer=<agent id or name>'
-    who = v['reviewer']
-    # the writer is a reviewer of the round and not the step's implementer: an agent registered or checked as a
-    # reviewer type, or, while its own check has not come yet, a reviewer type dispatched and not yet answered
-    impl = any(isinstance(e.get('check'), dict) and e['check'].get('agentId') == who and e['check'].get('step') == v['step']
-               and not str(e['check'].get('subagentType') or '').split(':')[-1].startswith('reviewer') for e in events)
-    if impl:
-        return f"review.reviewer '{who}' implemented step {v['step']}: a step is not reviewed by its own implementer"
-    known = reviewed_by(events, v) or any(
-        e.get('kind') == 'agent.dispatch' and str((e.get('dispatch') or {}).get('subagentType') or '').split(':')[-1].startswith('reviewer')
-        for e in events)
-    if not known:
-        return f"review.reviewer '{who}' is no reviewer of this log: no reviewer was dispatched or registered"
+def debug_problem(doc):
+    v = doc.get('debug') if isinstance(doc.get('debug'), dict) else {}
+    if not isinstance(v.get('step'), str) or not v['step'] or type(v.get('try')) is not int:
+        return "debug.result needs debug.step= and debug.try=int:<n>"
+    if v.get('cause') not in ('code', 'plan', 'env') or not v.get('report'):
+        return 'debug.result needs debug.cause=code|plan|env and debug.report=<path or text>'
     return None
 
 
@@ -367,6 +352,7 @@ def run(ctx, only=None):
         print(line + (OBSERVE if ctx['mode'] == 'observe' else ''))
     try:
         events = read_events(ctx['log'])
+        ctx['review_events'] = Reviews(events, ctx['rid']).effective
         rungs = ctx['ladder']
         cur = [st for st in steps(events, ctx['rid']).values() if st['tries'] and (only is None or st['id'] == only)]
         if ctx.get('after'):

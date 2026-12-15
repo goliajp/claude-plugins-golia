@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# CARVE-OUT: close planning and verdict rendering
 """rotation kernel — the close planner and its verdict.
 
 Driven by close_plan.sh (`plan`), close_verdict_fill.sh (`fill`) and
@@ -34,6 +35,8 @@ import subprocess
 import sys
 
 import caseset_lib
+from close_results import RESULTS_BEGIN, RESULTS_END, render as render_close_results
+from review_accounting import Reviews
 from regress_lib import each_up, num, regress_spec_error
 
 REPO = os.environ.get("ROTATION_REPO") or os.getcwd()
@@ -49,8 +52,6 @@ MESSAGES_FILE = os.environ.get("ROTATION_MESSAGES") or ""
 CHECKS_OFF = {x for x in re.split(r"[,\s]+", os.environ.get("ROTATION_CLOSE_CHECKS_OFF") or "") if x}
 
 COLUMNS = ["name", "paths", "artifact", "stamp", "minutes", "mode", "sync_paths", "needs", "show", "regress"]
-RESULTS_BEGIN = "<!-- results:begin -->"
-RESULTS_END = "<!-- results:end -->"
 
 # Every string a person reads in the verdict, the plan summary and the fill
 # output, keyed. The kernel speaks English; a project that wants the verdict
@@ -728,7 +729,8 @@ def fill(rid):
                        "carriedReason": doc.get("carriedReason"), "elapsedSec": doc.get("elapsedSec"), "verdict": verdict,
                        "previousSha": prev.get("headSha") if prev else None, "readings": readings, "flags": flags,
                        "caseSets": c.pop("_caseSets", [])}
-    v["results"] = {"filledAt": now_iso(), "red": red, "amber": amber, "notices": notices}
+    v["results"] = {"filledAt": now_iso(), "red": red, "amber": amber, "notices": notices,
+                    "reviewEvidence": Reviews(read_jsonl(EVENTS_LOG), rid).report()}
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(v, f, ensure_ascii=False, indent=1)
         f.write("\n")
@@ -752,51 +754,8 @@ def fill(rid):
 
 
 # ── markdown ───────────────────────────────────────────────────────────
-def fmt_v(v):
-    if v is None:
-        return "—"
-    if isinstance(v, float):
-        return f"{v:.4f}".rstrip("0").rstrip(".")
-    return str(v)
-
-
 def render_results(v):
-    out = [RESULTS_BEGIN, msg("h_results"), ""]
-    res = v.get("results") or {}
-    if not res.get("filledAt"):
-        out += [msg("results_pending", rid=v["rotationId"]), "", RESULTS_END]
-        return "\n".join(out)
-    out += [msg("results_filled", at=res["filledAt"], prev=v["prevSha"][:9]), ""]
-    out += [msg("results_table_head"), "|---|---|---|---|---|---|"]
-    for c in v["checks"]:
-        if c["prerequisite"]:
-            continue
-        r = c.get("result") or {}
-        st = r.get("status")
-        word = {"ran": msg("status_ran"), "carried": msg("status_carried", sha=(r.get("stampSha") or "")[:9]),
-                "pending": msg("status_pending"), "missing": msg("status_missing")}.get(st, st)
-        parts = []
-        for x in r.get("readings") or []:
-            s = f"{x['key']}={fmt_v(x['value'])}"
-            if x.get("delta") is not None:
-                s += f"({x['delta']:+g})"
-            parts.append(s)
-        parts += r.get("caseSets") or []
-        flags = r.get("flags") or []
-        judge = join_names((msg("flag_red") if f["level"] == "red" else msg("flag_amber")) + f" {f['key']}" for f in flags) or msg("judge_ok")
-        el = f"{r['elapsedSec']:.0f}s" if isinstance(r.get("elapsedSec"), (int, float)) else "—"
-        out.append(f"| {c['name']} | {word} | {(r.get('stampSha') or '')[:9] or '—'} | {' '.join(parts) or '—'} | {el} | {judge} |")
-    out.append("")
-    if res.get("red"):
-        out += [msg("results_red", items=join_sentences(res["red"])), "", msg("results_red_action"), ""]
-    if res.get("amber"):
-        out += [msg("results_amber", items=join_sentences(res["amber"])), ""]
-    if not res.get("red") and not res.get("amber"):
-        out += [msg("results_none"), ""]
-    if res.get("notices"):
-        out += [msg("results_notices", items=join_sentences(res["notices"])), ""]
-    out.append(RESULTS_END)
-    return "\n".join(out)
+    return render_close_results(v, msg, join_names, join_sentences)
 
 
 def render_md(v):

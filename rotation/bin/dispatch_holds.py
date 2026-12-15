@@ -17,6 +17,8 @@ The dispatch hook records the holds in agent.dispatch (`held`) in every mode and
 """
 import json, os, sys
 
+from review_accounting import Reviews
+
 COMMITTING = ("worker", "worker-mech")
 CHECK_KINDS = ("agent.verified", "agent.deviation", "agent.unverified")
 REVIEW_FAILS = 2
@@ -64,9 +66,7 @@ def running_committers(events, rid):
 def failed_reviews(events, rid, step):
     """the ids of the step's failed reviews in round rid since its last passing design review"""
     fails = []
-    for e in events:
-        if not rid or e.get("rotationId") != rid:
-            continue
+    for e in Reviews(events, rid).effective:
         if e.get("kind") == "review.result":
             r = e.get("review") if isinstance(e.get("review"), dict) else {}
             if r.get("step") == step and r.get("verdict") == "fail":
@@ -95,7 +95,8 @@ def holds(events, rid, ty, step=None):
             out.append({"hold": "redesign", "step": step, "reviews": fails,
                         "why": f"step {step} failed review {len(fails)} times in this round and is back to design: no worker "
                                f"for it until its revised design passes review (`event.sh design.review design.step={step} "
-                               f"design.verdict=pass design.reviewer=<the reviewer-plan agent>`)"})
+                               "design.try=int:<try> design.verdict=pass design.reviewer=<agent-id> "
+                               "design.dispatch=<reviewer-plan dispatch-id>`)"})
     return out
 
 
