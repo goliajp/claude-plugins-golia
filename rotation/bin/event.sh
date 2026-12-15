@@ -278,6 +278,11 @@ if [ "$rec_rc" -eq 3 ]; then
   autorun_after_write
   exit 2
 fi
+if [ "$rec_rc" -eq 4 ]; then
+  autorun_after_write
+  echo "event: review.unlinked → $EVENTS_LOG (received without a dispatch step/try)"
+  exit 0
+fi
 if [ "$rec_rc" -ne 0 ]; then
   case "$KIND" in
     gate.*|remote.*)

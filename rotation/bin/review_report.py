@@ -21,7 +21,7 @@ def evidence(ledger):
         rows.append({"dispatch": ident, "family": d["family"], "type": role, "step": step, "try": attempt,
                      "reviewers": sorted(d["agents"]), "state": d["state"], "status": status,
                      "results": outcomes, "conflicts": d["conflicts"], "sourceEvent": d["evidence"], "linkable": d["linkable"],
-                     "checks": d["checks"]})
+                     "checks": d["checks"], "unlinkedResults": ledger.unlinked.get(ident, [])})
     completed = [row for row in rows if row["state"] == "completed" and row["linkable"]]
     return {"tracked": len(rows), "completed": len(completed),
             "completedTries": len({(row["step"], row["try"]) for row in completed
@@ -49,6 +49,9 @@ def markdown(report):
                      f"· {reviewers} · {row['state']} / {row['status']}" + (f": {results}" if results else ""))
         if row["status"] == "unlinkable":
             lines.append("  - no immutable step/try; use a dispatch description beginning with `<step>#<try>`")
+        for result in row["unlinkedResults"]:
+            lines.append(f"  - advisory unlinked verdict: {result['verdict']} (`{result['event']}`), "
+                         f"reported {result.get('step') or '?'}#{result.get('try') or '?'}")
         for check in row["checks"]:
             category = "verified" if check["kind"] == "agent.verified" else "abnormal"
             detail = f": {check['reason']}" if check["reason"] else ""

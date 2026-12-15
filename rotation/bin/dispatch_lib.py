@@ -191,6 +191,8 @@ def pre(payload, log, kdir):
         "expected": expected, "projectType": project_type, "mismatch": mismatch, "held": held, "tables": shas,
     }
     out = [line("agent.dispatch", dispatch=doc)]
+    if not refuse and reviewer_type(doc) and not (step and attempt):
+        out.append("NOTE Review dispatch descriptions should start with <step>#<try>; this review's verdict will be advisory.")
     if permit and not refuse:
         out.append(line("permit.use", permit={"id": permit["id"], "dispatch": doc["id"]}))
     if refuse:

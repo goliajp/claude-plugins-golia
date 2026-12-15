@@ -69,10 +69,12 @@ rc=$?
 rm -f "${err:?}"
 [ "$rc" -eq 0 ] || exit 0
 deny=""
+notice=""
 while IFS= read -r row; do
   case "$row" in
     '') ;;
     DENY\ *) deny=${row#DENY } ;;
+    NOTE\ *) notice=${row#NOTE } ;;
     *) IFS=$'\t' read -r -a f <<<"$row"; autorun_record_event "${f[@]}" ;;
   esac
 done <<EOF
@@ -80,5 +82,7 @@ $out
 EOF
 if [ -n "$deny" ]; then
   python3 -c 'import json,sys; print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": sys.argv[1]}}))' "$deny"
+elif [ -n "$notice" ]; then
+  python3 -c 'import json,sys; print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": sys.argv[1]}}))' "$notice"
 fi
 exit 0

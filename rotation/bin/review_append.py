@@ -37,9 +37,9 @@ def evidence_fields(record):
     return {**fields(agent.get("review")), "reviewer": agent.get("id")}
 
 
-def ancillary(record, kind, key, value, review_rejection=False):
+def ancillary(record, kind, key, value, reuse_id=False):
     row = {k: v for k, v in record.items() if k in ("at", "ts", "rotationId", "head", "lane")}
-    row.update(id=record["id"] if review_rejection else f"{row['ts']}-{secrets.token_hex(4)}", kind=kind)
+    row.update(id=record["id"] if reuse_id else f"{row['ts']}-{secrets.token_hex(4)}", kind=kind)
     row[key] = value
     return row
 
@@ -58,12 +58,12 @@ def check_submission(kind, doc, events, rid):
         ids = ledger.candidate_ids(verdict["reviewer"]) if len(names) < 2 else set()
         candidates = [(ident, row) for ident, row in ledger.dispatches.items()
                       if len(row["agents"]) == 1 and row["agents"] & ids
-                      and row["subject"][:2] == (role, verdict.get("step"))
-                      and (verdict.get("try") is None or row["subject"][2] == verdict["try"])]
+                      and row["subject"][0] == role and row["subject"][1] in (None, verdict.get("step"))
+                      and (not row["linkable"] or verdict.get("try") is None or row["subject"][2] == verdict["try"])]
         if len(candidates) == 1:
             ident, row = candidates[0]
             verdict.update(dispatch=ident, reviewer=next(iter(row["agents"])))
-            if verdict.get("try") is None:
+            if verdict.get("try") is None and row["linkable"]:
                 verdict["try"] = row["subject"][2]
     problem = ledger.result_problem(kind, verdict)
     if problem is None:
@@ -91,7 +91,7 @@ def checked_hook(record, path, origin):
                 "dispatch": check.get("dispatch") or fields(record.get("dispatch")).get("id"),
                 "reviewer": check.get("agentId") or fields(record.get("agent")).get("id"),
                 "reason": "reviewer hook tried to append after the dispatch's rotation closed"}
-    return [ancillary(record, "review.rejected", "reviewRejection", rejected, review_rejection=True)]
+    return [ancillary(record, "review.rejected", "reviewRejection", rejected, reuse_id=True)]
 
 
 def checked_records(record, path, rid):
@@ -106,6 +106,8 @@ def checked_records(record, path, rid):
         rejection.update(requestedKind=record["kind"], **{"class": "round-changed"}, reason=problem)
     else:
         rejection, problem = check_submission(record["kind"], record, events, rid)
+        if rejection and rejection["class"] == "unlinkable":
+            return [ancillary(record, "review.unlinked", "reviewUnlinked", rejection, reuse_id=True)], 4
     if problem:
         rejection = rejection or {"requestedKind": record["kind"], "class": "conflict",
                                   "reason": problem, **evidence_fields(record)}
@@ -115,7 +117,7 @@ def checked_records(record, path, rid):
             rejection["reason"] = problem = "review dispatch belongs to a previous rotation in this lane"
             record["rotationId"] = origin
         print(f"event.sh: {problem}", file=sys.stderr)
-        return [ancillary(record, "review.rejected", "reviewRejection", rejection, review_rejection=True)], 3
+        return [ancillary(record, "review.rejected", "reviewRejection", rejection, reuse_id=True)], 3
     if record["kind"] == "review.result" and record["review"].get("verdict") == "fail":
         step = record["review"]["step"]
         failures = failed_reviews(events + [record], rid, step)

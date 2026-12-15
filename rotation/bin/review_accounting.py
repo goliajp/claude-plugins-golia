@@ -37,6 +37,7 @@ class Reviews:
         self.names = defaultdict(set)
         self.bindings = {}
         self.rejections = []
+        self.unlinked = defaultdict(list)
         for event in self.events:
             kind = event.get("kind")
             if kind == "agent.dispatch":
@@ -47,6 +48,9 @@ class Reviews:
                 self.add_check(event)
             elif kind == "review.rejected":
                 self.rejections.append(dict(fields(event.get("reviewRejection")), event=event.get("id")))
+            elif kind == "review.unlinked":
+                result = fields(event.get("reviewUnlinked"))
+                self.unlinked[result.get("dispatch")].append(dict(result, event=event.get("id")))
         self.outcomes = defaultdict(list)
         self.effective = []
         self.legacy_results = []
@@ -260,6 +264,16 @@ class Reviews:
         if "dispatch" in verdict:
             if not isinstance(verdict["dispatch"], str) or not verdict["dispatch"]:
                 return "invalid", "review dispatch id must be a nonempty string"
+            row = self.dispatches.get(verdict["dispatch"])
+            if (row and not row["linkable"] and row["agents"] == {verdict["reviewer"]} and not row["conflicts"]
+                    and row["subject"][0] == role and row["subject"][1] in (None, verdict["step"])
+                    and row["subject"][2] in (None, verdict.get("try"))):
+                earlier = self.unlinked[verdict["dispatch"]]
+                if earlier:
+                    keys = ("verdict", "points", "step", "try")
+                    same = all(earlier[0].get(key) == verdict.get(key) for key in keys)
+                    return ("duplicate" if same else "conflict"), "an unlinked result is already recorded for this dispatch"
+                return "unlinkable", "received an explicit verdict without a dispatch step/try; it is advisory only"
             issue = self.linked_problem(verdict, role)
             if issue:
                 return "conflict", issue

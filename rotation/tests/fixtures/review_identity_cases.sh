@@ -59,8 +59,38 @@ PYTEST
 eq 'a young reviewer stays paused even when a later transcript read is unavailable' "$?" 0
 send_stop young-id rotation:reviewer
 
-claude_dispatch scope-free rotation:reviewer ""
+# An old unscoped description stays usable for an advisory result, never for a step decision.
+git -C "$REPO" -c user.name=fixture -c user.email=fixture@example.com -c commit.gpgsign=false commit --allow-empty -qm 'feat: base'
+run bash "$BIN/step.sh" add s3 --class general implementation >/dev/null || exit 1
+run bash "$BIN/step.sh" start s3 >/dev/null || exit 1
+git -C "$REPO" -c user.name=fixture -c user.email=fixture@example.com -c commit.gpgsign=false commit --allow-empty -qm 'feat: result'
+sha=$(git -C "$REPO" rev-parse HEAD)
+run bash "$BIN/step.sh" done s3 "$sha" >/dev/null || exit 1
+event_ok gate.end "gate.sha=$sha" gate.pass=int:1 gate.fail=int:0 gate.skip=int:0
+completed_reviews() {
+  PYTHONPATH="$BIN" PYTHONDONTWRITEBYTECODE=1 python3 - "$EV" <<'PYTEST'
+import json, sys
+from review_accounting import Reviews
+print(Reviews([json.loads(line) for line in open(sys.argv[1])], "r-review").report()["completed"])
+PYTEST
+}
+completed_before=$(completed_reviews)
+notice=$(claude_dispatch scope-free rotation:reviewer s3 'review s3 change')
+printf '%s
+' "$notice" | python3 -c 'import json,sys; response=json.load(sys.stdin)["hookSpecificOutput"]; assert "<step>#<try>" in response["additionalContext"] and "permissionDecision" not in response'
+eq 'the real unscoped dispatch warns without denying the call' "$?" 0
 claude_stop scope-free scope-id rotation:reviewer
+before=$(num review.result):$(num step.redesign):$(num arbiter.suggest)
+out=$(event review.result review.step=s3 review.try=int:1 review.reviewer=scope-id review.verdict=fail review.points=int:1 2>&1)
+eq 'the old command can submit one explicitly advisory verdict' "$?" 0
+grep -qF 'event: review.unlinked' <<<"$out" && ! grep -q '^ARBITER' <<<"$out"
+eq 'advisory receipt does not invoke the arbiter' "$?" 0
+event review.result review.step=s3 review.try=int:1 review.reviewer=scope-id review.verdict=fail review.points=int:1 >/dev/null 2>&1
+eq 'a repeated advisory verdict is refused' "$?" 2
+event review.result review.step=s3 review.try=int:1 review.reviewer=scope-id review.verdict=pass review.points=int:0 >/dev/null 2>&1
+eq 'a contradictory advisory verdict is refused' "$?" 2
+eq 'an unscoped verdict leaves result, redesign and arbiter counts unchanged' "$(num review.result):$(num step.redesign):$(num arbiter.suggest)" "$before"
+eq 'an unscoped verdict does not enter the normal completed denominator' "$(completed_reviews)" "$completed_before"
 claude_dispatch drift-model rotation:reviewer s-drift
 claude_stop drift-model drift-id rotation:reviewer '[]' claude-sonnet-5-5
 claude_dispatch late-done rotation:reviewer s-late
@@ -79,6 +109,9 @@ rows = {row["dispatch"]: row for row in report["dispatches"]}
 assert rows["identity-conflict"]["status"] == "conflict"
 assert rows["young-call"]["state"] == "completed" and len(rows["young-call"]["checks"]) == 1
 assert rows["scope-free"]["status"] == "unlinkable" and report["unlinkableCompleted"] == 1
+result = rows["scope-free"]["unlinkedResults"]
+assert len(result) == 1 and (result[0]["verdict"], result[0]["step"], result[0]["try"]) == ("fail", "s3", 1)
+assert not any(e.get("kind") == "review.result" and e.get("review", {}).get("reviewer") == "scope-id" for e in ledger.effective)
 assert rows["drift-model"]["status"] == "abnormal"
 assert rows["late-done"]["state"] == "unresolved"
 assert any(e["dispatch"] == "late-done" and e["observedRound"] == "r-next" for e in report["rejected"])
@@ -87,5 +120,10 @@ assert len([e for e in events if e.get("kind") == "step.redesign" and e["step"][
 assert not any(e.get("kind") == "step.redesign" and e["step"]["id"] in {"s-id", "s-gen", "s-old"} for e in events)
 PYTEST
 eq 'report rebuilds identity conflicts, terminal lifecycle, unlinkable, abnormal and late-stop facts' "$?" 0
+out=$(ROTATION_STAMP_DIR="$TMP" ROTATION_VERDICT_DIR="$TMP/verdicts" run bash "$BIN/close_verdict_fill.sh" r-review)
+eq 'the old round can be refilled with unlinked and late-stop evidence' "$?" 0
+grep -qF 'advisory unlinked verdict: fail' "$TMP/verdicts/r-review.verdict.md" &&
+  grep -qF 'reviewer stopped after the dispatch' "$TMP/verdicts/r-review.verdict.md"
+eq 'close Markdown shows the received verdict and the late-stop rejection' "$?" 0
 printf 'r-lock-tests
 ' > "$STATE/rotation.current"

@@ -73,7 +73,9 @@ A second result for the same dispatch is refused and logged with its reason. Sep
 have their own dispatch and result. The close report distinguishes linked results, completed reviewers missing a
 result, conflicts, paused, abandoned or unresolved dispatches, and legacy records without a dispatch link. These
 findings are advisory. A review dispatch without a description beginning with `<step>#<try>` is unlinkable and
-outside the completed-review denominator. Deviations and unverified stops are shown as abnormal evidence, apart from
+outside the completed-review denominator. The dispatch hook warns the caller. For an unambiguously bound reviewer
+on that dispatch, the result command can still receive one explicit verdict as `review.unlinked`. The report retains
+the caller's stated topic and verdict; this entry cannot drive the arbiter or the redesign hold. Deviations and unverified stops are shown as abnormal evidence, apart from
 normal verification. New results need a dispatch link. A command that omits the id can still succeed when one
 registered identity or completion check uniquely establishes the link. Historical unlinked events remain visible
 even when later evidence identifies a role mismatch. Their decisions use the identity evidence available when the

@@ -27,8 +27,8 @@ verdict() {
   event "$1" "$2.step=$3" "$2.try=int:1" "$2.reviewer=$4" "$2.dispatch=$5" "$2.verdict=$6" "$2.points=int:0" "$2.subject=fixture"
 }
 claude_dispatch() {
-  printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_use_id":"%s","tool_input":{"subagent_type":"%s","description":"%s#1 review","prompt":"fixture %s"}}\n' \
-    "$1" "$2" "$3" "$1" | run bash "$BIN/dispatch_hook.sh" || exit 1
+  printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_use_id":"%s","tool_input":{"subagent_type":"%s","description":"%s","prompt":"fixture %s"}}\n' \
+    "$1" "$2" "${4:-$3#1 review}" "$1" | run bash "$BIN/dispatch_hook.sh" || exit 1
 }
 send_stop() {
   printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"%s","agent_type":"%s","agent_transcript_path":"%s","background_tasks":%s}
