@@ -111,6 +111,8 @@ ok "Codex designer type" "$("$H" agent codex-model designer)" '{"model":"gpt-6.3
 ok "Codex collector type" "$("$H" agent codex-model collector)" '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
 "$H" agent codex-model unknown >/dev/null 2>&1
 ok "unknown model role refused" "$?" 2
+"$H" agent codex-model worker-sonnet >/dev/null 2>&1
+ok "the Sonnet worker has no Codex mapping" "$?" 2
 
 # ── 2. global options ───────────────────────────────────────────────────
 out=$(dry lane close --lane plat)

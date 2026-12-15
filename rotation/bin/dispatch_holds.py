@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Holds on a new dispatch of the round beyond its type, model and effort, read from the round's events.
 
-  committers  a committing worker (kernel type worker or worker-mech) while ROTATION_MAX_COMMITTERS (default 3; 0 =
+  committers  a committing worker (kernel type worker, worker-mech or worker-sonnet) while ROTATION_MAX_COMMITTERS (default 3; 0 =
               no cap) committing workers of the round are still running. A dispatch runs from its allowed
               agent.dispatch until an agent.end names it, or a check event answers it and the agent of that check
               is not registered or has an agent.end after its registration (a worker paused on its own task runs on).
@@ -15,7 +15,8 @@ import os
 
 from review_accounting import Reviews
 
-COMMITTING = ("worker", "worker-mech")
+SONNET_WORKER = "worker-sonnet"
+COMMITTING = ("worker", "worker-mech", SONNET_WORKER)
 CHECK_KINDS = ("agent.verified", "agent.deviation", "agent.unverified")
 REVIEW_FAILS = 2
 
@@ -59,11 +60,11 @@ def running_committers(events, rid):
             and not done(d["id"])]
 
 
-def failed_reviews(events, rid, step):
-    return redesign_failures(Reviews(events, rid).effective, step)
+def failed_reviews(events, rid, step, reset_on_design=True):
+    return redesign_failures(Reviews(events, rid).effective, step, reset_on_design)
 
 
-def redesign_failures(effective, step):
+def redesign_failures(effective, step, reset_on_design=True):
     """the ids of the step's effective failed reviews since its last effective design pass"""
     fails = []
     for e in effective:
@@ -71,7 +72,7 @@ def redesign_failures(effective, step):
             r = e.get("review") if isinstance(e.get("review"), dict) else {}
             if r.get("step") == step and r.get("verdict") == "fail":
                 fails.append(e.get("id") or f"ts{e.get('ts')}")
-        elif e.get("kind") == "design.review":
+        elif reset_on_design and e.get("kind") == "design.review":
             d = e.get("design") if isinstance(e.get("design"), dict) else {}
             if d.get("step") == step and d.get("verdict") == "pass":
                 fails = []

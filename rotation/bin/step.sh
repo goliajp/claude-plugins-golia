@@ -8,13 +8,17 @@
 # `next` names the one thing to do now. The executor that resumes reads `list` and continues at `next`;
 # nothing recorded as done is done again.
 #
-#   step.sh add <id> [--class mech|general|hard] [--plan <file>[#<section id>]] [--claim <glob>]... [--by <who>] <text...>
+#   step.sh add <id> [--class mech|general|hard] [--plan .claude/bundles/main/parser/r1.plan.md#s3] [--claim <glob>]... [--by <who>] <text...>
 #                                     plan a step (appended in order; an id is planned once per round). The class
 #                                     bounds the step (classes.tsv); without one the step is recorded with class null
 #                                     and a warning, or refused under ROTATION_STEP_CLASS=require. The plan version is
 #                                     the sha256 (8 hex) of the file's `## step <id>` section (planScope=section), else
 #                                     of the whole file (planScope=file). In a round that an rplan.start bound to round
-#                                     plans, --plan is required and must lie under one of the bound bundles
+#                                     plans, --plan is required and must lie under one of the bound bundles.
+#                                     Relative --plan paths resolve from the project root and are stored as normalized
+#                                     absolute paths with the filename as it appears on disk. The plan identity is
+#                                     lane / bundle / r<n>. The current round matches failures by step ID. An earlier
+#                                     round matches if any add or replan for that step used the same plan identity.
 #   step.sh start <id> [--branch B --worktree W] [--tier T]
 #                                     try 1 begins: records the base commit (the branch's head, else HEAD) and the
 #                                     branch and worktree (taken from the working directory when it is a linked
@@ -28,8 +32,8 @@
 #                                     against the class (step.misclassified)
 #   step.sh fail <id> <evidence...> [--final]
 #                                     this try did not work; --final closes the step as failed
-#   step.sh replan <id> --plan <file>[#<section id>]
-#                                     the step continues under a new plan version (step.replan from → to)
+#   step.sh replan <id> --plan .claude/bundles/main/parser/r2.plan.md#s3
+#                                     the step continues under a new plan version (step.replan from → to), using the same path rules as add
 #   step.sh drop <id> <reason...>     will not be done this round; the reason goes to the handoff
 #   step.sh list [--json | --all]     the round's steps in order: [x] done, [>] started, [-] dropped, [!] failed,
 #                                     [ ] planned; --all lists open steps of earlier rounds first
@@ -91,11 +95,24 @@ need() {
 arbiter() { bash "$SCRIPT_DIR/arbiter.sh" --step "$ID" 2>&1 || true; }
 # `<file>[#<section id>]` → plan.* key=value pairs: path, section, version, scope
 plan_kv() {
-  local file=${1%%#*} sec=$ID out
+  local file=${1%%#*} suffix=${1#"${1%%#*}"} sec=$ID dir out
   case "$1" in *'#'*) sec=${1#*#} ;; esac
+  case "$file" in /*) ;; *) file="$PROJECT_DIR/$file" ;; esac
   [ -f "$file" ] || { echo "step.sh: plan file '$file' not found" >&2; exit 2; }
+  dir=$(cd "$(dirname "$file")" && pwd -P) || exit 2
+  file=$(python3 - "$dir/${file##*/}" <<'PYPLAN'
+import os
+import sys
+
+directory, name = os.path.split(os.path.realpath(sys.argv[1]))
+entries = os.listdir(directory)
+if name not in entries:
+    name = next((entry for entry in entries if entry.casefold() == name.casefold()), name)
+print(os.path.join(directory, name))
+PYPLAN
+  ) || exit 2
   out=$(python3 "$SCRIPT_DIR/step_lib.py" planver "$file" "$sec") || exit 2
-  printf '%s\n' "step.plan=$1" "step.planVersion=${out%% *}" "step.planScope=${out#* }"
+  printf '%s\n' "step.plan=$file$suffix" "step.planVersion=${out%% *}" "step.planScope=${out#* }"
 }
 # the branch, worktree and base of a try: given, else the working directory's when it is a linked worktree
 where_kv() {
@@ -122,6 +139,29 @@ where_kv() {
 }
 kv_lines() { local l; KV=(); while IFS= read -r l; do [ -n "$l" ] && KV+=("$l"); done; }
 
+read_plan() {
+  PK=$(plan_kv "$PLAN") || exit 2
+  PLAN=${PK%%$'\n'*}
+  PLAN=${PLAN#step.plan=}
+}
+
+check_bound_plan() {
+  local bound root dir file bundle
+  bound=$(view bound)
+  [ -n "$bound" ] || return 0
+  [ -n "$PLAN" ] || { echo "step.sh: this round is bound to ${bound//$'\n'/,}: $CMD needs --plan <its r<n>.plan file>[#<section>]" >&2; exit 2; }
+  root=$(cd "$CLAUDE_DIR/bundles" 2>/dev/null && pwd -P)
+  file=${PLAN%%#*}
+  if [ -n "$root" ] && [[ "$file" == "$root/"* ]]; then
+    dir=${file#"$root/"}
+    while IFS= read -r bundle; do
+      case "${dir#*/}" in "$bundle"/*) return 0 ;; esac
+    done <<<"$bound"
+  fi
+  echo "step.sh: --plan $PLAN is not under a bundle this round is bound to (${bound//$'\n'/,})" >&2
+  exit 2
+}
+
 case "$CMD" in
   add)
     [ -n "$TEXT" ] || { echo "step.sh: add needs the step's text" >&2; exit 2; }
@@ -137,16 +177,11 @@ case "$CMD" in
       echo "step.sh: warning: step '$ID' has no class; recorded as class null, its size is not checked (--class mech|general|hard)" >&2
       KV+=("step.class=raw:null")
     fi
-    # a round bound to round plans (rplan.start) plans every step from one of them: a step with no plan file, or a
-    # plan file outside the bound bundles' directories, could not be counted to any bundle
-    BOUND=$(view bound)
-    if [ -n "$BOUND" ]; then
-      [ -n "$PLAN" ] || { echo "step.sh: this round is bound to $(echo $BOUND | tr ' ' ','): add needs --plan <its r<n>.plan file>[#<section>]" >&2; exit 2; }
-      inside=0
-      while IFS= read -r b; do case "/${PLAN%%#*}" in */"$b"/*) inside=1 ;; esac; done <<<"$BOUND"
-      [ "$inside" = 1 ] || { echo "step.sh: --plan $PLAN is not under a bundle this round is bound to ($(echo $BOUND | tr ' ' ','))" >&2; exit 2; }
+    if [ -n "$PLAN" ]; then
+      read_plan
+      while IFS= read -r l; do KV+=("$l"); done <<<"$PK"
     fi
-    if [ -n "$PLAN" ]; then pk=$(plan_kv "$PLAN") || exit 2; while IFS= read -r l; do KV+=("$l"); done <<<"$pk"; fi
+    check_bound_plan
     [ -z "$BY" ] || KV+=("step.classifiedBy=$BY")
     if [ "${#CLAIMS[@]}" -gt 0 ]; then
       KV+=("step.claim=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${CLAIMS[@]}")")
@@ -200,8 +235,9 @@ case "$CMD" in
   replan)
     [ -n "$PLAN" ] || { echo "step.sh: replan needs --plan <file>[#<section id>]" >&2; exit 2; }
     need planned started done
-    pk=$(plan_kv "$PLAN") || exit 2
-    to=$(printf '%s\n' "$pk" | sed -n 's/^step.planVersion=//p')
+    read_plan
+    check_bound_plan
+    to=$(printf '%s\n' "$PK" | sed -n 's/^step.planVersion=//p')
     [ "$to" != "$PLANVER" ] || { echo "step.sh: step '$ID' is already at plan version $to" >&2; exit 2; }
     rec step.replan "step.id=$ID" "step.from=${PLANVER:-}" "step.to=$to" "step.plan=$PLAN" ;;
   drop)
