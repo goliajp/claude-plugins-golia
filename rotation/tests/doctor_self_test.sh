@@ -321,7 +321,7 @@ p, ty, tools = sys.argv[1:4]
 rows = open(p).read().split("\n")
 for i, l in enumerate(rows):
     c = l.split("\t")
-    if c[0] == ty and len(c) == 7:
+    if c[0] == ty and len(c) == 8:
         c[3] = tools
         rows[i] = "\t".join(c)
 open(p, "w").write("\n".join(rows))' "$K3/roles.tsv" "$1" "$2"
