@@ -52,5 +52,3 @@ def render(v, msg, join_names, join_sentences):
     out.extend(review_markdown(res.get("reviewEvidence")))
     out.append(RESULTS_END)
     return "\n".join(out)
-
-

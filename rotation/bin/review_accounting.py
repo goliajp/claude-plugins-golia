@@ -262,4 +262,3 @@ class Reviews:
                 "properlyLinked": sum(row["status"] == "linked" for row in completed),
                 "dispatches": rows, "legacy": self.legacy_results, "unmatched": self.unmatched,
                 "rejected": self.rejections}
-
