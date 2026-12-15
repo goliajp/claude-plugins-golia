@@ -29,8 +29,10 @@ start claimed-id identity-conflict claude reviewer s-conflict
 claude_stop identity-conflict actual-id rotation:reviewer
 verdict review.result review s-conflict claimed-id identity-conflict fail >/dev/null 2>&1
 eq 'a claimed id cannot submit after the real stop contradicted it' "$?" 2
+verdict review.result review s-conflict actual-id identity-conflict fail >/dev/null
+eq 'the unique actual reviewer can submit while the declaration conflict remains visible' "$?" 0
 verdict review.result review s-conflict actual-id identity-conflict fail >/dev/null 2>&1
-eq 'an identity conflict also prevents counting by the second id' "$?" 2
+eq 'the confirmed reviewer cannot submit the same result twice' "$?" 2
 
 # Match an old result by the actual reviewer's known historical display alias.
 event_ok agent.start agent.name=legacy-alias agent.id=legacy-actual agent.role=reviewer
@@ -114,6 +116,8 @@ ledger = Reviews(events, "r-review")
 report = ledger.report()
 rows = {row["dispatch"]: row for row in report["dispatches"]}
 assert rows["identity-conflict"]["status"] == "conflict"
+assert rows["identity-conflict"]["declarationConflicts"] and not rows["identity-conflict"]["conflicts"]
+assert rows["identity-conflict"]["results"][0]["authority"] == "confirmed"
 assert rows["young-call"]["state"] == "completed" and len(rows["young-call"]["checks"]) == 1
 assert rows["scope-free"]["status"] == "unlinkable" and report["unlinkableCompleted"] == 1
 result = rows["scope-free"]["unlinkedResults"]

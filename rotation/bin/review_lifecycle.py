@@ -1,7 +1,7 @@
 """Review lifecycle evidence from the live SubagentStop payload."""
 
 from dispatch_audit import line
-from review_accounting import fields, reviewer_type
+from review_identity import fields, lifecycle_ids, reviewer_type
 from transcript_lib import own_running_tasks
 
 
@@ -27,7 +27,7 @@ def late_stop(events, rid, aid, tool_id, linked, registration):
                     and e["dispatch"].get("decision") == "allow" and reviewer_type(e["dispatch"])), ref)
     origin = originating_round(events, ref)
     if rid and origin and origin != rid:
-        return line("review.rejected", rotationId=origin, reviewRejection={
+        return line("review.rejected", reviewHookRound=origin, reviewRejection={
             "class": "late-end", "requestedKind": "SubagentStop", "dispatch": ref, "reviewer": aid,
             "observedRound": rid, "reason": "reviewer stopped after the dispatch's rotation closed"})
     return None
@@ -38,11 +38,10 @@ def lifecycle(events, ref, payload, actual, start, origin):
     aid = payload["agent_id"]
     round_events = [event for event in events if event.get("rotationId") == origin]
     name = (start or {}).get("name")
-    owners = {a["id"] for event in round_events if event.get("kind") == "agent.start"
-              for a in [fields(event.get("agent"))] if a.get("id") and a.get("name") == name}
-    previous = next((event for event in reversed(round_events) for a in [fields(event.get("agent"))]
-                     if event.get("kind") in ("agent.stop", "agent.end")
-                     and (a.get("id") == aid or (not a.get("id") and name and a.get("name") == name and owners == {aid}))
+    previous = next((event for event, actor in reversed(list(lifecycle_ids(round_events)))
+                     for a in [fields(event.get("agent"))]
+                     if actor == aid and event.get("kind") in ("agent.stop", "agent.end")
+                     and (fields(event.get("hook")).get("event") == "SubagentStop" or a.get("status") == "abandoned")
                      and (fields(event.get("dispatch")).get("id") == ident
                           or fields(a.get("review")).get("dispatch") == ident
                           or (event["kind"] == "agent.end" and not event.get("dispatch")

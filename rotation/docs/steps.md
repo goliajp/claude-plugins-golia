@@ -70,7 +70,11 @@ round across both families. Continuing a paused call reuses that recorded identi
 use an independently dispatched reviewer; a new display name or generation string is not a new execution.
 
 A second result for the same dispatch is refused and logged with its reason. Separate reviewers on one try each
-have their own dispatch and result. The close report distinguishes linked results, completed reviewers missing a
+have their own dispatch and result. An early Claude result is recorded as pending until the real SubagentStop
+check confirms the same identity and dispatch. Before that check, it cannot affect the arbiter or redesign,
+including a passing design review. A conflicting declaration remains in the report. If one real identity is
+confirmed, that reviewer can still record its own verdict. Conflicting authoritative identities prevent a verdict
+from taking effect. The close report distinguishes linked results, completed reviewers missing a
 result, conflicts, paused, abandoned or unresolved dispatches, and legacy records without a dispatch link. These
 findings are advisory. A review dispatch without a description beginning with `<step>#<try>` is unlinkable and
 outside the completed-review denominator. The dispatch hook warns the caller. For an unambiguously bound reviewer
@@ -85,10 +89,12 @@ already be associated with the same actual reviewer, step and try, a new linked 
 The close fill reads the current lane's `EVENTS_LOG` resolved by its kernel entry point. Identical generation
 spelling across lane logs creates independent registrations. A completion or result that arrives after rotation
 closure is saved as a rejection in the dispatch's original lane and round with the observed round; it does not
-complete the review. Re-filling that round includes the later evidence.
+complete the review. The observed round's close report automatically includes the rejection and names the original
+round. Re-filling the original round also includes the later evidence.
 
 A step whose implementation review fails twice in a round goes back to design. The second effective failure since
-the step's last passing design review records `step.redesign` with the two result event ids. The dispatch hook holds
+the step's last effective passing design review records `step.redesign` with the two result event ids, whether the
+second failure becomes effective on submission or on its Claude check. The dispatch hook holds
 committing workers for that step until the revised design gets a passing `design.review`. Duplicate submissions do
 not count against the step. A failing design review keeps the hold; reviews of an earlier round never count.
 

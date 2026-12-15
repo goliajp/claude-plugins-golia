@@ -114,6 +114,8 @@ remote = doc.get('remote') if isinstance(doc.get('remote'), dict) else {}
 for key in ('agent', 'note'):
     if key in doc and not isinstance(doc[key], dict):
         fail(f"{key}= must be an object (write {key}.name=... / {key}.text=...), not a bare value: readers of the log take it as one")
+if kind == 'agent.end' and 'hook' in doc:
+    fail('agent.end hook evidence is recorded only by the kernel')
 if kind == 'remote.start' and not (remote.get('kind') and remote.get('log')):
     fail('remote.start needs remote.kind= and remote.log=')
 if kind == 'remote.end' and not (remote.get('log') or (remote.get('kind') and remote.get('sha'))):

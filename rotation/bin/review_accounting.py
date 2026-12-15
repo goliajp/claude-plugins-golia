@@ -3,26 +3,9 @@
 from collections import defaultdict
 
 from dispatch_audit import CHECK_KINDS
-
-KINDS = {"review.result": ("review", "reviewer"), "design.review": ("design", "reviewer-plan")}
-TYPES = {"reviewer", "reviewer-plan"}
-
-
-def fields(value):
-    return value if isinstance(value, dict) else {}
-
-
-def reviewer_type(doc):
-    value = doc.get("type") or str(doc.get("subagentType") or "").removeprefix("rotation:")
-    return value if value in TYPES else None
-
-
-def attempt_number(value):
-    return type(value) is int and value > 0
-
-
-def subject(doc, role):
-    return role, doc.get("step"), doc.get("attempt")
+from review_identity import (KINDS, TYPES, attempt_number, eligible_reviewers, fields, lifecycle_ids,
+                             reviewer_type, subject, trusted_reviewers)
+from review_results import legacy_mismatch, matching_legacy
 
 
 class Reviews:
@@ -35,7 +18,9 @@ class Reviews:
                                  and fields(fields(e.get("agent")).get("review")).get("family") == "codex"}
         self.dispatches = {}
         self.names = defaultdict(set)
-        self.bindings = {}
+        self.declared = {}
+        self.trusted = {}
+        self.valid_checks = set()
         self.rejections = [dict(rejection, event=e.get("id"), originRound=e.get("rotationId"))
                            for e in events if isinstance(e, dict) and rid and e.get("kind") == "review.rejected"
                            for rejection in [fields(e.get("reviewRejection"))]
@@ -70,20 +55,17 @@ class Reviews:
             self.dispatches[ident]["conflicts"].append(evidence)
         else:
             self.dispatches[ident] = {"subject": target, "family": family, "evidence": evidence,
-                                      "agents": set(), "state": "unresolved", "conflicts": [], "checks": [],
+                                      "declared": set(), "observed": set(), "state": "unresolved",
+                                      "conflicts": [], "declarationConflicts": [], "checks": [],
+                                      "declaredEnds": [],
                                       "linkable": bool(target[1] and attempt_number(target[2]))}
         return self.dispatches[ident]
 
-    def bind(self, row, ident, aid, evidence, observed=False):
-        previous = self.bindings.setdefault(aid, ident)
+    def trust(self, row, ident, aid, evidence):
+        previous = self.trusted.setdefault(aid, ident)
         if previous != ident:
             row["conflicts"].append(evidence)
-            if observed:
-                self.dispatches[previous]["conflicts"].append(evidence)
-            return
-        if row["agents"] - {aid}:
-            row["conflicts"].append(evidence)
-        row["agents"].add(aid)
+            self.dispatches[previous]["conflicts"].append(evidence)
 
     def add_registration(self, event):
         a = fields(event.get("agent"))
@@ -101,8 +83,17 @@ class Reviews:
         if row is None:
             return
         if row["subject"] != target or row["family"] != family:
-            row["conflicts"].append(event.get("id"))
-        self.bind(row, ident, aid, event.get("id"))
+            key = "declarationConflicts" if family == "claude" else "conflicts"
+            row[key].append(event.get("id"))
+            return
+        previous = self.declared.setdefault(aid, ident)
+        if family == "codex":
+            if previous != ident and self.dispatches[previous]["family"] == "claude":
+                self.dispatches[previous]["declarationConflicts"].append(event.get("id"))
+            self.trust(row, ident, aid, event.get("id"))
+        elif previous != ident or row["declared"] - {aid}:
+            row["declarationConflicts"].append(event.get("id"))
+        row["declared"].add(aid)
 
     def add_check(self, event):
         c = fields(event.get("check"))
@@ -114,27 +105,41 @@ class Reviews:
         if not aid or c.get("reason") == "no stop matched":
             return
         target = (reviewer_type(c), c.get("step"), c.get("attempt"))
-        if row["family"] != "claude" or any(incoming is not None and stored != incoming
-                                            for incoming, stored in zip(target, row["subject"])):
+        if row["family"] != "claude" or target != row["subject"]:
             row["conflicts"].append(event.get("id"))
-        self.bind(row, c["dispatch"], aid, event.get("id"), observed=True)
+            return
+        if row["observed"] - {aid}:
+            row["conflicts"].append(event.get("id"))
+        if row["declared"] - {aid}:
+            row["declarationConflicts"].append(event.get("id"))
+        if (claimed := self.declared.get(aid)) and claimed != c["dispatch"]:
+            prior = self.dispatches[claimed]
+            if prior["family"] == "claude":
+                prior["declarationConflicts"].append(event.get("id"))
+        row["observed"].add(aid)
+        self.trust(row, c["dispatch"], aid, event.get("id"))
+        self.valid_checks.add(id(event))
 
     def attach_states(self):
-        for event in self.events:
+        for event, aid in lifecycle_ids(self.events):
             kind = event.get("kind")
             a, c = fields(event.get("agent")), fields(event.get("check"))
             if kind in CHECK_KINDS:
                 row = self.dispatches.get(c.get("dispatch"))
-                if row and c.get("agentId") and c.get("reason") != "no stop matched" and row["state"] not in ("paused", "abandoned"):
+                if row and id(event) in self.valid_checks and not row["conflicts"] and row["state"] not in ("paused", "abandoned"):
                     row["state"] = "completed"
             elif kind in ("agent.start", "agent.end", "agent.stop"):
-                names = self.names.get(a.get("name"), ())
-                aid = a.get("id") or (next(iter(names)) if kind == "agent.end" and len(names) == 1 else None)
                 ident = fields(event.get("dispatch")).get("id") or fields(a.get("review")).get("dispatch")
-                row = self.dispatches.get(ident or self.bindings.get(aid))
+                row = self.dispatches.get(ident or self.trusted.get(aid) or self.declared.get(aid))
                 if not ident and (kind == "agent.start" or (row and row["family"] != "claude")):
                     continue
-                if row and aid in row["agents"] and row["state"] != "abandoned":
+                if row and aid in eligible_reviewers(row) and row["state"] != "abandoned":
+                    if kind == "agent.end" and row["family"] == "claude" and a.get("status") != "abandoned":
+                        if fields(event.get("hook")).get("event") != "SubagentStop":
+                            row["declaredEnds"].append({"event": event.get("id"), "status": a.get("status")})
+                            continue
+                        if aid not in trusted_reviewers(row) or row["conflicts"]:
+                            continue
                     state = {"agent.start": "running", "agent.end": "completed", "agent.stop": "paused"}[kind]
                     row["state"] = "abandoned" if kind == "agent.end" and a.get("status") == "abandoned" else state
 
@@ -147,7 +152,9 @@ class Reviews:
                 or not r.get("step") or not attempt_number(r.get("attempt"))):
             return "review registration needs a current round, agent.id, role reviewer, review.type, family, dispatch, step and attempt"
         row = self.dispatches.get(ident)
-        if self.bindings.get(agent["id"], ident) != ident:
+        aid = agent["id"]
+        previous = self.trusted.get(aid) or (self.declared.get(aid) if family == "claude" else None)
+        if previous and previous != ident:
             return "this actual reviewer id is already bound to a different dispatch in the round"
         if row and not row["linkable"]:
             return "review dispatch description must begin with <step>#<try>"
@@ -156,14 +163,14 @@ class Reviews:
                 return "review generation is already registered; use a new id for a different generation"
         elif not row or row["family"] != "claude" or row["subject"] != subject(r, role) or row["conflicts"]:
             return "review registration does not match an allowed Claude dispatch in this round"
-        elif row["agents"] - {agent["id"]}:
+        elif eligible_reviewers(row) - {aid}:
             return "review dispatch is already bound to a different agent"
         return None
 
     def end_problem(self, agent):
         ident = fields(agent.get("review")).get("dispatch")
         row = self.dispatches.get(ident)
-        if not row or row["agents"] != {agent.get("id")}:
+        if not row or eligible_reviewers(row) != {agent.get("id")}:
             return "review completion does not match the current round's registered agent and generation"
         return None
 
@@ -171,26 +178,16 @@ class Reviews:
         return {reviewer} | self.names.get(reviewer, set())
 
     def linked_problem(self, verdict, role):
-        row = self.dispatches.get(verdict.get("dispatch"))
+        ident, aid = verdict.get("dispatch"), verdict.get("reviewer")
+        row = self.dispatches.get(ident)
         if not row:
             return "no matching review dispatch in this round"
         if not row["linkable"]:
             return "review dispatch description must begin with <step>#<try>"
         if row["subject"] != (role, verdict.get("step"), verdict.get("try")):
             return "review role, step or try differs from the dispatch"
-        if row["agents"] != {verdict.get("reviewer")} or row["conflicts"]:
+        if eligible_reviewers(row) != {aid} or row["conflicts"] or self.trusted.get(aid, ident) != ident:
             return "reviewer id is unbound or conflicts with dispatch evidence"
-        return None
-
-    def matching_legacy(self, kind, verdict):
-        key, _ = KINDS[kind]
-        for event in self.effective:
-            old = fields(event.get(key))
-            who = old.get("reviewer")
-            if (event.get("kind") == kind and not old.get("dispatch")
-                    and (old.get("step"), old.get("try")) == (verdict.get("step"), verdict.get("try"))
-                    and (who == verdict["reviewer"] or self.names.get(who) == {verdict["reviewer"]})):
-                return event
         return None
 
     def add_outcomes(self):
@@ -202,8 +199,8 @@ class Reviews:
             verdict = fields(event.get(key))
             if not verdict.get("dispatch"):
                 prior = self.events[:index]
-                original_issue = self.legacy_mismatch(verdict, role, prior)
-                audit_issue = self.legacy_mismatch(verdict, role, prior, self.events)
+                original_issue = legacy_mismatch(verdict, role, prior)
+                audit_issue = legacy_mismatch(verdict, role, prior, self.events)
                 detail = {"event": event.get("id"), "kind": event["kind"], "step": verdict.get("step"),
                           "try": verdict.get("try"), "reviewer": verdict.get("reviewer"), "subject": verdict.get("subject"),
                           "reason": audit_issue or "no immutable dispatch link"}
@@ -212,87 +209,18 @@ class Reviews:
                     self.effective.append(event)
                 continue
             issue = self.linked_problem(verdict, role)
-            if legacy := self.matching_legacy(event["kind"], verdict):
+            if legacy := matching_legacy(self, event["kind"], verdict):
                 issue = f"legacy result {legacy.get('id')} already applies to this reviewer, step and try"
             if issue:
-                self.unmatched.append({"event": event.get("id"), "dispatch": verdict["dispatch"], "reason": issue})
+                self.unmatched.append({"event": event.get("id"), "dispatch": verdict["dispatch"],
+                                       "reviewer": verdict.get("reviewer"), "verdict": verdict.get("verdict"), "reason": issue})
                 continue
             ident = verdict["dispatch"]
-            self.outcomes[ident].append({"event": event.get("id"), "verdict": verdict.get("verdict"), "points": verdict.get("points")})
-            if len(self.outcomes[ident]) == 1:
+            trusted = verdict.get("reviewer") in trusted_reviewers(self.dispatches[ident])
+            self.outcomes[ident].append({"event": event.get("id"), "verdict": verdict.get("verdict"),
+                                         "points": verdict.get("points"), "authority": "confirmed" if trusted else "pending"})
+            if trusted and len(self.outcomes[ident]) == 1:
                 self.effective.append(event)
-
-    def legacy_mismatch(self, verdict, role, prior, observations=None):
-        who = verdict.get("reviewer")
-        ids = {who} | {a["id"] for e in prior for a in [fields(e.get("agent"))]
-                       if e.get("kind") == "agent.start" and a.get("id") and a.get("name") == who}
-        ids.discard(None)
-        typed = set()
-        for event in observations if observations is not None else prior:
-            check = fields(event.get("check"))
-            agent = fields(event.get("agent"))
-            if (event.get("kind") in CHECK_KINDS and check.get("agentId") in ids
-                    and check.get("step") in (None, verdict.get("step"))
-                    and check.get("attempt") in (None, verdict.get("try"))):
-                typ = reviewer_type(check)
-                if typ:
-                    typed.add(typ)
-                elif check.get("type") or check.get("subagentType"):
-                    typed.add("other")
-            if event.get("kind") == "agent.start" and agent.get("id") in ids:
-                registered = fields(agent.get("review")).get("type")
-                if registered or agent.get("role") != "reviewer":
-                    typed.add(registered or "other")
-        if typed and typed != {role}:
-            return "explicit reviewer role conflicts with the result kind"
-        return None
-
-    def result_problem(self, kind, verdict):
-        _, role = KINDS[kind]
-        names = (verdict.get("step"), verdict.get("reviewer"))
-        if verdict.get("verdict") not in ("pass", "fail") or not all(isinstance(x, str) and x for x in names):
-            return "invalid", "review result needs an explicit pass/fail, step and reviewer"
-        if (kind == "review.result" or verdict.get("dispatch")) and not attempt_number(verdict.get("try")):
-            return "invalid", "review result needs try=int:<positive try number>"
-        if kind == "review.result" and type(verdict.get("points")) is not int:
-            return "invalid", "review.result needs review.points=int:<n>"
-        if kind == "review.result" and any(
-            fields(event.get("check")).get("agentId") in self.candidate_ids(verdict["reviewer"])
-            and fields(event.get("check")).get("step") == verdict["step"]
-            and reviewer_type(fields(event["check"])) is None
-            for event in self.events if event.get("kind") in CHECK_KINDS
-        ):
-            return "conflict", "a step is not reviewed by its own implementer"
-        if "dispatch" in verdict:
-            if not isinstance(verdict["dispatch"], str) or not verdict["dispatch"]:
-                return "invalid", "review dispatch id must be a nonempty string"
-            row = self.dispatches.get(verdict["dispatch"])
-            if (row and not row["linkable"] and row["agents"] == {verdict["reviewer"]} and not row["conflicts"]
-                    and row["subject"][0] == role and row["subject"][1] in (None, verdict["step"])
-                    and row["subject"][2] in (None, verdict.get("try"))):
-                earlier = self.unlinked[verdict["dispatch"]]
-                if earlier:
-                    keys = ("verdict", "points", "step", "try")
-                    same = all(earlier[0].get(key) == verdict.get(key) for key in keys)
-                    return ("duplicate" if same else "conflict"), "an unlinked result is already recorded for this dispatch"
-                return "unlinkable", "received an explicit verdict without a dispatch step/try; it is advisory only"
-            issue = self.linked_problem(verdict, role)
-            if issue:
-                return "conflict", issue
-            if previous := self.matching_legacy(kind, verdict):
-                old = previous[KINDS[kind][0]]
-                same = (old.get("verdict"), old.get("points")) == (verdict["verdict"], verdict.get("points"))
-                return ("duplicate" if same else "conflict"), f"legacy review result {previous.get('id')} already records this reviewer, step and try"
-            earlier = self.outcomes.get(verdict["dispatch"], [])
-            if earlier:
-                if (earlier[0]["verdict"], earlier[0]["points"]) == (verdict["verdict"], verdict.get("points")):
-                    return "duplicate", "review result is already recorded for this dispatch"
-                return "conflict", "review result contradicts the first result for this dispatch"
-            return None
-        issue = self.legacy_mismatch(verdict, role, self.events)
-        if issue:
-            return "conflict", issue
-        return "unmatched", "no matching reviewer registration and dispatch for this new result"
 
     def report(self):
         from review_report import evidence

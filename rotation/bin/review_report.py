@@ -6,19 +6,22 @@ def evidence(ledger):
     for ident, d in ledger.dispatches.items():
         role, step, attempt = d["subject"]
         outcomes = ledger.outcomes.get(ident, [])
-        if d["conflicts"] or len({(result["verdict"], result["points"]) for result in outcomes}) > 1:
+        if d["conflicts"] or d["declarationConflicts"] or len({(result["verdict"], result["points"]) for result in outcomes}) > 1:
             status = "conflict"
         elif not d["linkable"]:
             status = "unlinkable"
         elif len(outcomes) > 1:
             status = "duplicate"
         elif outcomes:
-            status = "linked"
+            status = "linked" if outcomes[0]["authority"] == "confirmed" else "pending"
         else:
             status = "missing" if d["state"] == "completed" else "pending"
         abnormal = any(check["kind"] != "agent.verified" for check in d["checks"])
         rows.append({"dispatch": ident, "family": d["family"], "type": role, "step": step, "try": attempt,
-                     "reviewers": sorted(d["agents"]), "state": d["state"], "status": status,
+                     "reviewers": sorted(d["declared"] | d["observed"]), "state": d["state"], "status": status,
+                     "declaredReviewers": sorted(d["declared"]), "observedReviewers": sorted(d["observed"]),
+                     "declarationConflicts": d["declarationConflicts"],
+                     "declaredEnds": d["declaredEnds"],
                      "results": outcomes, "conflicts": d["conflicts"], "sourceEvent": d["evidence"], "linkable": d["linkable"],
                      "checks": d["checks"], "abnormal": abnormal, "unlinkedResults": ledger.unlinked.get(ident, [])})
     completed = [row for row in rows if row["state"] == "completed" and row["linkable"]]
@@ -41,7 +44,7 @@ def markdown(report):
              f"{report['completedTries']} distinct completed step tries, {report['tracked']} tracked dispatches; "
              f"{report['abnormalCompleted']} abnormal completions, {report['unlinkableCompleted']} unlinkable completions."]
     for row in report["dispatches"]:
-        results = ", ".join(f"{r['verdict']} ({r['event']})" for r in row["results"])
+        results = ", ".join(f"{r['verdict']} ({r['event']}, {r['authority']})" for r in row["results"])
         reviewers = ", ".join(row["reviewers"]) or "unknown"
         lines.append(f"- `{row['dispatch']}` · {row['type']} · {row['step'] or '?'}#{row['try'] or '?'} "
                      f"· {reviewers} · {row['state']} / {row['status']}" + (f": {results}" if results else ""))
@@ -55,7 +58,11 @@ def markdown(report):
             detail = f": {check['reason']}" if check["reason"] else ""
             lines.append(f"  - {category}: {check['kind']} `{check['event']}`{detail}")
         for ref in row["conflicts"]:
-            lines.append(f"  - conflicting identity evidence: `{ref}`")
+            lines.append(f"  - conflicting authoritative identity evidence: `{ref}`")
+        for ref in row["declarationConflicts"]:
+            lines.append(f"  - conflicting identity declaration: `{ref}`")
+        for end in row["declaredEnds"]:
+            lines.append(f"  - unconfirmed completion declaration: `{end['event']}`")
     for key in ("legacy", "unmatched", "rejected"):
         for item in report[key]:
             link = item.get("dispatch") or item.get("step") or "unknown subject"

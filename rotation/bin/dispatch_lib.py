@@ -1,30 +1,46 @@
 #!/usr/bin/env python3
 """Dispatch records for the two hooks: what an Agent call asked for, and what the agent actually ran on.
 
-  pre  - <events log> <kernel dir>   PreToolUse, prints dispatch, permit use and denial when applicable.
-  stop - <events log> <kernel dir>   SubagentStop, prints lifecycle evidence and a dispatch check when matched.
-  Both read the hook payload on stdin and print tab-separated event fields as key=raw:<json>.
+  pre  - <events log> <kernel dir>      (the hook payload on stdin)
+      PreToolUse(Agent). Prints one event line (`agent.dispatch`, and `permit.use` when a one-time permit was
+      taken), then `DENY <reason>` when the call is refused, or nothing at all when the call is outside the round.
+  stop - <events log> <kernel dir>
+      SubagentStop. Prints the end event of a registered agent (agent.stop / agent.end, as before, now with the
+      actual model and effort and the payload's background_tasks), and, when the agent answers an agent.dispatch
+      of this log, one check event: agent.verified, agent.deviation or agent.unverified (no evidence).
 
-Environment: ROTATION_DISPATCH_MODE (observe | enforce | off, default observe), ROTATION_AGENT_TYPE_<TYPE> overrides.
+An event line is `<kind>` followed by `key=raw:<json>` fields, tab-separated (json never holds a literal tab).
 
-A call belongs to the round if it comes from its active manager session or an agent registered or dispatched
-in its chain. Calls from another session and its agents are ignored.
+Environment: ROTATION_DISPATCH_MODE (observe | enforce | off, default observe; rotation.conf), the project's
+ROTATION_AGENT_TYPE_<TYPE> overrides (rotation.conf).
 
-A project-defined type has no kernel model expectation and is checked as agent.unverified, reason="project type".
+A call belongs to the round when it comes from the manager session (the top-level session whose id the last
+manager.start / manager.spawn recorded, with no manager.stop after it) or from an agent of the round's chain (one
+registered by agent.start, or one whose own dispatch this log recorded and allowed). Every other session of the
+project, and the agents it starts, are outside: nothing is recorded and nothing refused.
 
-The expected model and effort come from roles.tsv and the active tier in tiers.tsv or a one-time permit.
-A permit matches the current round, type, step and optional attempt in the description, and requires
-the explicit model and any supplied effort to match. Exclusive creation of its .used file claims it.
+A dispatch of a project's own type (ROTATION_AGENT_TYPE_<TYPE>) has no expectation: the project's definition sets its
+model and effort, so its stop is checked as agent.unverified reason="project type".
+
+The expected model and effort of a dispatch come from roles.tsv (type → tier) and the tiers.tsv claude row in force
+for that tier, or from an unused `permit.issue` event of this log (a one-time escalation; the dispatch that takes it
+records `permit.use`). A permit is taken only by a dispatch of the current round (ROTATION_CURRENT_ID, the rotationId
+the issue event carries), of its type, for its step (`permit.step`, and `permit.attempt` when the permit names one,
+against the description's `<step>#<attempt>`), that passes `model` explicitly (and `effort` only when equal); a
+permit is spent by creating <state dir>/permits/<id>.used exclusively, so of two dispatches racing for one only one
+gets it.
+
+Review stops also record pause/terminal evidence and bind it to the dispatch rotation.
 """
 import hashlib, json, os, re, secrets, sys
 
 sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; leave no __pycache__ in it
 from dispatch_audit import CHECK_KINDS, line, read_events  # noqa: E402
 from dispatch_holds import holds  # noqa: E402
-from review_accounting import reviewer_type  # noqa: E402
+from review_identity import reviewer_type  # noqa: E402
 from review_lifecycle import late_stop, lifecycle, originating_round  # noqa: E402
 from permit_lib import claim, free_permits, model_matches, permit_fits  # noqa: E402
-from transcript_lib import actual, first_prompt, own_running_tasks, tool_use_id  # noqa: E402
+from transcript_lib import actual, first_prompt, own_running_tasks, own_tool_use_id, tool_use_id  # noqa: E402
 
 # a dispatch's description starts with `<step>#<attempt>` (`s3#2 fix the parser`): the step it runs and the how-many-th try
 STEP_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)#([0-9]+)(?:\s|$)")
@@ -86,22 +102,6 @@ def manager_session(events):
         elif k == "manager.stop":
             session = None
     return session
-
-
-def own_tool_use_id(payload):
-    """the id of the Agent call that started the calling subagent, from its transcript's .meta.json: the payload's
-    transcript_path is the subagent's own transcript, or the session's, beside a <session>/subagents/ directory"""
-    aid, tp = payload.get("agent_id"), payload.get("transcript_path")
-    if not aid or not isinstance(tp, str) or not tp.endswith(".jsonl"):
-        return None
-    for meta in (os.path.join(os.path.dirname(tp), f"agent-{aid}.meta.json"),
-                 os.path.join(tp[:-len(".jsonl")], "subagents", f"agent-{aid}.meta.json")):
-        try:
-            with open(meta, encoding="utf-8") as f:
-                return json.load(f).get("toolUseId")
-        except (OSError, ValueError):
-            continue
-    return None
 
 
 def in_round(events, payload):
@@ -231,6 +231,7 @@ def stop(payload, log, kdir):
     # the dispatch this agent answers: the same tool call, else the same prompt; one check per dispatch and per agent
     checked = {(e.get("check") or {}).get("dispatch") for e in events if e.get("kind") in CHECK_KINDS} \
         | {(e.get("check") or {}).get("agentId") for e in events if e.get("kind") in CHECK_KINDS}
+    # an agent checked at an earlier stop (an executor stops once per reply) keeps the dispatch it was matched to
     linked = next((e["check"] for e in reversed(events) if e.get("kind") in CHECK_KINDS
                    and isinstance(e.get("check"), dict) and e["check"].get("agentId") == agent_id), None)
     tid = tool_use_id(path)

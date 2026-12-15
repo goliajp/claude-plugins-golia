@@ -3,7 +3,7 @@ STATE="$TMP/audit-state"
 EV="$STATE/events.jsonl"
 mkdir -p "$STATE"
 printf '%s\n' r-audit > "$STATE/rotation.current"
-printf '%s\n' ROTATION_DISPATCH_MODE=enforce >> "$TMP/conf"
+printf '%s\n' ROTATION_DISPATCH_MODE=enforce ROTATION_MAX_COMMITTERS=0 >> "$TMP/conf"
 run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
 
 agent_log() {
@@ -26,13 +26,15 @@ ROTATION_AGENT_STATUS=abandoned agent_log abandoned-real end same-name reviewer 
 claude_dispatch same-name-audit rotation:reviewer s-name
 agent_log same-name-other start same-name reviewer opus
 ROTATION_AGENT_STATUS=abandoned agent_log abandoned-real end same-name reviewer opus
-ROTATION_AGENT_STATUS=abandoned agent_log '' end same-name reviewer opus
 claude_stop abandoned-audit abandoned-real rotation:reviewer
 claude_stop same-name-audit same-name-other rotation:reviewer
 claude_dispatch name-only-audit rotation:reviewer s-name-only
 agent_log name-only-real start unique-name reviewer opus
 ROTATION_AGENT_STATUS=abandoned agent_log '' end unique-name
+claude_dispatch name-reuse-audit rotation:reviewer s-name-reuse
+agent_log name-reuse-real start unique-name reviewer opus
 claude_stop name-only-audit name-only-real rotation:reviewer
+claude_stop name-reuse-audit name-reuse-real rotation:reviewer
 PYTHONPATH="$BIN" PYTHONDONTWRITEBYTECODE=1 python3 - "$EV" <<'PYTEST'
 import json, sys
 from review_accounting import Reviews
@@ -41,12 +43,13 @@ report = Reviews(events, "r-audit").report()
 rows = {row["dispatch"]: row for row in report["dispatches"]}
 ends = [row["agent"] for row in events if row["kind"] == "agent.end"]
 assert [(row.get("id"), row["status"]) for row in ends] == [
-    ("abandoned-real", "abandoned"), ("abandoned-real", "abandoned"), (None, "abandoned"),
-    ("same-name-other", "ok"), (None, "abandoned")], ends
+    ("abandoned-real", "abandoned"), ("abandoned-real", "abandoned"), ("same-name-other", "ok"),
+    (None, "abandoned"), ("name-reuse-real", "ok")], ends
 assert rows["abandoned-audit"]["state"] == "abandoned" and rows["abandoned-audit"]["status"] == "pending", report
 assert rows["same-name-audit"]["state"] == "completed" and rows["same-name-audit"]["status"] == "missing", report
 assert rows["name-only-audit"]["state"] == "abandoned" and rows["name-only-audit"]["status"] == "pending", report
-assert report["completed"] == 1
+assert rows["name-reuse-audit"]["state"] == "completed" and rows["name-reuse-audit"]["status"] == "missing", report
+assert report["completed"] == 2
 PYTEST
 eq 'agent_log abandonment survives real Claude stop and does not end a same-name review' "$?" 0
 
@@ -74,13 +77,16 @@ verdict review.result review s-live early-claim early-late-conflict fail >/dev/n
 claude_dispatch live-second rotation:reviewer s-live
 claude_stop live-second second-real rotation:reviewer
 verdict review.result review s-live second-real live-second fail >/dev/null || exit 1
-before=$(claude_dispatch denied-before-conflict rotation:worker s-live)
-grep -q 'permissionDecision.*deny' <<<"$before" && [ "$(decision denied-before-conflict)" = 'deny redesign' ]
-eq 'two independently admitted failures hold the worker before conflicting identity evidence' "$?" 0
+claude_dispatch allowed-before-conflict rotation:worker s-live >/dev/null
+eq 'an early unconfirmed fail and a true fail do not hold the worker' "$(decision allowed-before-conflict)" allow
 claude_stop early-late-conflict actual-not-claimed rotation:reviewer
 claude_dispatch allowed-after-conflict rotation:worker s-live >/dev/null
-eq 'the actual late identity conflict lifts the running hold' "$(decision allowed-after-conflict)" allow
-eq 'the append-only log retains both submitted results and their redesign marker' "$(num review.result):$(num step.redesign)" 2:1
+eq 'the actual late identity conflict leaves the worker free' "$(decision allowed-after-conflict)" allow
+verdict review.result review s-live actual-not-claimed early-late-conflict fail >/dev/null || exit 1
+hold=$(claude_dispatch denied-after-confirmation rotation:worker s-live)
+grep -q 'permissionDecision.*deny' <<<"$hold" && [ "$(decision denied-after-confirmation)" = 'deny redesign' ]
+eq 'the actual reviewer and second real fail hold the worker' "$?" 0
+eq 'the append-only log retains the invalid declaration and marker for the two confirmed results' "$(num review.result):$(num step.redesign)" 3:1
 
 claude_dispatch linked-abnormal rotation:reviewer s-abnormal
 claude_stop linked-abnormal abnormal-id rotation:reviewer '[]' claude-sonnet-5-5
