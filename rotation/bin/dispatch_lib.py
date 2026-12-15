@@ -2,7 +2,7 @@
 """Dispatch records for the two hooks: what an Agent call asked for, and what the agent actually ran on.
 
   pre  - <events log> <kernel dir>      (the hook payload on stdin)
-      PreToolUse(Agent). Prints one event line (`agent.dispatch`, and `permit.use` when a one-time permit was
+      PreToolUse(Agent or Task). Prints one event line (`agent.dispatch`, and `permit.use` when a one-time permit was
       taken), then `DENY <reason>` when the call is refused, or nothing at all when the call is outside the round.
   stop - <events log> <kernel dir>
       SubagentStop. Prints the end event of a registered agent (agent.stop / agent.end, as before, now with the
@@ -17,7 +17,8 @@ ROTATION_AGENT_TYPE_<TYPE> overrides (rotation.conf).
 A call belongs to the round when it comes from the manager session (the top-level session whose id the last
 manager.start / manager.spawn recorded, with no manager.stop after it) or from an agent of the round's chain (one
 registered by agent.start, or one whose own dispatch this log recorded and allowed). Every other session of the
-project, and the agents it starts, are outside: nothing is recorded and nothing refused.
+project, and the agents it starts, are outside: nothing is recorded and nothing refused. The worker-sonnet type
+requires enforce in a registered round and does not take permits.
 
 A dispatch of a project's own type (ROTATION_AGENT_TYPE_<TYPE>) has no expectation: the project's definition sets its
 model and effort, so its stop is checked as agent.unverified reason="project type".

@@ -10,7 +10,8 @@ step.fail) is the product's; one without (a job that timed out or was abandoned,
 quota, debug cause=env) is the environment's.
 
 Each suggestion is recorded once, as arbiter.suggest, under the key <rotationId>/<lane>/<step>/<planVersion>/<try>/
-<action>, under rotation-state/arbiter.lock. A prior key is printed with `duplicate`.
+<action>: read, compare and append happen under rotation-state/arbiter.lock. A key already on record prints that
+suggestion again with `duplicate`. A try that had a suggestion other than pass never gets pass.
 
 usage: arbiter_lib.py <events log> <rid> <lane> <repo> <kernel dir> <state dir> <event.sh>
                       [--step ID] [--after WHAT --rc N [--sha SHA]]
@@ -25,6 +26,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dispatch_holds import COMMITTING, SONNET_WORKER  # noqa: E402
+from dispatch_policy import product_retry, would_permit  # noqa: E402
 from step_lib import SIZE, TIERS, bound, class_rows, git, read_events, steps, table  # noqa: E402,F401
 from evidence_lib import (CHECK_REMOTES, check_of, covers, for_step, launch_of, review_events_for_arbiter,  # noqa: E402,F401
                           review_try_matches, same, window)
@@ -169,18 +171,6 @@ def ladder_down(st, tr, sig, b, rungs):
     return 'to-manager', 7, f"budgets spent: {reason}", {}
 
 
-def would_permit(events, st, tr, to_tier, kdir):
-    tiers = table(os.path.join(kdir, 'tiers.tsv'))
-    row = [t for t in tiers if t['tier'] == to_tier and t['family'] == 'claude' and t['status'] in ('active', 'canary')]
-    row = row[-1] if row else {}
-    disp = [e['dispatch'] for e in events if e.get('kind') == 'agent.dispatch' and isinstance(e.get('dispatch'), dict)
-            and e['dispatch'].get('step') == st['id']]
-    sub = disp[-1].get('subagentType') if disp else None
-    if not sub or sub == f'rotation:{SONNET_WORKER}':
-        sub = 'rotation:worker'
-    return {'subagentType': sub, 'model': row.get('model'), 'effort': row.get('effort'), 'fromTier': tr.get('tier'), 'toTier': to_tier}
-
-
 def debug_problem(doc):
     v = doc.get('debug') if isinstance(doc.get('debug'), dict) else {}
     if not isinstance(v.get('step'), str) or not v['step'] or type(v.get('try')) is not int:
@@ -193,9 +183,11 @@ def debug_problem(doc):
 OBSERVE = ' (observe: recorded, no action asked)'
 
 
-def implements(d):
+def implements(d, suggestion):
+    """a dispatch that carries out the step (worker, worker-mech, debug), not a review or lookup about it"""
     t = d.get('type') or str(d.get('subagentType') or '').split(':')[-1]
-    return (t in COMMITTING and t != SONNET_WORKER) or t == 'debug'
+    return (t in COMMITTING and (t != SONNET_WORKER or
+            (d.get('decision') == 'allow' and product_retry(suggestion)))) or t == 'debug'
 
 
 def infer_tries(events, st, rungs):
@@ -211,12 +203,14 @@ def infer_tries(events, st, rungs):
         s_ts = max(e.get('ts') or 0 for e in events if e.get('kind') == 'arbiter.suggest'
                    and (e.get('arbiter') or {}).get('key') == sug[-1].get('key'))
         d = next((e for e in events if e.get('kind') == 'agent.dispatch' and (e.get('ts') or 0) > s_ts
-                  and (e.get('dispatch') or {}).get('step') == st['id'] and implements(e['dispatch'])), None)
+                  and (e.get('dispatch') or {}).get('step') == st['id'] and implements(e['dispatch'], sug[-1])), None)
         if d is None:
             return
         act = sug[-1]['action']
         counts = (rungs.get(act) or {}).get('counts_attempt') == 'yes'
         tier = ((d['dispatch'].get('expected') or {}).get('tier')) or sug[-1].get('toTier') or tr['tier']
+        if tier == 'sonnet-medium':
+            tier = 'main'
         moved = {k: tr[k] for k in ('done', 'fail') if tr.get(k) and tr[k]['ts'] > (d.get('ts') or 0)}
         for k in moved:
             tr[k] = None
@@ -225,8 +219,10 @@ def infer_tries(events, st, rungs):
                             'ts': d.get('ts') or 0, 'planVersion': st['planVersion'], 'done': moved.get('done'),
                             'fail': moved.get('fail'), 'inferred': True})
 
+
 def key_of(ctx, st, tr, action):
     return f"{ctx['rid']}/{ctx['lane'] or '-'}/{st['id']}/{tr['planVersion'] or '-'}/{tr['try']}/{action}"
+
 
 def line_of(s, dup=False, report_only=False):
     out = (f"ARBITER {s['action']} step={s['step']} try={s['try']} attempt={s['attempt']} class={s['class'] or '-'} "
@@ -302,6 +298,7 @@ def run_step(ctx, st, events, prior):
     if any(r['ts'] > tr['ts'] for r in st['replans']):
         return [], []
     out = []
+    # under-classified and this try failed: judged from now on as the class its size showed (step.reclass)
     under = [m for m in st['misclassified'] if m.get('try') == tr['try'] and m.get('direction') == 'under']
     if under and signals(events, st, tr, ctx)['hard'] and st.get('class') != under[-1].get('observed'):
         out.append(('step.reclass', {'id': st['id'], 'try': tr['try'], 'from': st.get('class'), 'to': under[-1].get('observed')}))

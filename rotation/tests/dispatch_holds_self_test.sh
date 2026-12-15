@@ -181,6 +181,46 @@ expect_has "the manual entry points to kernel-owned evidence" "$out" 'recorded o
 printf 'ROTATION_DISPATCH_MODE=observe\n' > "$CONF"
 expect_has "the explicit Sonnet type requires enforce" "$(reason "$(pre ts-observe rotation:worker-sonnet 's2#1 observe')")" 'ROTATION_DISPATCH_MODE=enforce'
 
+printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=0\n' > "$CONF"
+fresh product_retry
+henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1
+ev '{"kind":"step.start","rotationId":"r-cur","step":{"id":"s1","base":"bbb222","tier":"main"}}'
+ev '{"kind":"arbiter.suggest","rotationId":"r-cur","arbiter":{"step":"s1","action":"rerun-same","cause":"env"}}'
+expect_eq "an environment rerun preserves eligibility" "$(pre ts-env rotation:worker-sonnet 's1#1 resume')" ""
+ev '{"kind":"arbiter.suggest","rotationId":"r-cur","arbiter":{"step":"s1","action":"retry-same"}}'
+expect_has "a product retry suggestion blocks another Sonnet attempt" "$(reason "$(pre ts-again rotation:worker-sonnet 's1#1 fix')")" 'product rework'
+expect_eq "the product retry can use Opus" "$(pre tw-again rotation:worker 's1#2 fix')" ""
+henv bash "$KBIN/step.sh" add s2 --class general repair >/dev/null || exit 1
+ev '{"kind":"step.start","rotationId":"r-cur","step":{"id":"s2","base":"bbb222","tier":"main"}}'
+ev '{"kind":"step.fail","rotationId":"r-cur","step":{"id":"s2","try":1,"evidence":"product failure"}}'
+expect_has "a product failure is enough before the arbiter runs" "$(reason "$(pre ts-product rotation:worker-sonnet 's2#1 fix')")" 'product rework'
+
+fresh earlier_review
+printf 'r-prev\n' > "$STATE/rotation.current"
+review s1 1 fail || exit 1
+printf 'r-cur\n' > "$STATE/rotation.current"
+henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1
+expect_has "a trusted failure in a previous round blocks Sonnet" "$(reason "$(pre ts-earlier rotation:worker-sonnet 's1#1 retry')")" 'retry it through the Opus worker route'
+
+fresh policy_error
+before=$(count "$STATE/events.jsonl" agent.dispatch)
+ORIGINAL_KBIN=$KBIN
+BROKEN="$TMP/broken"
+mkdir "$BROKEN"
+cp -R "$KBIN" "$BROKEN/bin"
+cp "$KBIN/../roles.tsv" "$BROKEN/roles.tsv"
+printf 'tier\tfamily\tstatus\nsonnet-medium\tclaude\tactive\n' > "$BROKEN/tiers.tsv"
+KBIN="$BROKEN/bin"
+out=$(pre ts-broken rotation:worker-sonnet 's1#1 implement')
+expect_has "a policy error denies Sonnet" "$(reason "$out")" 'requires a successful dispatch check'
+expect_eq "the failing policy did not admit a dispatch" "$(count "$STATE/events.jsonl" agent.dispatch)" "$before"
+KBIN=$ORIGINAL_KBIN
+touch "$BROKEN/.rotation-release"
+printf 'type\nkernel_role\nworker\n' > "$BROKEN/roles.tsv"
+printf '%s\n' "$BROKEN" > "$REPO/.claude/rotation/kernel.path"
+out=$(pre ts-old rotation:worker-sonnet 's1#1 implement')
+expect_has "an older pinned release cannot admit Sonnet" "$(reason "$out")" 'supported kernel'
+
 echo
 echo "dispatch_holds_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

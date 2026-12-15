@@ -197,10 +197,17 @@ out=$(arb); expect_has "8 Sonnet denial does not advance the attempt" "$out" "AR
 evnow 100 '"kind":"agent.dispatch","dispatch":{"id":"d2","step":"s3","attempt":2,"subagentType":"rotation:worker","expected":{"tier":"main"}}'
 out=$(arb); expect_has "8 a dispatch after the suggestion is the next try, inferred" "$out" "ARBITER wait step=s3 try=2 reason=step not done"
 
-fresh infer_sonnet; opening; reviewer rv1; done_try 1 bbb222
-arb --after gate --rc 124 --sha bbb222 >/dev/null
+fresh infer_sonnet; opening; reviewer rv1; done_try 1 bbb222; gate bbb222 1
+out=$(arb); expect_has "8 Sonnet fixture starts with a product retry" "$out" "ARBITER retry-same step=s3 try=1"
+evnow 100 '"kind":"agent.dispatch","dispatch":{"id":"sonnet-rework","decision":"allow","step":"s3","attempt":1,"subagentType":"rotation:worker-sonnet","type":"worker-sonnet","expected":{"tier":"main"}}'
+out=$(arb); expect_has "8 an allowed legacy Sonnet rework dispatch advances the attempt" "$out" "ARBITER wait step=s3 try=2 reason=step not done"
+
+fresh resume_sonnet; opening; done_try 1 bbb222
+out=$(arb --after gate --rc 124 --sha bbb222)
+expect_has "8 Sonnet recovery fixture starts with an environment rerun" "$out" "ARBITER rerun-same step=s3 try=1"
 evnow 100 '"kind":"agent.dispatch","dispatch":{"id":"sonnet-resume","decision":"allow","step":"s3","attempt":1,"subagentType":"rotation:worker-sonnet","type":"worker-sonnet","expected":{"tier":"sonnet-medium"}}'
-out=$(arb); expect_has "8 a Sonnet recovery stays on the first attempt" "$out" "ARBITER retry-same step=s3 try=1"
+out=$(arb --after gate --rc 124 --sha bbb222)
+expect_has "8 a Sonnet recovery stays on the first attempt" "$out" "ARBITER rerun-same step=s3 try=1"
 
 # one failing gate over two steps with no verdict: nobody is blamed
 fresh unattr

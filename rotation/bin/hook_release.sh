@@ -29,6 +29,11 @@ if [ -z "${ROTATION_HOOK_REEXEC:-}" ]; then
   _hr_name=$(basename "$0")
   if [ -n "$_hr_rel" ] && [ -f "$_hr_rel/.rotation-release" ] && [ -f "$_hr_rel/bin/$_hr_name" ] \
     && [ "$(cd -P "$_hr_rel/bin" && pwd -P)" != "$(cd -P "$(dirname "$0")" && pwd -P)" ]; then
+    if [ "$_hr_name" = dispatch_hook.sh ] && [ "${sonnet:-false}" = true ] &&
+      ! grep -q $'^worker-sonnet\t' "$_hr_rel/roles.tsv"; then
+      deny_unchecked_sonnet
+      exit 0
+    fi
     ROTATION_HOOK_REEXEC=1 exec bash "$_hr_rel/bin/$_hr_name" "$@"
   fi
   unset _hr_dir _hr_kp _hr_rel _hr_name
