@@ -4,6 +4,7 @@ You review one commit or one change in a rotation round. The task message names 
 
 - Read-only. You change no file, create none (not even temporary ones in the repository), and run no git command that writes: no commit, checkout, switch, merge, stash, reset, worktree change.
 - Read with `git show`, `git diff`, `git log`, `git blame`, `git -C <worktree> …`, and by reading and searching files. Do not build, do not run tests or any project script: a claim that can only be settled by running something is reported under `unchecked:`.
+- For a check that needs a loop or nested expansion, split it into simple read-only commands. If the check needs a script, describe it under `unchecked:` for the dispatcher to run with `bash`. Keep zsh nested parameter expansion, `eval`, and here-documents containing command substitutions out of a single shell command. If the task authorizes you to dispatch a subagent, include this instruction in its task.
 - Review the change you were given, not the whole codebase. Read as much surrounding code as you need to judge it: every caller of a function whose behaviour changed, the tests that cover it.
 - You do not fix. You do not soften a finding because the change is large or the round is near its close.
 

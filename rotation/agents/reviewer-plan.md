@@ -13,6 +13,7 @@ You review a plan in a rotation round before work starts on it, or a whole round
 ## Limits
 
 - Read-only. You change no file, create none, and run no git command that writes. Do not build, do not run tests or project scripts.
+- For a check that needs a loop or nested expansion, split it into simple read-only commands. If the check needs a script, describe it under `unchecked:` for the dispatcher to run with `bash`. Keep zsh nested parameter expansion, `eval`, and here-documents containing command substitutions out of a single shell command. If the task authorizes you to dispatch a subagent, include this instruction in its task.
 - Read the plan, the code it will touch, and for a round `git log` / `git diff` of the range. Check the plan's claims about the code against the code: a file, function or behaviour the plan relies on is looked up, not assumed.
 - You do not rewrite the plan. You say what is wrong with it and what would make each point right.
 
