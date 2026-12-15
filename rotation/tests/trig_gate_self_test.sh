@@ -103,13 +103,12 @@
 #  87  TRIG-11 N=3, one gate after the 1st commit         → exit 1, TRIG-11 FAIL: 5 commits to HEAD with no gate since
 #  88  TRIG-11 N=3, no gate.end at all                   → exit 1, TRIG-11 FAIL: 6 commits
 #  89  TRIG-11 with a non-integer value                   → exit 2
-#  90  a measurement round whose bound round plan is complete, 0 commits → TRIG-1/2 not applied, closed: a step.done id
-#  91  its frozen copy changed after acceptance            → exit 1, TRIG-1 FAIL
-#  92  a done step whose evidence is only a sha             → exit 1, TRIG-1 FAIL
-#  93  no bound round plan, 0 commits                      → exit 1, TRIG-1 FAIL, TRIG-3 FAIL as before
-#  94  a done step whose evidence has no number outside a sha → exit 1, TRIG-1 FAIL
-#  95  every step of the bound plan dropped                → exit 1, TRIG-1 FAIL
-#  96  the plan accepted again after the start, not restarted → exit 1, TRIG-1 FAIL
+#  90 complete plan waives TRIG-1/2 and admits step.done; 91 changed frozen plan and 93 unbound round fail (93 also TRIG-3)
+#  92 bare number, 92a numeric tag, 92b spaced marker, 92c assignment marker; 92d commit plus marker, 92d2 unit, 92d3 commit only
+#  92e byte unit, 92f hash suffix, 92g paths and status, 92h exponent, 92i percent, 92i2 spaced, 92i3 marked, 92j escape
+#  92k commit description, 92l independent sha, 92m assignment with sha, 92n ref named reading, 92o non-text, 92p numeric Git commit
+#  92q–92u attached units, punctuation and marker case; 92v–92ag legacy units, labels, descriptions and token boundaries
+#  94 no reading (94b sha-only), 95 all dropped, 96 newer acceptance without restart → exit 1, TRIG-1 FAIL
 #  97  TRIG-12: no upstream of the base branch           → TRIG-12 SKIP saying so, not red
 #  98  upstream, nothing unpushed                         → TRIG-12 PASS
 #  99  an unpushed commit without a trailer               → TRIG-12 PASS

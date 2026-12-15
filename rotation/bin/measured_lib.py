@@ -20,13 +20,18 @@ import step_lib  # noqa: E402
 from bundle_lib import all_events  # noqa: E402
 
 NUMBER = r'[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?'
-TOKEN_START, TOKEN_END = r'(?:^|[\s(;,])', r'(?=$|[\s,;)])'
-EXPLICIT_LABEL = r'reading\s*[:=]\s*'
-READING = re.compile(rf'{TOKEN_START}(?:{EXPLICIT_LABEL}|reading\s+){NUMBER}%?{TOKEN_END}')
+TOKEN_START = r'(?:^|[\s(;,])'
+TOKEN_END = r'(?=\.?(?:$|[\s,;)]))'
+EXPLICIT_LABEL = r'(?i:reading)\s*[:=]\s*'
+EXPLICIT_END = r'(?=$|[^0-9.]|\.(?:$|[\s,;)]))'
+# match the full number before checking its boundary so a malformed decimal cannot be truncated
+READING = re.compile(rf'{TOKEN_START}(?:{EXPLICIT_LABEL}|(?i:reading)\s+)'
+                     rf'(?=(?P<number>{NUMBER}))(?P=number){EXPLICIT_END}')
+TIME_UNIT = r'(?:ns|[uµμ]s|ms|s|min|h)'
+UNIT = rf'(?:{TIME_UNIT}|[kKMGT]i?B|bytes?|x)(?:/{TIME_UNIT})?'
 LEADING_LABEL = re.compile(rf'^\s*{EXPLICIT_LABEL}')
-UNIT = r'(?:ns|[uµμ]s|ms|s|min|h|B|[KMGT]i?B|bytes?)'
-LEGACY_READING = re.compile(rf'{TOKEN_START}{NUMBER}(?:%|\s+{UNIT}){TOKEN_END}')
-COMMIT_LABEL = re.compile(r'^\s*(?:commit|sha)(?=$|[\s:=])', re.IGNORECASE)
+METRIC_LABEL = r'(?:(?:[A-Za-z][A-Za-z0-9_-]*)?[:=][ \t]*)?'
+LEGACY_READING = re.compile(rf'{TOKEN_START}{METRIC_LABEL}{NUMBER}(?:%|[ \t]*{UNIT}|[ \t]+B){TOKEN_END}')
 
 
 def obj(e, key):
@@ -38,15 +43,11 @@ def has_reading(step):
     evidence = step.get('evidence')
     if not isinstance(evidence, str):
         return False
-    if step.get('sha'):
-        if LEADING_LABEL.match(evidence):
-            return bool(READING.search(evidence))
+    if step.get('sha') and not LEADING_LABEL.match(evidence):
         # step.sh resolved the first token as the commit reference
         rest = evidence.split(maxsplit=1)[1:]
-        return bool(rest and READING.search(rest[0]))
-    if READING.search(evidence):
-        return True
-    return not COMMIT_LABEL.match(evidence) and bool(LEGACY_READING.search(evidence))
+        evidence = rest[0] if rest else ''
+    return bool(READING.search(evidence) or LEGACY_READING.search(evidence))
 
 
 def judge(events, rid, lane, root):

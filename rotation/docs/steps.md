@@ -29,7 +29,12 @@ step.sh done s3 <sha>
   `step.misclassified direction=under`; a small step that passes on its first try gets `direction=over`. A step started without a branch of its own measures
   `base..sha` of the tree, which holds whatever else landed meanwhile: its features say `range: true`, `check: range`,
   and it is never judged misclassified.
-- For a measurement round, use `step.sh done s3 'reading: 1234567 B (log /tmp/measure.log)'`. The reading accepts a decimal with an optional sign and exponent. `reading 1234567` and `reading=1234567` also mark a value. A step can record both a commit and a reading with `<sha> reading: 1234567`. When writing `step.sha` separately with `event.sh`, use text evidence beginning with `reading:` or `reading=`. This also distinguishes the reading from an older commit reference named `reading`. A bare value such as `1234567` is ambiguous and needs the marker. Older measurement evidence can also use a value and a separate unit such as `1234567 B` or `12 ms`, or a complete percentage such as `12%`. Commit evidence requires an explicit reading.
+- For a measurement round, use `step.sh done s3 'reading: 1234567 B (log /tmp/measure.log)'`. The marker accepts
+  `reading <number>`, `reading: <number>`, or `reading=<number>` in any case. A decimal can include a sign, an
+  exponent, and a unit. Unmarked readings require a unit, as in `1234567 B`, `p99=12ms`, `1.5x`, or `93%`.
+  When `step.sh` puts the first token in `step.sha`, count a reading from the remaining evidence, as in
+  `<sha> reading: 1234567` or `<sha> p99 12ms`. When supplying `step.sha` independently with `event.sh`, begin
+  the evidence with `reading:` or `reading=` to distinguish it from an older commit reference named `reading`.
 - `retry <id> --as <action>` opens the next try; `fail <id> <evidence> [--final]` records a try that did not work;
   `replan <id> --plan <file>` moves the step to a new plan version (`step.replan from → to`).
 - `list --all` also lists steps of earlier rounds that are still open.

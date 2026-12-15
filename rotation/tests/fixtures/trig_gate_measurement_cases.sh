@@ -55,6 +55,27 @@ PY
   ) || exit 1
   mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
 }
+numeric_commit() {
+  local tree full short nonce=28
+  tree=$(g mktree </dev/null) || return
+  while [ "$nonce" -lt 284 ]; do
+    full=$(GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.com GIT_AUTHOR_DATE='1700000000 +0000' \
+      GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.com GIT_COMMITTER_DATE='1700000000 +0000' \
+      g commit-tree "$tree" -m "measurement sha fixture $nonce") || return
+    short=$(g rev-parse --short=7 "$full") || return
+    if [[ "$short" =~ ^[0-9]+$ ]] && [ "$(g rev-parse --verify "$short^{commit}")" = "$full" ]; then
+      printf '%s %s\n' "$short" "$full"
+      return 0
+    fi
+    nonce=$((nonce + 1))
+  done
+  return 1
+}
+reading_case() {
+  mk_measured "$2"
+  mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+  run_case "$1 ($2)" 0 'TRIG-1 PASS commits=0; measurement round'
+}
 mk_log "$TMP/rot.jsonl" 1200 0
 mk_measured "reading 1 (log /tmp/m.log)"
 mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
@@ -80,7 +101,9 @@ run_case '92c the assignment-style marker takes precedence over a same-named ref
 record_measurement '1234567 reading: 1234567 (log /tmp/m123.log)' "$fixture_sha"
 run_case '92d a real commit and an explicit reading can coexist in the same evidence' 0 'TRIG-1 PASS commits=0; measurement round'
 record_measurement '1234567 1234567 B' "$fixture_sha"
-run_case '92d2 evidence typed as a commit needs an explicit reading marker' 1 'TRIG-1 FAIL commits=0'
+run_case '92d2 evidence typed as a commit can carry a separate unit-marked value' 0 'TRIG-1 PASS commits=0; measurement round'
+record_measurement '1234567 B' "$fixture_sha"
+run_case '92d3 a unit after the typed commit token does not make it a reading' 1 'TRIG-1 FAIL commits=0'
 mk_measured '1234567 B'
 mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
 run_case '92e a number and a separate byte unit remain a legacy reading' 0 'TRIG-1 PASS commits=0; measurement round'
@@ -102,8 +125,7 @@ mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
 run_case '92i3 an explicit reading can carry a space before its unit' 0 'TRIG-1 PASS commits=0; measurement round'
 mk_measured 'log /tmp/4%2F/report or 1234567%2F'
 run_case '92j a percent-encoded path component does not supply a reading' 1 'TRIG-1 FAIL commits=0'
-mk_measured 'commit 105c312 note: took 22 ms'
-run_case '92k a commit description requires an explicit reading' 1 'TRIG-1 FAIL commits=0'
+reading_case '92k a commit description can also carry a unit-marked measurement' 'commit abc1234: p99 22 ms'
 record_event_measurement 'reading: 1234567'
 run_case '92l a public event can mark a reading beside an independent sha field' 0 'TRIG-1 PASS commits=0; measurement round'
 record_event_measurement 'reading=1234567'
@@ -117,6 +139,38 @@ if [ "$rc" -eq 1 ] && grep -qF 'TRIG-1 FAIL commits=0' <<<"$out" && ! grep -qF '
 else
   bad '92o non-text evidence' "rc=$rc $out"
 fi
+if pair=$(numeric_commit); then
+  read -r short full <<<"$pair"
+  printf 'actual numeric commit: short=%s full=%s\n' "$short" "$full"
+  record_measurement "$short" "$full"
+  run_case '92p a real numeric Git abbreviation is commit evidence only' 1 'TRIG-1 FAIL commits=0'
+else
+  bad '92p a real numeric Git abbreviation' 'no verified all-digit abbreviation in the bounded fixture'
+fi
+reading_case '92q an explicit reading supports attached time units' 'reading: 12ms'
+reading_case '92r an explicit reading supports an attached ratio unit' 'reading=1.5x'
+reading_case '92s an explicit percentage can end a sentence' 'reading: 93%.'
+g update-ref refs/tags/Reading "$fixture_sha" || exit 1
+record_measurement 'Reading 5' ''
+run_case '92t a case-insensitive marker wins over a same-named commit ref' 0 'TRIG-1 PASS commits=0; measurement round'
+record_event_measurement 'Reading: 5'
+run_case '92u a case-insensitive explicit reading works beside an independent sha' 0 'TRIG-1 PASS commits=0; measurement round'
+reading_case '92v legacy units can follow a measurement label' 'p99 12ms'
+reading_case '92w a legacy ratio may stand alone' '1.5x'
+reading_case '92x a unit-marked value can end a sentence' 'build took 12 s.'
+reading_case '92y a metric assignment can carry a unit-marked value' 'p99=12 ms'
+reading_case '92z a legacy reading can carry a rate unit' 'rss 2 MB/s'
+reading_case '92aa a legacy byte unit accepts lowercase k' '12 kB'
+reading_case '92ab a legacy percentage can end a sentence' '93%.'
+reading_case '92ac a landed commit description follows the same reading rule' 'landed abc1234: p99 22 ms'
+mk_measured 'log /tmp/p99=12ms/report and archive/93%.'
+run_case '92ad unit-shaped substrings in paths do not count' 1 'TRIG-1 FAIL commits=0'
+reading_case '92ae a marked reading does not need a legacy unit' 'reading: 12widgets'
+mk_measured 'reading: 1.2.3'
+mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+run_case '92af a malformed decimal cannot supply a marked reading by prefix' 1 'TRIG-1 FAIL commits=0'
+reading_case '92ag a colon-delimited metric can carry an attached unit' 'p99:12ms'
+g update-ref -d refs/tags/Reading || exit 1
 g update-ref -d refs/tags/1234567 || exit 1
 g update-ref -d refs/tags/reading || exit 1
 g update-ref -d refs/tags/reading=1234567 || exit 1
