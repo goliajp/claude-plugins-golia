@@ -40,6 +40,21 @@ PY
   fi
   mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
 }
+record_event_measurement() {
+  mk_measured
+  run_gate bash "$BIN/event.sh" step.done step.id=s1 "step.evidence=$1" "step.sha=$fixture_sha" >/dev/null || exit 1
+  MDONE=$(python3 - "$TMP/events.jsonl" "$1" "$fixture_sha" <<'PY'
+import json, sys
+event = next(event for line in open(sys.argv[1]) for event in [json.loads(line)] if event['kind'] == 'step.done')
+arg = sys.argv[2]
+expected = int(arg[4:]) if arg.startswith('int:') else arg
+assert type(event['step']['evidence']) is type(expected) and event['step']['evidence'] == expected, event
+assert event['step']['sha'] == sys.argv[3], event
+print(event['id'])
+PY
+  ) || exit 1
+  mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+}
 mk_log "$TMP/rot.jsonl" 1200 0
 mk_measured "reading 1 (log /tmp/m.log)"
 mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
@@ -50,6 +65,7 @@ chmod u+w "$MB/r1.plan.${MSHA:0:8}.md"; echo "- tampered" >> "$MB/r1.plan.${MSHA
 run_case "91 the frozen copy no longer has the accepted sha256: TRIG-1 enforces" 1 'TRIG-1 FAIL commits=0'
 cp "$MB/r1.plan.md" "$MB/r1.plan.${MSHA:0:8}.md"
 mk_measured '1234567'
+mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
 run_case '92 a bare all-digit value has no reading marker: not complete' 1 'TRIG-1 FAIL commits=0'
 fixture_sha=$(g rev-parse HEAD)
 g update-ref refs/tags/1234567 "$fixture_sha" || exit 1
@@ -82,6 +98,19 @@ mk_measured 'log /tmp/4%2F/report or 1234567%2F'
 run_case '92j a percent-encoded path component does not supply a reading' 1 'TRIG-1 FAIL commits=0'
 mk_measured 'commit 105c312 note: took 22 ms'
 run_case '92k a commit description requires an explicit reading' 1 'TRIG-1 FAIL commits=0'
+record_event_measurement 'reading: 1234567'
+run_case '92l a public event can mark a reading beside an independent sha field' 0 'TRIG-1 PASS commits=0; measurement round'
+record_event_measurement 'reading=1234567'
+run_case '92m assignment syntax also works beside an independent sha field' 0 'TRIG-1 PASS commits=0; measurement round'
+record_event_measurement 'reading 1234567'
+run_case '92n an older commit ref named reading does not type its next token' 1 'TRIG-1 FAIL commits=0'
+record_event_measurement 'int:1234567'
+out=$(run_gate bash "$GATE" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && grep -qF 'TRIG-1 FAIL commits=0' <<<"$out" && ! grep -qF 'Traceback' <<<"$out"; then
+  ok '92o non-text evidence leaves TRIG-1 in force without a parser error'
+else
+  bad '92o non-text evidence' "rc=$rc $out"
+fi
 g update-ref -d refs/tags/1234567 || exit 1
 g update-ref -d refs/tags/reading || exit 1
 g update-ref -d refs/tags/reading=1234567 || exit 1

@@ -21,7 +21,9 @@ from bundle_lib import all_events  # noqa: E402
 
 NUMBER = r'[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?'
 TOKEN_START, TOKEN_END = r'(?:^|[\s(;,])', r'(?=$|[\s,;)])'
-READING = re.compile(rf'{TOKEN_START}reading(?:\s*[:=]\s*|\s+){NUMBER}%?{TOKEN_END}')
+EXPLICIT_LABEL = r'reading\s*[:=]\s*'
+READING = re.compile(rf'{TOKEN_START}(?:{EXPLICIT_LABEL}|reading\s+){NUMBER}%?{TOKEN_END}')
+LEADING_LABEL = re.compile(rf'^\s*{EXPLICIT_LABEL}')
 UNIT = r'(?:ns|[uµμ]s|ms|s|min|h|B|[KMGT]i?B|bytes?|%)'
 LEGACY_READING = re.compile(rf'{TOKEN_START}{NUMBER}(?:%|\s+{UNIT}){TOKEN_END}')
 COMMIT_LABEL = re.compile(r'^\s*(?:commit|sha)(?=$|[\s:=])', re.IGNORECASE)
@@ -33,8 +35,12 @@ def obj(e, key):
 
 
 def has_reading(step):
-    evidence = step.get('evidence') or ''
+    evidence = step.get('evidence')
+    if not isinstance(evidence, str):
+        return False
     if step.get('sha'):
+        if LEADING_LABEL.match(evidence):
+            return bool(READING.search(evidence))
         # step.sh resolved the first token as the commit reference
         rest = evidence.split(maxsplit=1)[1:]
         return bool(rest and READING.search(rest[0]))
