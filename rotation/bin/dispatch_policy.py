@@ -7,6 +7,7 @@ from collections import defaultdict
 from dispatch_holds import SONNET_WORKER
 from evidence_lib import check_of, window
 from review_accounting import Reviews
+from review_identity import fields
 from step_lib import steps
 
 SONNET_TYPE = f"rotation:{SONNET_WORKER}"
@@ -75,10 +76,13 @@ def product_failed(events, step, related):
 
 def review_failed(events, step, related):
     rounds = {e.get("rotationId") for e in events if e.get("rotationId") in related
-              and e.get("kind") == "review.result" and (e.get("review") or {}).get("step") == step}
-    return any(event["kind"] == "review.result" and event["review"].get("step") == step
-               and event["review"].get("verdict") == "fail"
-               for rid in rounds for event in Reviews(events, rid).effective)
+              and e.get("kind") == "review.result" and fields(e.get("review")).get("step") == step}
+    for rid in rounds:
+        for event in Reviews(events, rid).effective:
+            review = fields(event.get("review"))
+            if event["kind"] == "review.result" and review.get("step") == step and review.get("verdict") == "fail":
+                return True
+    return False
 
 
 def sonnet_hold(events, rid, step, attempt, mode, subagent_type):

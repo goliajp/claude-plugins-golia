@@ -143,6 +143,7 @@ out=$(event agent.start agent.name=codex-id agent.id=codex-id agent.role=reviewe
 eq 'the old Codex generation cannot be reused across rounds' "$?" 2
 printf 'r-review\n' > "$STATE/rotation.current"
 
+printf '%s\n' '{"kind":"review.result","id":"empty-review","rotationId":"r-review","review":null}' >> "$EV"
 printf '{"prevSha":"abc","headSha":"def","checks":[],"rotationId":"r-review"}\n' > "$TMP/verdicts/r-review.verdict.json"
 printf '<!-- results:begin -->\n<!-- results:end -->\n' > "$TMP/verdicts/r-review.verdict.md"
 out=$(ROTATION_STAMP_DIR="$TMP" ROTATION_VERDICT_DIR="$TMP/verdicts" run bash "$BIN/close_verdict_fill.sh" r-review)
@@ -161,10 +162,13 @@ assert by_id["codex-3"]["state"] == "running" and by_id["claude-unresolved"]["st
 assert by_id["claude-design"]["state"] == "completed"
 assert by_id["claude-abandoned"]["state"] == "abandoned"
 assert {item["class"] for item in report["rejected"]} >= {"duplicate", "conflict"}
+assert {"event": "empty-review", "kind": "review.result", "reason": "empty review body"} in report["unmatched"]
 PY
 eq 'close JSON use one denominator and distinguishes missing, unresolved and rejected results' "$?" 0
 grep -q 'codex-2.*completed / missing' "$TMP/verdicts/r-review.verdict.md"
 eq 'close Markdown names the completed reviewer with no result' "$?" 0
+grep -qF 'unmatched · `empty-review` · `unknown subject`: empty review body' "$TMP/verdicts/r-review.verdict.md"
+eq 'close Markdown retains the empty review in the audit' "$?" 0
 
 . "$HERE/fixtures/review_identity_cases.sh"
 

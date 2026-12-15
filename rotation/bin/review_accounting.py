@@ -197,6 +197,10 @@ class Reviews:
                 continue
             key, role = shape
             verdict = fields(event.get(key))
+            if not verdict:
+                self.unmatched.append({"event": event.get("id"), "kind": event["kind"],
+                                       "reason": "empty review body"})
+                continue
             if not verdict.get("dispatch"):
                 prior = self.events[:index]
                 original_issue = legacy_mismatch(verdict, role, prior)

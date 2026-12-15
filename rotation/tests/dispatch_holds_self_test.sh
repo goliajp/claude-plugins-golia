@@ -250,6 +250,7 @@ expect_eq "another plan number in the same bundle can reuse an id after a review
 
 
 fresh confirmed_review
+ev '{"kind":"review.result","rotationId":"r-cur","review":null}'
 henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN" implement >/dev/null || exit 1
 pre ts-review rotation:reviewer 's1#1 review' >/dev/null || exit 1
 henv bash "$KBIN/event.sh" agent.start agent.id=sonnet-review agent.name=sonnet-review \
