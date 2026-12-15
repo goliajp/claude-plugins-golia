@@ -73,6 +73,15 @@ list=$(bash "$BIN/gen_agents.sh" --list 2>&1)
 expect_has "designer: a type of roles.tsv, kernel role manager, tier best" "$list" "designer role=manager tier=best"
 expect_eq "designer: its agent definition is generated" "$(bash "$BIN/gen_agents.sh" --check >/dev/null 2>&1; echo $?)" "0"
 
+frontmatter() { awk 'NR > 1 && /^---$/ { exit } NR > 1 { print }' "$1"; }
+expect_has "executor: nested one-hour cache TTL" "$(frontmatter "$BIN/../agents/executor.md")" \
+  $'\nexperimental:\n  cacheTtl: 1h\n'
+for agent_file in "$BIN"/../agents/*.md; do
+  agent_name=${agent_file##*/}
+  [ "$agent_name" = executor.md ] && continue
+  expect_not "${agent_name%.md}: uses the default cache TTL" "$(frontmatter "$agent_file")" 'cacheTtl:'
+done
+
 fresh
 ev 3000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
 tx ag-ex sess-A 400
