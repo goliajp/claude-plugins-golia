@@ -26,7 +26,7 @@ set -u
 # (lane_lib.sh autorun_run_all) start each lane from it, or a lane would inherit the previous lane's exports
 : "${_ROTATION_ENTRY_EXPORTS=$(export -p)}"
 
-ROTATION_KERNEL_VERSION="2.6.12"
+ROTATION_KERNEL_VERSION="2.6.13"
 # The rotation.conf format this kernel reads; a conf states it as
 # ROTATION_CONF_KERNEL. Independent of the product version: it rises only
 # when an existing key changes meaning incompatibly, never for a release or
@@ -273,40 +273,7 @@ autorun_gate_triple_now() {
 # With AUTORUN_APPEND_TO=<file> the line is appended to that file instead of printed: one write under an exclusive
 # flock, so lines written at the same moment (parallel agents ending, parallel dispatches) never interleave.
 autorun_emit_jsonl() {
-  python3 - "$@" <<'PY'
-import fcntl, json, os, sys
-out = {}
-for arg in sys.argv[1:]:
-    if "=" not in arg:
-        continue
-    k, v = arg.split("=", 1)
-    if v == "" or v == "null":
-        out[k] = None
-    elif v.startswith("int:"):
-        try:
-            out[k] = int(v[4:])
-        except ValueError:
-            out[k] = None
-    elif v.startswith("raw:"):
-        # Already valid JSON literal (e.g. nested object); paste through.
-        try:
-            out[k] = json.loads(v[4:])
-        except ValueError:
-            out[k] = v[4:]
-    else:
-        out[k] = v
-line = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
-dest = os.environ.get("AUTORUN_APPEND_TO")
-if not dest:
-    print(line)
-    raise SystemExit
-data = (line + "\n").encode()
-fd = os.open(dest, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-fcntl.flock(fd, fcntl.LOCK_EX)
-while data:
-    data = data[os.write(fd, data):]
-os.close(fd)
-PY
+  python3 "$AUTORUN_DIR/event_json.py" "$@"
 }
 
 # The rotation now in progress: the intent file when one is pending, else
@@ -375,12 +342,13 @@ autorun_record_event() {
   # id: the event's handle for the pages and rulings that cite it, <ts>-<8 hex>; events before 2.6.0 have none
   local now_ts
   now_ts=$(date +%s)
-  AUTORUN_APPEND_TO="$EVENTS_LOG" autorun_emit_jsonl \
+  AUTORUN_APPEND_TO="$EVENTS_LOG" AUTORUN_EVENT_INTENT="$INTENT_FILE" \
+    AUTORUN_EVENT_ROTATIONS="$ROTATIONS_LOG" AUTORUN_EVENT_INITIAL="$STATE_DIR/rotation.current" autorun_emit_jsonl \
     "at=$(autorun_now_iso)" \
     "ts=int:$now_ts" \
     "id=$now_ts-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" \
     "kind=$kind" \
-    "rotationId=$(autorun_current_rotation_id)" \
+    "rotationId=${ROTATION_REVIEW_ROUND-$(autorun_current_rotation_id)}" \
     "head=$(autorun_git_head)" \
     ${lane_kv[@]+"${lane_kv[@]}"} \
     "$@" \
@@ -531,7 +499,7 @@ autorun_round_measures() {
   [ -n "$row" ] || { printf '\t\n'; return; }
   last_ts=$(printf '%s\n' "$row" | cut -f1)
   last_head=$(printf '%s\n' "$row" | cut -f2)
-  python3 - "$EVENTS_LOG" "$last_ts" "$(date +%s)" "$PROJECT_DIR" "$last_head" "$AGENT_ORIGIN_PATTERN" <<'PY'
+  python3 - "$EVENTS_LOG" "$last_ts" "${ROTATION_NOW:-$(date +%s)}" "$PROJECT_DIR" "$last_head" "$AGENT_ORIGIN_PATTERN" <<'PY'
 import json, os, subprocess, sys
 log, round_ts, now, repo, prev, origin = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6]
 events = []

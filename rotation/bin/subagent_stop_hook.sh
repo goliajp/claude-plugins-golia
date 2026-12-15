@@ -28,6 +28,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/hook_release.sh"
 _ROTATION_MAIN_TREE=1
 . "$SCRIPT_DIR/lib.sh"
+. "$SCRIPT_DIR/review_effects.sh"
 input=$(cat)
 # an agent registered by a lane's executor is in that lane's events: the main
 # lane's hook hands the same payload to one child per lane (ROTATION_LANE set)
@@ -40,7 +41,7 @@ fi
 [ -f "$EVENTS_LOG" ] || exit 0
 command -v python3 >/dev/null 2>&1 || { autorun_hook_error subagent_stop_hook "python3 not found"; exit 0; }
 err=$(mktemp "${TMPDIR:-/tmp}/rotation-hook.XXXXXX") || exit 0
-out=$(printf '%s' "$input" | python3 "$SCRIPT_DIR/dispatch_lib.py" stop - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)" 2>"$err")
+out=$(printf '%s' "$input" | ROTATION_CURRENT_ID=$(autorun_current_rotation_id) python3 "$SCRIPT_DIR/dispatch_lib.py" stop - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)" 2>"$err")
 rc=$?
 [ "$rc" -eq 0 ] || autorun_hook_error subagent_stop_hook "exit $rc: $(grep . "$err" | tail -1)"
 rm -f "${err:?}"
@@ -48,7 +49,7 @@ rm -f "${err:?}"
 while IFS= read -r row; do
   [ -n "$row" ] || continue
   IFS=$'\t' read -r -a f <<<"$row"
-  autorun_record_event "${f[@]}"
+  autorun_record_with_review_receipt "${f[@]}" && autorun_arbitrate_review
 done <<EOF
 $out
 EOF

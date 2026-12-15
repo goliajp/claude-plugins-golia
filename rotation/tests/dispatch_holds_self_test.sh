@@ -103,11 +103,19 @@ expect_eq "observe: the hold is recorded" "$(last_dispatch "$STATE/events.jsonl"
 printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=0\n' > "$CONF"
 fresh redesign
 ev '{"kind":"agent.start","ts":1,"rotationId":"r-cur","agent":{"name":"rv1","id":"r1","role":"reviewer"}}'
+ev '{"kind":"agent.start","ts":1,"rotationId":"r-cur","agent":{"name":"rp1","id":"plan1","role":"reviewer"}}'
 # two fails of the same step in an earlier round
 for t in 1 2; do
   ev "{\"kind\":\"review.result\",\"ts\":1,\"rotationId\":\"r-old\",\"review\":{\"step\":\"s9\",\"try\":$t,\"verdict\":\"fail\",\"points\":1,\"reviewer\":\"rv1\"}}"
 done
-review() { henv bash "$KBIN/event.sh" review.result review.step="$1" review.try=int:"$2" review.verdict="$3" review.points=int:1 review.reviewer=rv1 >/dev/null 2>&1; }
+registered_review() {
+  local step=$1 try=$2 verdict=$3 type=$4 kind=$5 prefix=$6
+  local id="$type-$step-$try-$verdict"
+  henv bash "$KBIN/event.sh" agent.start "agent.id=$id" "agent.name=$id" agent.role=reviewer     agent.review.family=codex "agent.review.type=$type" "agent.review.dispatch=$id" "agent.review.step=$step"     "agent.review.attempt=int:$try" >/dev/null || return
+  henv bash "$KBIN/event.sh" "$kind" "$prefix.step=$step" "$prefix.try=int:$try" "$prefix.verdict=$verdict"     "$prefix.points=int:1" "$prefix.reviewer=$id" "$prefix.dispatch=$id" >/dev/null
+}
+review() { registered_review "$@" reviewer review.result review; }
+design() { registered_review "$@" reviewer-plan design.review design; }
 review s7 1 fail
 expect_eq "one failed review: no step.redesign" "$(count "$STATE/events.jsonl" step.redesign)" 0
 expect_eq "one failed review: the step's worker is allowed" "$(pre tw1 rotation:worker 's7#2 retry')" ""
@@ -126,11 +134,11 @@ expect_has "worker-mech for the step is refused" "$r" "step s7"
 expect_eq "another step's worker is allowed" "$(pre tw4 rotation:worker 's8#1 other')" ""
 expect_eq "a reviewer-plan for the step is allowed" "$(pre tw5 rotation:reviewer-plan 's7#5 review the design')" ""
 expect_eq "fails of an earlier round do not hold the step" "$(pre tw6 rotation:worker 's9#3 new round')" ""
-henv bash "$KBIN/event.sh" design.review design.step=s7 design.verdict=fail design.reviewer=rp1 >/dev/null 2>&1
+design s7 5 fail >/dev/null 2>&1
 expect_has "a failing design review keeps the hold" "$(reason "$(pre tw7 rotation:worker 's7#5 again')")" "step s7"
 out=$(henv bash "$KBIN/event.sh" design.review design.step=s7 design.verdict=maybe design.reviewer=rp1 2>&1); rc=$?
 expect_eq "design.review refuses a verdict other than pass or fail" "$rc" 2
-henv bash "$KBIN/event.sh" design.review design.step=s7 design.verdict=pass design.reviewer=rp1 >/dev/null 2>&1
+design s7 5 pass >/dev/null 2>&1
 expect_eq "a passing design review releases the step" "$(pre tw8 rotation:worker 's7#5 after redesign')" ""
 
 echo

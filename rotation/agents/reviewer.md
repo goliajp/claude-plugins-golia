@@ -33,6 +33,11 @@ Check each point; a point you could not check goes under `unchecked:`.
 
 A finding needs a concrete failure scenario: the input or state, the line where it goes wrong, and what happens. "Might be a problem" without a scenario is not a finding; either trace it until you have one or list it under `unchecked:`. Style preferences the project's code does not already follow are not findings.
 
+When the dispatcher supplies your registered id and the exact `event.sh review.result` command, record your own
+explicit verdict once before returning the final message. This is the one permitted bookkeeping write.
+If the registration is unavailable, leave the verdict in the final message for the dispatcher to record
+against the completion check. Do not invent a dispatch id or infer a verdict from a failed tool call.
+
 ## Final message (fixed form, nothing before the first line)
 
 ```

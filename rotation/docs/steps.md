@@ -29,6 +29,14 @@ step.sh done s3 <sha>
   `step.misclassified direction=under`; a small step that passes on its first try gets `direction=over`. A step started without a branch of its own measures
   `base..sha` of the tree, which holds whatever else landed meanwhile: its features say `range: true`, `check: range`,
   and it is never judged misclassified.
+- For a measurement round, use `step.sh done s3 'reading: 1234567 B (log /tmp/measure.log)'`. The marker accepts
+  `reading <number>`, `reading: <number>`, or `reading=<number>` in any case. A decimal can include a sign, an
+  exponent, and a unit. Unmarked readings require a unit, as in `1234567 B`, `p99=12ms`, `1.5x`, or `93%`.
+  When `step.sh` puts the first token in `step.sha`, count a reading from the remaining evidence, as in
+  `<sha> reading: 1234567` or `<sha> p99 12ms`. When supplying `step.sha` independently with `event.sh`, begin
+  the evidence with `reading:` or `reading=` to distinguish it from an older commit reference named `reading`.
+  Legacy free text remains ambiguous when an all-digit SHA has no separate `step.sha` field and is followed by a
+  recognized unit, as in `merged 1234567 h ago`. Record the commit and reading explicitly to avoid that ambiguity.
 - `retry <id> --as <action>` opens the next try; `fail <id> <evidence> [--final]` records a try that did not work;
   `replan <id> --plan <file>` moves the step to a new plan version (`step.replan from → to`).
 - `list --all` also lists steps of earlier rounds that are still open.
@@ -52,18 +60,57 @@ A check covers a try when its sha is the try's commit or a descendant of it. Whe
 or a remote gate job) covers several steps that have no verdict yet, the arbiter prints `ARBITER unattributed` and records nothing: run the steps' checks
 apart, or record `step.fail` on the step at fault.
 
-Reviews and debug results are events: `event.sh review.result review.step= review.try=int: review.verdict=pass|fail
-review.points=int: review.reviewer=` and `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
-debug.report=`. A review by the step's own implementer, or with no reviewer dispatched or registered in the log, is
-refused.
+For an implementation review use `event.sh review.result review.step= review.try=int: review.verdict=pass|fail
+review.points=int: review.reviewer=<agent id> review.dispatch=<dispatch id>`. For a design review use
+`event.sh design.review design.step= design.try=int: design.verdict=pass|fail design.reviewer=<agent id>
+design.dispatch=<dispatch id>`. The canonical reviewer type is `reviewer` for implementation and `reviewer-plan`
+for design. Use the step and try from the dispatch description. A change's implementer cannot review that change.
 
-A step whose review fails twice in a round goes back to design. The second `review.result verdict=fail` of the step
-in the round (counted since the step's last passing design review) also records `step.redesign`
-(`step{id,fails,reviews[<review event ids>]}`), and from then on the dispatch hook holds every `worker` and
-`worker-mech` dispatch whose description starts with that step (`redesign` in the dispatch's `held`, refused in
-enforce mode) until the revised design passes review: `event.sh design.review design.step=<step>
-design.verdict=pass|fail design.reviewer=<the reviewer-plan agent>`. A failing design review keeps the hold; reviews
-of an earlier round never count.
+For Claude, copy the allowed Agent dispatch id and the actual agent id returned by the call. To submit before the
+completion hook, the dispatcher registers the identity first with `event.sh agent.start agent.name= agent.id=
+agent.role=reviewer agent.review.family=claude agent.review.type=<reviewer or reviewer-plan>
+agent.review.dispatch=<dispatch id> agent.review.step= agent.review.attempt=int:<try>`. After the completion hook
+the check can establish the same identity. A Codex dispatcher registers its actual agent id with the same fields,
+sets family to `codex` and uses a unique id for that generation in place of the Claude dispatch id. Close a manual
+review with `event.sh agent.end agent.name= agent.id= agent.review.dispatch=<generation id>`. Use the same id
+to link the result even when the result is recorded after completion. One real agent id has one review dispatch in a
+round across both families. Continuing a paused call reuses that recorded identity. For a distinct review assignment
+use an independently dispatched reviewer; a new display name or generation string is not a new execution.
+
+A second result for the same dispatch is refused and logged with its reason. Separate reviewers on one try each
+have their own dispatch and result. An early Claude result is recorded as pending until the real SubagentStop
+check confirms the same identity and dispatch. Before that check, it cannot affect the arbiter or redesign,
+including a passing design review. The first effective implementation result automatically calls the arbiter
+after the event is written, for the result's step and try while that try is current and the round is open.
+A conflicting declaration remains in the report. If one real identity is
+confirmed, that reviewer can still record its own verdict. Conflicting authoritative identities prevent a verdict
+from taking effect. The close report distinguishes linked results, completed reviewers missing a
+result, conflicts, paused, abandoned or unresolved dispatches, and legacy records without a dispatch link. These
+findings are advisory. A review dispatch without a description beginning with `<step>#<try>` is unlinkable and
+outside the completed-review denominator. The dispatch hook warns the caller. For an unambiguously bound reviewer
+on that dispatch, the result command can still receive one explicit verdict as `review.unlinked`. The report retains
+the caller's stated topic and verdict; this entry cannot drive the arbiter or the redesign hold. Deviations and unverified stops are shown as abnormal evidence, apart from
+normal verification. New results need a dispatch link. A command that omits the id can still succeed when one
+registered identity or completion check uniquely establishes the link. Historical unlinked events remain visible
+even when later evidence identifies a role mismatch. Their decisions use the identity evidence available when the
+verdict was recorded. An abandoned reviewer is outside the completed-review denominator. When a legacy result can
+already be associated with the same actual reviewer, step and try, a new linked result cannot add another verdict.
+
+The close fill reads the current lane's `EVENTS_LOG` resolved by its kernel entry point. Identical generation
+spelling across lane logs creates independent registrations. A completion or result that arrives after rotation
+closure is saved as a rejection in the dispatch's original lane and round with the observed round; it does not
+complete the review. The observed round's close report automatically includes the rejection and names the original
+round. Re-filling the original round also includes the later evidence.
+
+A step whose implementation review fails twice in a round goes back to design. The second effective failure since
+the step's last effective passing design review records `step.redesign` with the two result event ids, whether the
+second failure becomes effective on submission or on its Claude check. The dispatch hook holds committing workers
+while the step has two effective failures after its last passing design review. A confirmed design pass resets the
+hold without calling the arbiter. If later identity evidence invalidates a failure, the hook recomputes the hold and
+keeps the earlier `step.redesign` event in the log. Duplicate submissions and reviews of an earlier round do not count.
+
+Record debug findings with `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
+debug.report=`.
 
 Each suggestion is recorded once as `arbiter.suggest` under `<round>/<lane>/<step>/<plan version>/<try>/<action>`;
 asking again prints the recorded line with `duplicate`. A try that once had a failing verdict never gets `pass`.

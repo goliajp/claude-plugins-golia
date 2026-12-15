@@ -7,6 +7,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from step_lib import git  # noqa: E402
+from review_accounting import Reviews  # noqa: E402
 
 CHECK_REMOTES = ('gate', 'preflight', 'close-segment')
 
@@ -62,6 +63,20 @@ def for_step(events, kind, key, sid, tr):
     out = [e for e in events if e.get('kind') == kind and isinstance(e.get(key), dict)
            and e[key].get('step') == sid and e[key].get('try') == tr['try']]
     return out[-1][key] if out else None
+
+
+def review_events_for_arbiter(events, rid):
+    effective = Reviews(events, rid).effective
+    expected = os.environ.get("ROTATION_ARBITER_EXPECTED_RESULT")
+    if expected and (not any(e.get("id") == expected for e in effective)
+                     or any(e.get("kind") == "rotation.end" and e.get("rotationId") == rid for e in events)):
+        return None
+    return effective
+
+
+def review_try_matches(tr):
+    expected = os.environ.get("ROTATION_ARBITER_EXPECTED_TRY")
+    return not expected or expected == str(tr["try"])
 
 
 def window(events, st, tr):

@@ -103,13 +103,12 @@
 #  87  TRIG-11 N=3, one gate after the 1st commit         → exit 1, TRIG-11 FAIL: 5 commits to HEAD with no gate since
 #  88  TRIG-11 N=3, no gate.end at all                   → exit 1, TRIG-11 FAIL: 6 commits
 #  89  TRIG-11 with a non-integer value                   → exit 2
-#  90  a measurement round whose bound round plan is complete, 0 commits → TRIG-1/2 not applied, closed: a step.done id
-#  91  its frozen copy changed after acceptance            → exit 1, TRIG-1 FAIL
-#  92  a done step whose evidence is only a sha             → exit 1, TRIG-1 FAIL
-#  93  no bound round plan, 0 commits                      → exit 1, TRIG-1 FAIL, TRIG-3 FAIL as before
-#  94  a done step whose evidence has no number outside a sha → exit 1, TRIG-1 FAIL
-#  95  every step of the bound plan dropped                → exit 1, TRIG-1 FAIL
-#  96  the plan accepted again after the start, not restarted → exit 1, TRIG-1 FAIL
+#  90 complete plan waives TRIG-1/2 and admits step.done; 91 changed frozen plan and 93 unbound round fail (93 also TRIG-3)
+#  92 bare number, 92a numeric tag, 92b spaced marker, 92c assignment marker; 92d commit plus marker, 92d2 unit, 92d3 commit only
+#  92e byte unit, 92f hash suffix, 92g paths and status, 92h exponent, 92i percent, 92i2 spaced, 92i3 marked, 92j escape
+#  92k commit description, 92l independent sha, 92m assignment with sha, 92n ref named reading, 92o non-text, 92p numeric Git commit
+#  92q–92u marked units and case; 92v–92ah legacy values and boundaries; 92p2 and 92ai–92an marked SHA, suffix and rate boundaries
+#  94 no reading (94b sha-only), 95 all dropped, 96 newer acceptance without restart → exit 1, TRIG-1 FAIL
 #  97  TRIG-12: no upstream of the base branch           → TRIG-12 SKIP saying so, not red
 #  98  upstream, nothing unpushed                         → TRIG-12 PASS
 #  99  an unpushed commit without a trailer               → TRIG-12 PASS
@@ -202,7 +201,7 @@ chmod +x "$TMP"/bin/*.sh
 mk_log() {
   local file=$1 age=$2 n=$3; shift 3
   local ts base
-  ts=$(( $(date +%s) - age ))
+  ts=$(( ${ROTATION_NOW:-$(date +%s)} - age ))
   base=$(g rev-parse --short "HEAD~$n")
   : > "$file"
   if [ "$#" -eq 0 ]; then
@@ -537,7 +536,8 @@ run_case "39 merge counts as one first-parent commit" 1 'TRIG-1 FAIL.*commits=1 
 # ── TRIG-2 under ROTATION_TRIG2_MEASURE=active ─────────────────────────
 # The events log is the fixture's: a round's start is whatever was written
 # after the last self row's ts.
-NOW=$(date +%s)
+NOW=$(( $(date +%s) - 120 ))
+export ROTATION_NOW="$NOW"
 mk_events() {  # mk_events <seconds ago> <kind> <json members or ''> ... (triples)
   : > "$TMP/events.jsonl"
   while [ "$#" -ge 3 ]; do
@@ -552,14 +552,14 @@ mk_handoff "$GOOD_AXIS" "closed: $REAL_SHA merged topic" "$GOOD_GATE"
 mk_events 3000 rotation.start '"mode":"subagent","rotationAgent":"rot-1"'
 CONF="$TMP/conf-active.conf" run_case "40 active measure reads rotation.start" 1 'TRIG-2 PASS active wall=50min inside'
 mk_events 600 rotation.start '"mode":"subagent","rotationAgent":"rot-1"'
-CONF="$TMP/conf-active.conf" run_case "41 active wall under the floor" 1 'TRIG-2 FAIL active wall=6[0-9][0-9]s \(10min\) < floor'
+CONF="$TMP/conf-active.conf" run_case "41 active wall under the floor" 1 'TRIG-2 FAIL active wall=600s \(10min\) < floor'
 mk_events
 CONF="$TMP/conf-active.conf" run_case "42 active wall unknown fails" 1 'TRIG-2 FAIL active wall unknown'
 mk_events 4000 agent.start '"agent":{"name":"rot-1","role":"rotation","id":"ag-1"}' 3900 agent.start '"agent":{"name":"w1","role":"worker"}'
 CONF="$TMP/conf-active.conf" run_case "43 active wall from the first rotation agent.start" 1 'TRIG-2 PASS active wall=66min inside'
 mk_log "$TMP/rot.jsonl" 30000 1
 mk_events 20000 rotation.start '"mode":"subagent","rotationAgent":"rot-1"'
-CONF="$TMP/conf-active.conf" run_case "44 active wall past the cap waives TRIG-1" 0 'TRIG-1 WAIVED commits=1 closed=1 but active wall=200[0-9][0-9]s ≥ cap'
+CONF="$TMP/conf-active.conf" run_case "44 active wall past the cap waives TRIG-1" 0 'TRIG-1 WAIVED commits=1 closed=1 but active wall=20000s ≥ cap'
 mk_conf "$TMP/conf-measure-bogus.conf" 'ROTATION_TRIG2_MEASURE=bogus'
 CONF="$TMP/conf-measure-bogus.conf" run_case "45 unknown TRIG2 measure is a configuration error" 2 'ROTATION_TRIG2_MEASURE must be trigger or active'
 mk_log "$TMP/rot.jsonl" 7200 1
@@ -584,18 +584,17 @@ row_measures() {  # record a row with the current fixtures and print "<activeWal
   run_gate bash -c '. "$1/lib.sh"; autorun_record_rotation r-measures self' _ "$BIN" >/dev/null 2>&1
   python3 -c 'import json,sys; r=json.loads(open(sys.argv[1]).read().strip().split("\n")[-1]); print(r.get("activeWallSec"), r.get("managerCommits"))' "$TMP/rot.jsonl"
 }
-in_range() { [ "$1" != None ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }  # the row's now is a few seconds after NOW
 mk_events 6000 agent.start '"agent":{"name":"rot-1","role":"rotation","id":"ag-1"}' \
           5000 rotation.start '"mode":"subagent","rotationAgent":"rot-1","agent":{"name":"rot-1","id":"ag-1"}' \
           3000 agent.end '"agent":{"name":"rot-1","role":"rotation","id":"ag-1","status":"ok"}'
 set -- $(row_measures)
-in_range "$1" 5000 5060 && [ "$2" = 2 ] \
+[ "$1" = 5000 ] && [ "$2" = 2 ] \
   && ok "47 row: activeWallSec from rotation.start ($1), managerCommits=2 (executor interval, Agent-Origin and the branch excluded; merge is one)" \
   || bad "47 row: activeWallSec / managerCommits" "got activeWallSec=$1 managerCommits=$2"
 mk_log "$TMP/rot.jsonl" 7200 4
 mk_events 6000 agent.start '"agent":{"name":"rot-1","role":"rotation","id":"ag-1"}'
 set -- $(row_measures)
-in_range "$1" 6000 6060 && [ "$2" = 0 ] \
+[ "$1" = 6000 ] && [ "$2" = 0 ] \
   && ok "48 row: activeWallSec falls back to the first rotation agent.start ($1); an open executor interval runs to now" \
   || bad "48 row: activeWallSec from agent.start" "got activeWallSec=$1 managerCommits=$2"
 mk_log "$TMP/rot.jsonl" 7200 4
@@ -604,6 +603,7 @@ set -- $(row_measures)
 [ "$1" = None ] && [ "$2" = 3 ] \
   && ok "49 row: no start event → activeWallSec null, managerCommits=3 (every first-parent commit without Agent-Origin)" \
   || bad "49 row: null active wall" "got activeWallSec=$1 managerCommits=$2"
+unset ROTATION_NOW
 
 # ── TRIG-8: the gate on record, not the gate in the handoff ─────────────
 # The repository now ends in case 47's four first-parent commits (HEAD~4 = the
@@ -722,10 +722,12 @@ CONF="$TMP/conf-observe1a.conf" run_case "58 TRIG-1a observe does not relax TRIG
   'TRIG-1 FAIL commits=3 < N=12 \(observed, not enforced\) and only 1 thing\(s\) named'
 mk_conf "$TMP/conf-observe2.conf" 'ROTATION_TRIG2_MODE=observe' 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_CLOSED=1'
 mk_conf "$TMP/conf-enforce2.conf" 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_CLOSED=1'
+export ROTATION_NOW="$NOW"
 mk_log "$TMP/rot.jsonl" 1200 4
 CONF="$TMP/conf-observe2.conf" run_case "59 TRIG-2 observe: under the floor, not blocked" 0 \
-  'TRIG-2 OBSERVE wall=1[0-9]{3}s \(20min\) < floor=30min — not enforced \(ROTATION_TRIG2_MODE=observe\)'
-CONF="$TMP/conf-enforce2.conf" run_case "59e the same under enforce is blocked" 1 'TRIG-2 FAIL wall=1[0-9]{3}s \(20min\) < floor=30min'
+  'TRIG-2 OBSERVE wall=1200s \(20min\) < floor=30min — not enforced \(ROTATION_TRIG2_MODE=observe\)'
+CONF="$TMP/conf-enforce2.conf" run_case "59e the same under enforce is blocked" 1 'TRIG-2 FAIL wall=1200s \(20min\) < floor=30min'
+unset ROTATION_NOW
 mk_conf "$TMP/conf-observe2a.conf" 'ROTATION_TRIG2_MODE=observe' 'ROTATION_TRIG2_MEASURE=active' 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_CLOSED=1'
 mk_log "$TMP/rot.jsonl" 7200 4
 mk_events
@@ -900,50 +902,7 @@ if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q 'BATCH OPEN open=0/3'; then
 CONF="$TMP/conf-t11-bogus.conf" run_case "89 non-integer ROTATION_BATCH_MAX is a configuration error" 2 'ROTATION_BATCH_MAX must be a non-negative integer'
 
 
-# ── 90-93: a measurement round its bound round plan completed (no commit) ──
-CONF="$TMP/rotation.conf"
-REAL_SHA=$(g rev-parse --short HEAD); mk_stamps
-MB="$REPO/.claude/bundles/main/m1"; mkdir -p "$MB"
-printf '# r1 of m1\n\n## step s1\n- accept: `cat x`\n- expect: 1\n' > "$MB/r1.plan.md"
-MSHA=$(shasum -a 256 "$MB/r1.plan.md" | cut -d' ' -f1)
-cp "$MB/r1.plan.md" "$MB/r1.plan.${MSHA:0:8}.md"; chmod 444 "$MB/r1.plan.${MSHA:0:8}.md"
-mk_measured() {  # mk_measured <step.done evidence>
-  local now; now=$(date +%s)
-  {
-    printf '{"id":"%s-aaaa0001","ts":%d,"kind":"rplan.accept","rotationId":"r-prev","rplan":{"bundle":"m1","n":1,"stage":"final","sha256":"%s","file":".claude/bundles/main/m1/r1.plan.%s.md"}}\n' "$((now-1100))" "$((now-1100))" "$MSHA" "${MSHA:0:8}"
-    printf '{"id":"%s-aaaa0002","ts":%d,"kind":"rplan.start","rotationId":"r-x","rplan":{"bundle":"m1","n":1,"version":"%s","sha256":"%s"}}\n' "$((now-1000))" "$((now-1000))" "${MSHA:0:8}" "$MSHA"
-    printf '{"id":"%s-aaaa0003","ts":%d,"kind":"step.add","rotationId":"r-x","step":{"id":"s1","text":"measure"}}\n' "$((now-900))" "$((now-900))"
-    printf '{"id":"%s-aaaa0004","ts":%d,"kind":"step.done","rotationId":"r-x","step":{"id":"s1","evidence":"%s"}}\n' "$((now-800))" "$((now-800))" "$1"
-  } > "$TMP/events.jsonl"
-  MDONE="$((now-800))-aaaa0004"
-}
-mk_log "$TMP/rot.jsonl" 1200 0
-mk_measured "reading 1 (log /tmp/m.log)"
-mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
-run_case "90 measurement round complete, 0 commits, 20 min: TRIG-1 passes" 0 'TRIG-1 PASS commits=0; measurement round: r1 of m1'
-run_case "90b …TRIG-2 does not apply its floor" 0 'TRIG-2 PASS .*the floor is not applied'
-run_case "90c …closed: names the step.done event" 0 "TRIG-3 PASS axis=A closed=$MDONE"
-chmod u+w "$MB/r1.plan.${MSHA:0:8}.md"; echo "- tampered" >> "$MB/r1.plan.${MSHA:0:8}.md"
-run_case "91 the frozen copy no longer has the accepted sha256: TRIG-1 enforces" 1 'TRIG-1 FAIL commits=0'
-cp "$MB/r1.plan.md" "$MB/r1.plan.${MSHA:0:8}.md"
-mk_measured "$(g rev-parse --short HEAD)"
-run_case "92 a done step with no reading (only a sha): not complete" 1 'TRIG-1 FAIL commits=0'
-mk_measured "ok"
-run_case "94 a done step whose evidence has no number (ok): not complete" 1 'TRIG-1 FAIL commits=0'
-mk_measured "commit 105c312"
-run_case "94b a number only inside a sha: not complete" 1 'TRIG-1 FAIL commits=0'
-mk_measured "reading 1 (log /tmp/m.log)"
-sed -i.bak 's/"kind":"step.done","rotationId":"r-x","step":{"id":"s1","evidence":"reading 1 (log \/tmp\/m.log)"}/"kind":"step.drop","rotationId":"r-x","step":{"id":"s1","reason":"not needed"}/' "$TMP/events.jsonl"
-run_case "95 every step dropped: not complete (N1)" 1 'TRIG-1 FAIL commits=0'
-mk_measured "reading 1 (log /tmp/m.log)"
-printf '# r1 of m1\n\n## step s1\n- accept: `cat x`\n- expect: 1\n\n## step s2\n- accept: `cat y`\n- expect: 2\n' > "$MB/r1.plan.v2.md"
-MSHA2=$(shasum -a 256 "$MB/r1.plan.v2.md" | cut -d' ' -f1)
-printf '{"id":"%s-aaaa0005","ts":%d,"kind":"rplan.accept","rotationId":"r-x","rplan":{"bundle":"m1","n":1,"stage":"final","sha256":"%s","file":".claude/bundles/main/m1/r1.plan.v2.md"}}\n' "$(date +%s)" "$(( $(date +%s) - 700 ))" "$MSHA2" >> "$TMP/events.jsonl"
-run_case "96 the plan accepted again after the start, no new start: not complete (S-2)" 1 'TRIG-1 FAIL commits=0'
-: > "$TMP/events.jsonl"
-run_case "93 no bound round plan, 0 commits: TRIG-1 fails as before" 1 'TRIG-1 FAIL commits=0'
-run_case "93b …and TRIG-3 cannot verify closed:" 1 'TRIG-3 FAIL .*rev-list .* returned nothing'
-rm -rf "${REPO:?}/.claude/bundles"
+. "$SCRIPT_DIR/fixtures/trig_gate_measurement_cases.sh"
 
 # ── TRIG-12: Agent-Origin on the base branch's unpushed commits ─────────
 # t12 <name> <wanted TRIG-12 line> <red 0|1> [gate args]: red = TRIG-12 is in the TRIG-FAILED summary

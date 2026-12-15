@@ -23,5 +23,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-python3 "$SCRIPT_DIR/arbiter_lib.py" "$EVENTS_LOG" "$(autorun_current_rotation_id)" \
+rid=$(autorun_current_rotation_id)
+[ -z "${ROTATION_ARBITER_EXPECTED_ROUND:-}" ] || [ "$rid" = "$ROTATION_ARBITER_EXPECTED_ROUND" ] || exit 0
+python3 "$SCRIPT_DIR/arbiter_lib.py" "$EVENTS_LOG" "$rid" \
   "${ROTATION_LANE:-${ROTATION_LANE_NAME:-}}" "$PROJECT_DIR" "$SCRIPT_DIR/.." "$STATE_DIR" "$SCRIPT_DIR/event.sh" "$@"
