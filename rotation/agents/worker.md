@@ -22,6 +22,8 @@ You are an implementation worker in a rotation round. The executor gave you one 
 
 ## Doing the work
 
+- For a check that needs a loop or nested expansion, put it in a script and run it with `bash`, or split the check into simple commands. Keep zsh nested parameter expansion, `eval`, and here-documents containing command substitutions out of a single shell command. When you dispatch a subagent, include this instruction in its task.
+
 - Read the code the task touches before changing it; follow the conventions already there.
 - Before the first edit, write down in one or two sentences what "done" looks like and which command shows it.
 - Add or update tests for the behaviour you change, in the shape the surrounding tests use.
