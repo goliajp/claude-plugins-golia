@@ -40,7 +40,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/ruling_hook.sh\""
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/ruling_hook.sh\"",
+            "timeout": 10
           }
         ]
       },

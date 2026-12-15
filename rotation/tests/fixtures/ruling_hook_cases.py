@@ -9,13 +9,20 @@ import sys
 bin_dir = Path(sys.argv[1]).resolve()
 rules = json.loads((bin_dir.parent / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
 hooks = [hook for rule in rules if rule["matcher"] == "Bash" for hook in rule["hooks"]]
-assert len(hooks) == 1 and "if" not in hooks[0]
+assert len(hooks) == 1 and "if" not in hooks[0] and hooks[0]["timeout"] == 10
 invocation = hooks[0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(bin_dir.parent))
 ruling = "hardev step rule s1 abandon --reason x"
 refused = (
     ruling,
     "bash .claude/rotation/step.sh rule s1 abandon --reason x",
     "bash .claude/rotation/event.sh step.ruling step.id=s1",
+    'hardev st""ep rule s1 abandon --reason x',
+    'hardev event add step.rul""ing step.id=s1',
+    'hardev event add "step".ruling step.id=s1',
+    r"hardev step r\ule s1 abandon --reason x",
+    r"hardev step $'\x72ule' s1 abandon --reason x",
+    r"hardev step $'\162ule' s1 abandon --reason x",
+    "bash bin/Step.sh rule s1 abandon --reason x",
     "hardev event add step.ruling step.id=s1",
     "hardev --project . step rule held abandon --reason x",
     "hardev step -- rule held abandon --reason x",
@@ -66,9 +73,23 @@ allowed = (
     "jq '.[] | select(.kind == \"step.ruling\")' events.json",
     "less -N step.ruling",
     "rg 'step.ruling' docs\ncat notes.txt",
+    "cd docs && rg -n 'step.ruling' ./*.md 2>/dev/null | head -n 2",
+    "rg -- 'step.ruling' *.md 2> /dev/null",
+    "grep -n 'step.ruling' *.md 2>/dev/null",
+    'hardev step note s1 "lint rule fixed"',
+    'hardev --project . step --lane main add s1 "review rule"',
+    'hardev step start s1 --branch rule',
+    'hardev step -- done s1 "rule checked"',
+    'cd docs && hardev step note s1 "step.ruling explained"',
     "hardev step note s1 progress",
 )
-for command, denied in [(c, True) for c in refused] + [(c, False) for c in allowed]:
+indirect_limits = (
+    "R=rule; hardev step $R s1 abandon --reason x",
+    "echo rule s1 abandon --reason x | xargs hardev step",
+    'set -- rule s1 abandon --reason x; hardev step "$@"',
+    'read -r R; hardev step "$R" s1 abandon --reason x',
+)
+for command, denied in [(c, True) for c in refused] + [(c, False) for c in (*allowed, *indirect_limits)]:
     for agent in ("child", None):
         payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
                    "tool_input": {"command": command}, "session_id": "s1"}
@@ -81,4 +102,7 @@ for command, denied in [(c, True) for c in refused] + [(c, False) for c in allow
             assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny", command
         else:
             assert not result.stdout, (command, result.stdout)
-print(f"ruling hook: {len(refused)} denied and {len(allowed)} allowed for subagents, all allowed for managers")
+for raw in ("{", "[]", '{"tool_input":null}', '{"tool_input":{"command":1}}'):
+    result = subprocess.run(["bash", "-c", invocation], input=raw, capture_output=True, text=True)
+    assert result.returncode == 1 and not result.stdout, (raw, result)
+print(f"ruling hook: {len(refused)} denied and {len(allowed)} allowed for subagents; {len(indirect_limits)} indirect limits; all allowed for managers")
