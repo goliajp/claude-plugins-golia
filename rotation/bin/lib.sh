@@ -1,4 +1,5 @@
 # rotation kernel — common bash helpers.
+# CARVE-OUT: shared shell library for the rotation kernel
 #
 # Source me, don't run me:
 #   . "$(dirname "$0")/lib.sh"
@@ -228,13 +229,11 @@ autorun_git_head() {
 
 # Returns mtime-age in seconds, or empty string if file missing.
 autorun_file_age_sec() {
-  local f=$1
-  if [ ! -f "$f" ]; then
-    echo ""
-    return
-  fi
-  local mtime now
-  mtime=$(stat -f %m "$f" 2>/dev/null) || { echo ""; return; }
+  local f=$1 mtime now
+  [ -f "$f" ] || { echo ""; return; }
+  mtime=$(python3 -c 'import os, sys; print(os.lstat(sys.argv[1]).st_mtime_ns // 1_000_000_000)' "$f" 2>/dev/null) || {
+    echo ""; return
+  }
   now=$(date +%s)
   echo $(( now - mtime ))
 }
