@@ -91,11 +91,14 @@ need() {
 arbiter() { bash "$SCRIPT_DIR/arbiter.sh" --step "$ID" 2>&1 || true; }
 # `<file>[#<section id>]` → plan.* key=value pairs: path, section, version, scope
 plan_kv() {
-  local file=${1%%#*} sec=$ID out
+  local file=${1%%#*} suffix=${1#"${1%%#*}"} sec=$ID dir out
   case "$1" in *'#'*) sec=${1#*#} ;; esac
+  case "$file" in /*) ;; *) file="$PROJECT_DIR/$file" ;; esac
   [ -f "$file" ] || { echo "step.sh: plan file '$file' not found" >&2; exit 2; }
+  dir=$(cd "$(dirname "$file")" && pwd -P) || exit 2
+  file="$dir/${file##*/}"
   out=$(python3 "$SCRIPT_DIR/step_lib.py" planver "$file" "$sec") || exit 2
-  printf '%s\n' "step.plan=$1" "step.planVersion=${out%% *}" "step.planScope=${out#* }"
+  printf '%s\n' "step.plan=$file$suffix" "step.planVersion=${out%% *}" "step.planScope=${out#* }"
 }
 # the branch, worktree and base of a try: given, else the working directory's when it is a linked worktree
 where_kv() {
@@ -139,6 +142,12 @@ case "$CMD" in
     fi
     # a round bound to round plans (rplan.start) plans every step from one of them: a step with no plan file, or a
     # plan file outside the bound bundles' directories, could not be counted to any bundle
+    if [ -n "$PLAN" ]; then
+      pk=$(plan_kv "$PLAN") || exit 2
+      while IFS= read -r l; do KV+=("$l"); done <<<"$pk"
+      PLAN=${pk%%$'\n'*}
+      PLAN=${PLAN#step.plan=}
+    fi
     BOUND=$(view bound)
     if [ -n "$BOUND" ]; then
       [ -n "$PLAN" ] || { echo "step.sh: this round is bound to $(echo $BOUND | tr ' ' ','): add needs --plan <its r<n>.plan file>[#<section>]" >&2; exit 2; }
@@ -146,7 +155,6 @@ case "$CMD" in
       while IFS= read -r b; do case "/${PLAN%%#*}" in */"$b"/*) inside=1 ;; esac; done <<<"$BOUND"
       [ "$inside" = 1 ] || { echo "step.sh: --plan $PLAN is not under a bundle this round is bound to ($(echo $BOUND | tr ' ' ','))" >&2; exit 2; }
     fi
-    if [ -n "$PLAN" ]; then pk=$(plan_kv "$PLAN") || exit 2; while IFS= read -r l; do KV+=("$l"); done <<<"$pk"; fi
     [ -z "$BY" ] || KV+=("step.classifiedBy=$BY")
     if [ "${#CLAIMS[@]}" -gt 0 ]; then
       KV+=("step.claim=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${CLAIMS[@]}")")
@@ -203,7 +211,7 @@ case "$CMD" in
     pk=$(plan_kv "$PLAN") || exit 2
     to=$(printf '%s\n' "$pk" | sed -n 's/^step.planVersion=//p')
     [ "$to" != "$PLANVER" ] || { echo "step.sh: step '$ID' is already at plan version $to" >&2; exit 2; }
-    rec step.replan "step.id=$ID" "step.from=${PLANVER:-}" "step.to=$to" "step.plan=$PLAN" ;;
+    rec step.replan "step.id=$ID" "step.from=${PLANVER:-}" "step.to=$to" "${pk%%$'\n'*}" ;;
   drop)
     [ -n "$TEXT" ] || { echo "step.sh: drop needs the reason" >&2; exit 2; }
     need planned started

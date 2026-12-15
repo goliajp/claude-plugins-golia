@@ -13,7 +13,7 @@
 #   observe (default)  record only
 #   enforce            also refuse general-purpose, and a model or effort that differs from the expectation; the
 #                      refusal lists the types to dispatch instead
-#   off                skip ordinary dispatches; record and refuse worker-sonnet
+#   off                skip ordinary dispatches; refuse worker-sonnet and record it only if it belongs to the round
 #
 # The lane: the one whose events register the caller's agent_id, else the lane of the payload's cwd, else the
 # first lane. A refusal is the permissionDecision on stdout. Ordinary calls keep exit 0 after lane handoff. A failure of the hook itself (no

@@ -25,32 +25,21 @@ def product_retry(suggestion):
     return action in ("retry-same", "escalate", "debug", "replan")
 
 
-def plan_path(path):
-    """A frozen round plan and its editable source share a path identity."""
+def plan_identity(path):
+    """The lane, bundle and round plan number identify both editable and frozen copies."""
     if not isinstance(path, str) or not path:
         return None
-    file_path = os.path.abspath(path.partition("#")[0])
-    return re.sub(r"(/r[0-9]+\.plan)\.[0-9a-f]{8}\.md$", r"\1.md", file_path)
+    file_path = os.path.normpath(path.partition("#")[0])
+    match = re.search(r"(?:^|/)([a-z0-9-]+)/([a-z0-9][a-z0-9._-]*)/r([0-9]+)\.plan(?:\.[0-9a-f]{8})?\.md$",
+                      file_path)
+    return match.groups() if match else None
 
 
-def related_steps(events, rid, step, current):
-    paths = {}
-    for e in events:
-        if e.get("kind") in ("rplan.accept", "rplan.start"):
-            plan = e.get("rplan") or {}
-            if plan.get("bundle") and isinstance(plan.get("n"), int) and (path := plan_path(plan.get("file"))):
-                paths[path] = (plan["bundle"], plan["n"])
-
-    def identity(plan):
-        path = plan_path(plan.get("plan"))
-        return paths.get(path, path)
-
-    current_id = identity(current)
+def related_steps(events, rid, step, current, current_id):
     related = {rid: current}
-    if current_id is not None:
-        history = (e for e in events if isinstance(e.get("step"), dict) and e["step"].get("id") == step)
-        related.update((round_id, plan) for (round_id, _), plan in steps(history).items()
-                       if round_id != rid and identity(plan) == current_id)
+    history = (e for e in events if isinstance(e.get("step"), dict) and e["step"].get("id") == step)
+    related.update((round_id, plan) for (round_id, _), plan in steps(history).items()
+                   if round_id != rid and plan_identity(plan.get("plan")) == current_id)
     return related
 
 
@@ -96,8 +85,10 @@ def sonnet_hold(events, rid, step, attempt, mode, subagent_type):
         plan = steps(events, rid).get((rid, step)) if rid and step else None
         if not plan or plan["class"] not in ("general", "mech"):
             why = "worker-sonnet requires a step recorded as general or mech in this round"
+        elif not (plan_id := plan_identity(plan.get("plan"))):
+            why = "worker-sonnet requires a step with a known plan"
         else:
-            related = related_steps(events, rid, step, plan)
+            related = related_steps(events, rid, step, plan, plan_id)
             if review_failed(events, step, related):
                 why = f"step {step} failed review: retry it through the Opus worker route when dispatch holds clear"
             elif product_failed(events, step, related):
