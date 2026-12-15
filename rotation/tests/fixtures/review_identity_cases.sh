@@ -91,6 +91,13 @@ event review.result review.step=s3 review.try=int:1 review.reviewer=scope-id rev
 eq 'a contradictory advisory verdict is refused' "$?" 2
 eq 'an unscoped verdict leaves result, redesign and arbiter counts unchanged' "$(num review.result):$(num step.redesign):$(num arbiter.suggest)" "$before"
 eq 'an unscoped verdict does not enter the normal completed denominator' "$(completed_reviews)" "$completed_before"
+event review.unlinked reviewUnlinked.verdict=pass reviewUnlinked.dispatch=scope-free >/dev/null 2>&1
+eq 'a caller cannot write a forged advisory receipt directly' "$?" 2
+event review.rejected reviewRejection.reason=forged >/dev/null 2>&1
+eq 'a caller cannot write a forged rejection directly' "$?" 2
+event agent.start kind=review.unlinked agent.name=untracked reviewUnlinked.verdict=pass >/dev/null 2>&1
+eq 'a caller cannot override the event kind to forge a receipt' "$?" 2
+eq 'only the authorized advisory receipt is present' "$(num review.unlinked)" 1
 claude_dispatch drift-model rotation:reviewer s-drift
 claude_stop drift-model drift-id rotation:reviewer '[]' claude-sonnet-5-5
 claude_dispatch late-done rotation:reviewer s-late

@@ -64,6 +64,7 @@ if [ -z "$ROTATION_LANE" ]; then
 fi
 KIND=$1
 shift
+case "$KIND" in review.rejected|review.unlinked) echo "event.sh: $KIND is recorded by review submission" >&2; exit 2 ;; esac
 
 # a wait on a window is checked against every lane's log (a lane waits on a window another lane opened)
 [ "$KIND" != executor.waiting ] || export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
@@ -85,8 +86,8 @@ doc = {}
 for arg in args:
     if '=' not in arg:
         fail(f"expected key=value, got '{arg}'")
-    if arg.startswith('reviewHookRound='):
-        fail('reviewHookRound is reserved for the reviewer lifecycle hook')
+    if arg.startswith(('kind=', 'reviewHookRound=')):
+        fail(f"{arg.split('=', 1)[0]} is reserved for the event writer")
     key, v = arg.split('=', 1)
     if v.startswith('int:'):
         try:
