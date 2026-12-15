@@ -37,9 +37,11 @@ def plan_identity(path):
 
 def related_steps(events, rid, step, current, current_id):
     related = {rid: current}
-    history = (e for e in events if isinstance(e.get("step"), dict) and e["step"].get("id") == step)
+    history = [e for e in events if isinstance(e.get("step"), dict) and e["step"].get("id") == step]
+    matching_rounds = {e.get("rotationId") for e in history if e["kind"] in ("step.add", "step.replan")
+                       and plan_identity(e["step"].get("plan")) == current_id}
     related.update((round_id, plan) for (round_id, _), plan in steps(history).items()
-                   if round_id != rid and plan_identity(plan.get("plan")) == current_id)
+                   if round_id != rid and round_id in matching_rounds)
     return related
 
 

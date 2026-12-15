@@ -8,13 +8,14 @@
 # `next` names the one thing to do now. The executor that resumes reads `list` and continues at `next`;
 # nothing recorded as done is done again.
 #
-#   step.sh add <id> [--class mech|general|hard] [--plan <file>[#<section id>]] [--claim <glob>]... [--by <who>] <text...>
+#   step.sh add <id> [--class mech|general|hard] [--plan .claude/bundles/main/parser/r1.plan.md#s3] [--claim <glob>]... [--by <who>] <text...>
 #                                     plan a step (appended in order; an id is planned once per round). The class
 #                                     bounds the step (classes.tsv); without one the step is recorded with class null
 #                                     and a warning, or refused under ROTATION_STEP_CLASS=require. The plan version is
 #                                     the sha256 (8 hex) of the file's `## step <id>` section (planScope=section), else
 #                                     of the whole file (planScope=file). In a round that an rplan.start bound to round
 #                                     plans, --plan is required and must lie under one of the bound bundles
+#                                     relative --plan paths are resolved from the project root and stored as normalized absolute paths
 #   step.sh start <id> [--branch B --worktree W] [--tier T]
 #                                     try 1 begins: records the base commit (the branch's head, else HEAD) and the
 #                                     branch and worktree (taken from the working directory when it is a linked
@@ -28,8 +29,8 @@
 #                                     against the class (step.misclassified)
 #   step.sh fail <id> <evidence...> [--final]
 #                                     this try did not work; --final closes the step as failed
-#   step.sh replan <id> --plan <file>[#<section id>]
-#                                     the step continues under a new plan version (step.replan from → to)
+#   step.sh replan <id> --plan .claude/bundles/main/parser/r2.plan.md#s3
+#                                     the step continues under a new plan version (step.replan from → to), using the same path rules as add
 #   step.sh drop <id> <reason...>     will not be done this round; the reason goes to the handoff
 #   step.sh list [--json | --all]     the round's steps in order: [x] done, [>] started, [-] dropped, [!] failed,
 #                                     [ ] planned; --all lists open steps of earlier rounds first
@@ -152,7 +153,12 @@ case "$CMD" in
     if [ -n "$BOUND" ]; then
       [ -n "$PLAN" ] || { echo "step.sh: this round is bound to $(echo $BOUND | tr ' ' ','): add needs --plan <its r<n>.plan file>[#<section>]" >&2; exit 2; }
       inside=0
-      while IFS= read -r b; do case "/${PLAN%%#*}" in */"$b"/*) inside=1 ;; esac; done <<<"$BOUND"
+      bundle_root=$(cd "$CLAUDE_DIR/bundles" 2>/dev/null && pwd -P)
+      file=${PLAN%%#*}
+      if [ -n "$bundle_root" ] && [[ "$file" == "$bundle_root/"* ]]; then
+        within=${file#"$bundle_root/"}
+        while IFS= read -r b; do case "${within#*/}" in "$b"/*) inside=1 ;; esac; done <<<"$BOUND"
+      fi
       [ "$inside" = 1 ] || { echo "step.sh: --plan $PLAN is not under a bundle this round is bound to ($(echo $BOUND | tr ' ' ','))" >&2; exit 2; }
     fi
     [ -z "$BY" ] || KV+=("step.classifiedBy=$BY")

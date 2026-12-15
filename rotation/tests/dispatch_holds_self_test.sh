@@ -213,15 +213,23 @@ fresh earlier_review
 printf 'r-prev\n' > "$STATE/rotation.current"
 HENV_CWD="$REPO/subdir" henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN#s1" implement >/dev/null || exit 1
 henv bash "$KBIN/step.sh" add s2 --class general implement >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s3 --class general --plan "$PLAN" implement >/dev/null || exit 1
 review s1 1 fail || exit 1
 review s2 1 fail || exit 1
+review s3 1 fail || exit 1
+henv bash "$KBIN/step.sh" replan s3 --plan "$PLAN_DIR/r2.plan.md" >/dev/null || exit 1
 printf '# Revised plan one\n' > "$REPO/$PLAN"
 printf 'r-cur\n' > "$STATE/rotation.current"
 henv bash "$KBIN/step.sh" add s1 --class general --plan "$REPO/$PLAN#s1" implement >/dev/null || exit 1
 henv bash "$KBIN/step.sh" add s2 --class general --plan "$PLAN" implement >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s3 --class general --plan "$PLAN" implement >/dev/null || exit 1
 expect_eq "relative and absolute plan inputs record the same path" "$(grep -Fc "\"plan\":\"$REPO/$PLAN#s1\"" "$STATE/events.jsonl")" 2
 expect_has "a prior review of the same plan blocks Sonnet from a different cwd" "$(reason "$(HENV_CWD="$REPO/subdir" pre ts-earlier rotation:worker-sonnet 's1#1 retry')")" 'retry it through the Opus worker route'
 expect_eq "a historical review without a plan does not block a known plan" "$(pre ts-old-no-plan rotation:worker-sonnet 's2#1 implement')" ""
+expect_has "a historical failure follows the original plan after that round replans" "$(reason "$(pre ts-return-plan rotation:worker-sonnet 's3#1 retry')")" 'retry it through the Opus worker route'
+review s2 2 fail || exit 1
+henv bash "$KBIN/step.sh" replan s2 --plan "$PLAN_DIR/r2.plan.md" >/dev/null || exit 1
+expect_has "a current-round failure still applies after a replan" "$(reason "$(pre ts-current-replan rotation:worker-sonnet 's2#1 retry')")" 'retry it through the Opus worker route'
 HENV_CWD="$REPO/subdir" henv bash "$KBIN/step.sh" replan s1 --plan "$PLAN_DIR/r2.plan.md#s1" >/dev/null || exit 1
 expect_has "replan records a project-relative input as an absolute path" "$(grep -F '"kind":"step.replan"' "$STATE/events.jsonl")" '"plan":".*/bundles/main/bundle-a/r2\.plan\.md#s1"'
 expect_eq "another plan number in the same bundle can reuse an id after a review failure" "$(pre ts-other-review rotation:worker-sonnet 's1#1 implement')" ""

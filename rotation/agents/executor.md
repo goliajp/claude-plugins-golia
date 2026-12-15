@@ -36,7 +36,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 |---|---|---|
 | `worker` | ordinary and hard implementation | worker |
 | `worker-mech` | mechanical changes: renames, formatting, per-list edits, tests of an existing shape | worker |
-| `worker-sonnet` | first attempt of a general or mech step registered in the current round, with a known plan, in enforce mode. The same step in the same plan must have no failed review, product failure, or non-pass suggestion for a non-environment reason in this or any earlier round | worker |
+| `worker-sonnet` | first attempt of a general or mech step registered in the current round, with a known plan, in enforce mode. A failed review, product failure, or non-pass suggestion for a non-environment reason blocks Sonnet. In the current round the check matches the step id across plan changes. In earlier rounds it matches the same step id and a plan the step used in that round | worker |
 | `collector` | wrapping up remote jobs that have ended: collecting their results, the close segments' wrap-up, copying evidence, removing worktrees and remote copies | worker |
 | `debug` | a step that has failed twice: reproduction and root cause | worker |
 | `reviewer` | the diff of one commit or change | reviewer |
