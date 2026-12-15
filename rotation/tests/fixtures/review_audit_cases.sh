@@ -26,6 +26,7 @@ ROTATION_AGENT_STATUS=abandoned agent_log abandoned-real end same-name reviewer 
 claude_dispatch same-name-audit rotation:reviewer s-name
 agent_log same-name-other start same-name reviewer opus
 ROTATION_AGENT_STATUS=abandoned agent_log abandoned-real end same-name reviewer opus
+ROTATION_AGENT_STATUS=abandoned agent_log '' end same-name reviewer opus
 claude_stop abandoned-audit abandoned-real rotation:reviewer
 claude_stop same-name-audit same-name-other rotation:reviewer
 claude_dispatch name-only-audit rotation:reviewer s-name-only
@@ -43,15 +44,15 @@ report = Reviews(events, "r-audit").report()
 rows = {row["dispatch"]: row for row in report["dispatches"]}
 ends = [row["agent"] for row in events if row["kind"] == "agent.end"]
 assert [(row.get("id"), row["status"]) for row in ends] == [
-    ("abandoned-real", "abandoned"), ("abandoned-real", "abandoned"), ("same-name-other", "ok"),
+    ("abandoned-real", "abandoned"), ("abandoned-real", "abandoned"), (None, "abandoned"),
     (None, "abandoned"), ("name-reuse-real", "ok")], ends
 assert rows["abandoned-audit"]["state"] == "abandoned" and rows["abandoned-audit"]["status"] == "pending", report
-assert rows["same-name-audit"]["state"] == "completed" and rows["same-name-audit"]["status"] == "missing", report
+assert rows["same-name-audit"]["state"] == "abandoned" and rows["same-name-audit"]["status"] == "pending", report
 assert rows["name-only-audit"]["state"] == "abandoned" and rows["name-only-audit"]["status"] == "pending", report
 assert rows["name-reuse-audit"]["state"] == "completed" and rows["name-reuse-audit"]["status"] == "missing", report
-assert report["completed"] == 2
+assert report["completed"] == 1
 PYTEST
-eq 'agent_log abandonment survives real Claude stop and does not end a same-name review' "$?" 0
+eq 'name-only abandonment belongs to the sole live same-name registration' "$?" 0
 
 for kind in agent.dispatch agent.verified agent.deviation agent.unverified agent.stop permit.use; do
   out=$(event "$kind" dispatch.id=fake-dispatch dispatch.decision=allow dispatch.type=reviewer dispatch.step=s-forged \
@@ -94,7 +95,13 @@ verdict review.result review s-abnormal abnormal-id linked-abnormal pass >/dev/n
 claude_dispatch missing-abnormal rotation:reviewer s-missing
 claude_stop missing-abnormal missing-id rotation:reviewer '[]' claude-sonnet-5-5
 # A manager who already ended gives trigger.sh its real no-stop evidence.
+run bash "$BIN/step.sh" add s-no-stop --class general test >/dev/null || exit 1
+run bash "$BIN/step.sh" start s-no-stop >/dev/null || exit 1
 claude_dispatch missing-stop rotation:reviewer s-no-stop
+start missing-stop-claim missing-stop claude reviewer s-no-stop
+out=$(verdict review.result review s-no-stop missing-stop-claim missing-stop fail 2>&1) || exit 1
+! grep -q '^ARBITER ' <<<"$out"
+eq 'the no-stop candidate verdict stays pending before reaping' "$?" 0
 claude_dispatch past-stop rotation:reviewer s-past-stop
 run bash "$BIN/manager_log.sh" stop >/dev/null || exit 1
 # Give the reaper a session ancestor in this isolated repository.
@@ -103,6 +110,8 @@ out=$(run "$TMP/claude" "$BIN/trigger.sh" hook 2>&1)
 rc=$?
 eq 'actual trigger closes the origin and writes no-stop checks' "$rc" 0
 [ "$rc" -eq 0 ] || printf '%s\n' "$out"
+! grep -q '^ARBITER ' <<<"$out"
+eq 'the synthetic no-stop check does not arbitrate the pending fail' "$?" 0
 next=$(awk '/^rotation / {print $2; exit}' <<<"$out")
 [ -n "$next" ] || exit 1
 run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
@@ -123,6 +132,8 @@ assert rows["missing-abnormal"]["abnormal"] and rows["missing-abnormal"]["status
 no_stop = rows["missing-stop"]
 assert no_stop["state"] == "unresolved" and no_stop["abnormal"] and no_stop["status"] == "pending"
 assert no_stop["checks"][0]["reason"] == "no stop matched"
+assert no_stop["results"][0]["authority"] == "pending"
+assert not any(row["kind"] == "arbiter.suggest" and row["arbiter"]["step"] == "s-no-stop" for row in events)
 current = json.load(open(sys.argv[2]))["results"]["reviewEvidence"]
 assert current["completed"] == current["properlyLinked"] == current["tracked"] == 0
 late = [row for row in current["rejected"] if row.get("dispatch") == "past-stop"]

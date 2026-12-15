@@ -48,12 +48,11 @@
 # to, and the event would land in the wrong lane's chain. The lane's shim sets ROTATION_LANE.
 #
 # exit: 0 recorded · 2 usage, a required key missing, or a lane's tree without ROTATION_LANE
-
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 . "$SCRIPT_DIR/lane_lib.sh"
-
+. "$SCRIPT_DIR/review_effects.sh"
 [ "$#" -ge 1 ] || { echo "usage: event.sh <kind> [key=value ...]" >&2; exit 2; }
 if [ -z "$ROTATION_LANE" ]; then
   in_lane=$(autorun_lane_of_cwd)
@@ -65,7 +64,6 @@ fi
 KIND=$1
 shift
 case "$KIND" in review.rejected|review.unlinked) echo "event.sh: $KIND is recorded by review submission" >&2; exit 2 ;; esac
-
 # a wait on a window is checked against every lane's log (a lane waits on a window another lane opened)
 [ "$KIND" != executor.waiting ] || export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
 case "$KIND" in
@@ -276,7 +274,7 @@ done <<EOF
 $pairs
 EOF
 rec_rc=0
-autorun_record_event "$KIND" ${args[@]+"${args[@]}"} || rec_rc=$?
+autorun_record_with_review_receipt "$KIND" ${args[@]+"${args[@]}"} || rec_rc=$?
 if [ "$rec_rc" -eq 3 ]; then
   autorun_after_write
   exit 2
@@ -298,4 +296,5 @@ if [ "$rec_rc" -ne 0 ]; then
   exit 2
 fi
 echo "event: $KIND → $EVENTS_LOG"
-. "$SCRIPT_DIR/review_effects.sh"
+autorun_arbitrate_review
+[ "$KIND" != debug.result ] || autorun_arbitrate_debug_result ${args[@]+"${args[@]}"}

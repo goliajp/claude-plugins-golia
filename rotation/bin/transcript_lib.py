@@ -247,19 +247,3 @@ def tool_use_id(path):
         return json.load(open(meta)).get("toolUseId") if meta else None
     except (OSError, ValueError):
         return None
-
-
-def own_tool_use_id(payload):
-    """the id of the Agent call that started the calling subagent, from its transcript's .meta.json: the payload's
-    transcript_path is the subagent's own transcript, or the session's, beside a <session>/subagents/ directory"""
-    aid, tp = payload.get("agent_id"), payload.get("transcript_path")
-    if not aid or not isinstance(tp, str) or not tp.endswith(".jsonl"):
-        return None
-    for meta in (os.path.join(os.path.dirname(tp), f"agent-{aid}.meta.json"),
-                 os.path.join(tp[:-len(".jsonl")], "subagents", f"agent-{aid}.meta.json")):
-        try:
-            with open(meta, encoding="utf-8") as f:
-                return json.load(f).get("toolUseId")
-        except (OSError, ValueError):
-            continue
-    return None

@@ -72,7 +72,9 @@ use an independently dispatched reviewer; a new display name or generation strin
 A second result for the same dispatch is refused and logged with its reason. Separate reviewers on one try each
 have their own dispatch and result. An early Claude result is recorded as pending until the real SubagentStop
 check confirms the same identity and dispatch. Before that check, it cannot affect the arbiter or redesign,
-including a passing design review. A conflicting declaration remains in the report. If one real identity is
+including a passing design review. The first effective implementation result automatically calls the arbiter
+after the event is written, for the result's step and try while that try is current and the round is open.
+A conflicting declaration remains in the report. If one real identity is
 confirmed, that reviewer can still record its own verdict. Conflicting authoritative identities prevent a verdict
 from taking effect. The close report distinguishes linked results, completed reviewers missing a
 result, conflicts, paused, abandoned or unresolved dispatches, and legacy records without a dispatch link. These
@@ -94,9 +96,10 @@ round. Re-filling the original round also includes the later evidence.
 
 A step whose implementation review fails twice in a round goes back to design. The second effective failure since
 the step's last effective passing design review records `step.redesign` with the two result event ids, whether the
-second failure becomes effective on submission or on its Claude check. The dispatch hook holds
-committing workers for that step until the revised design gets a passing `design.review`. Duplicate submissions do
-not count against the step. A failing design review keeps the hold; reviews of an earlier round never count.
+second failure becomes effective on submission or on its Claude check. The dispatch hook holds committing workers
+while the step has two effective failures after its last passing design review. A confirmed design pass resets the
+hold without calling the arbiter. If later identity evidence invalidates a failure, the hook recomputes the hold and
+keeps the earlier `step.redesign` event in the log. Duplicate submissions and reviews of an earlier round do not count.
 
 Record debug findings with `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
 debug.report=`.

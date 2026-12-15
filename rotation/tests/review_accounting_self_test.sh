@@ -172,6 +172,7 @@ eq 'rotation change after actual stop hook decision preserves both late receipts
 . "$HERE/fixtures/review_lane_cases.sh"
 . "$HERE/fixtures/review_audit_cases.sh"
 . "$HERE/fixtures/review_confirmation_cases.sh"
+. "$HERE/fixtures/review_arbiter_cases.sh"
 for race in hook result intent trusted; do
   run python3 "$HERE/fixtures/review_handover_race.py" "$BIN" "$TMP/handover-$race" "$race"
   eq "review handover preserves $race evidence through the real append and close entries" "$?" 0

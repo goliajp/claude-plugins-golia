@@ -28,6 +28,7 @@ if not dest:
     sys.stdout.write(encode(out))
     raise SystemExit
 rc = 0
+review_receipt = None
 fd = os.open(dest, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
 records = [out]
@@ -35,16 +36,18 @@ if origin := out.pop("reviewHookRound", None):
     sys.dont_write_bytecode = True
     from review_append import checked_hook
 
-    records = checked_hook(out, dest, origin)
+    records, rc, review_receipt = checked_hook(out, dest, origin)
 elif "ROTATION_REVIEW_ROUND" in os.environ and (out["kind"] in ("review.result", "design.review")
         or (out["kind"] in ("agent.start", "agent.end") and isinstance(out.get("agent"), dict)
             and out["agent"].get("review"))):
     sys.dont_write_bytecode = True
     from review_append import checked_records
 
-    records, rc = checked_records(out, dest, os.environ["ROTATION_REVIEW_ROUND"])
+    records, rc, review_receipt = checked_records(out, dest, os.environ["ROTATION_REVIEW_ROUND"])
 data = "".join(map(encode, records)).encode()
 while data:
     data = data[os.write(fd, data):]
 os.close(fd)
+if review_receipt is not None and os.environ.get("ROTATION_CAPTURE_REVIEW_RECEIPT") == "1":
+    print(json.dumps(review_receipt))
 sys.exit(rc)

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from dispatch_audit import CHECK_KINDS, read_events
-from dispatch_holds import REVIEW_FAILS, failed_reviews
+from dispatch_holds import REVIEW_FAILS, redesign_failures
 from review_accounting import Reviews
 from review_identity import KINDS, eligible_reviewers, fields
 from review_lifecycle import originating_round
@@ -56,8 +56,7 @@ def ancillary(record, kind, key, value, reuse_id=False):
     return row
 
 
-def check_submission(kind, doc, events, rid):
-    ledger = Reviews(events, rid)
+def check_submission(kind, doc, ledger):
     if kind == "agent.start":
         return None, ledger.registration_problem(fields(doc.get("agent")))
     if kind == "agent.end":
@@ -93,16 +92,22 @@ def check_submission(kind, doc, events, rid):
     return rejection, reason
 
 
-def records_with_redesign(record, events, rid, step):
+def review_transition(record, events, rid, step, dispatch, before):
+    after = Reviews(events + [record], rid).effective
     records = [record]
-    if step and len(failed_reviews(events, rid, step)) < REVIEW_FAILS:
-        failures = failed_reviews(events + [record], rid, step)
-        if len(failures) >= REVIEW_FAILS:
-            print(f"step {step} failed review twice this round: back to design (step.redesign); "
-                  "no worker for it until a design.review pass", file=sys.stderr)
-            records.append(ancillary(record, "step.redesign", "step",
-                                     {"id": step, "fails": REVIEW_FAILS, "reviews": failures[:REVIEW_FAILS]}))
-    return records
+    failures = redesign_failures(after, step)
+    if len(failures) >= REVIEW_FAILS > len(redesign_failures(before, step)):
+        print(f"step {step} failed review twice this round: back to design (step.redesign); "
+              "no worker for it until a design.review pass", file=sys.stderr)
+        records.append(ancillary(record, "step.redesign", "step",
+                                 {"id": step, "fails": REVIEW_FAILS, "reviews": failures[:REVIEW_FAILS]}))
+    prior_ids = {event.get("id") for event in before}
+    for event in after:
+        result = fields(event.get("review"))
+        if (event.get("kind") == "review.result" and event.get("id") not in prior_ids
+                and result.get("dispatch") == dispatch and result.get("step") == step):
+            return records, 0, (rid, step, result["try"], event["id"])
+    return records, 0, None
 
 
 def checked_hook(record, path, origin):
@@ -112,16 +117,18 @@ def checked_hook(record, path, origin):
     observed = observed_round(events, active)
     if record["kind"] == "review.rejected":
         record["reviewRejection"]["observedRound"] = observed
-        return [record]
+        return [record], 0, None
     check = fields(record.get("check"))
     if active == origin and not round_end(events, origin):
-        step = check.get("step") if record["kind"] in CHECK_KINDS else None
-        return records_with_redesign(record, events, origin, step)
+        if record["kind"] in CHECK_KINDS and check.get("step") and check.get("agentId"):
+            return review_transition(record, events, origin, check["step"], check.get("dispatch"),
+                                     Reviews(events, origin).effective)
+        return [record], 0, None
     rejected = {"class": "late-end", "requestedKind": record["kind"], "observedRound": observed,
                 "dispatch": check.get("dispatch") or fields(record.get("dispatch")).get("id"),
                 "reviewer": check.get("agentId") or fields(record.get("agent")).get("id"),
                 "reason": "reviewer hook tried to append after the dispatch's rotation closed"}
-    return [ancillary(record, "review.rejected", "reviewRejection", rejected, reuse_id=True)]
+    return [ancillary(record, "review.rejected", "reviewRejection", rejected, reuse_id=True)], 0, None
 
 
 def checked_records(record, path, rid):
@@ -137,9 +144,10 @@ def checked_records(record, path, rid):
         if observed != rid:
             rejection["observedRound"] = observed
     else:
-        rejection, problem = check_submission(record["kind"], record, events, rid)
+        ledger = Reviews(events, rid)
+        rejection, problem = check_submission(record["kind"], record, ledger)
         if rejection and rejection["class"] == "unlinkable":
-            return [ancillary(record, "review.unlinked", "reviewUnlinked", rejection, reuse_id=True)], 4
+            return [ancillary(record, "review.unlinked", "reviewUnlinked", rejection, reuse_id=True)], 4, None
     if problem:
         rejection = rejection or {"requestedKind": record["kind"], "class": "conflict",
                                   "reason": problem, **evidence_fields(record)}
@@ -149,7 +157,8 @@ def checked_records(record, path, rid):
             rejection["reason"] = problem = "review dispatch belongs to a previous rotation in this lane"
             record["rotationId"] = origin
         print(f"event.sh: {problem}", file=sys.stderr)
-        return [ancillary(record, "review.rejected", "reviewRejection", rejection, reuse_id=True)], 3
-    if record["kind"] == "review.result" and record["review"].get("verdict") == "fail":
-        return records_with_redesign(record, events, rid, record["review"]["step"]), 0
-    return [record], 0
+        return [ancillary(record, "review.rejected", "reviewRejection", rejection, reuse_id=True)], 3, None
+    if record["kind"] == "review.result":
+        review = record["review"]
+        return review_transition(record, events, rid, review["step"], review["dispatch"], ledger.effective)
+    return [record], 0, None
