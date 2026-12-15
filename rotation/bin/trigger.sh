@@ -135,6 +135,10 @@ done <<UNVERIFIED
 $(python3 "$SCRIPT_DIR/dispatch_audit.py" unverified "$EVENTS_LOG" "$closing_id")
 UNVERIFIED
 
+if [ -d "$STATE_DIR/gate-run" ] && [ -f "$EVENTS_LOG" ]; then
+  python3 "$SCRIPT_DIR/gate_live.py" prune "$STATE_DIR/gate-run" "$EVENTS_LOG" "$(hostname)"
+fi
+
 rotation_id=$(autorun_new_id)
 
 # 0. the session that ends here, under the id it ran as, before the new id is written

@@ -49,7 +49,7 @@ manager verify 1=pass 2=fail|$BIN/manager_log.sh verify 1=pass 2=fail
 manager stop done|$BIN/manager_log.sh stop done
 remote run mini make k=v|$BIN/remote_run.sh mini make k=v
 run preflight -q|$BIN/adapter_run.sh preflight -q
-run gate abc|$BIN/adapter_run.sh gate abc
+run gate HEAD|$BIN/adapter_run.sh gate HEAD
 run close-segment abc seg|$BIN/adapter_run.sh close-segment abc seg
 run bench abc A|$BIN/adapter_run.sh bench abc A
 close plan p h --explain|$BIN/close_plan.sh p h --explain
