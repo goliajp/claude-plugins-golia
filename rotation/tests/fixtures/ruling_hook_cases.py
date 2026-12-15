@@ -23,6 +23,13 @@ refused = (
     r"hardev step $'\x72ule' s1 abandon --reason x",
     r"hardev step $'\162ule' s1 abandon --reason x",
     "bash bin/Step.sh rule s1 abandon --reason x",
+    'hardev step ru$""le s1 abandon --reason x',
+    "hardev step ru$()le s1 abandon --reason x",
+    "hardev step ru``le s1 abandon --reason x",
+    r"grep 'x$' f; hardev step rul\e s1 abandon --reason 'fixture'",
+    r"hardev event add step.ruli\ng step.id=s1",
+    r"hardev st\ep rule s1 abandon --reason x",
+    "hardev step r{u,}le s1 abandon --reason x",
     "hardev event add step.ruling step.id=s1",
     "hardev --project . step rule held abandon --reason x",
     "hardev step -- rule held abandon --reason x",
@@ -81,9 +88,14 @@ allowed = (
     'hardev step start s1 --branch rule',
     'hardev step -- done s1 "rule checked"',
     'cd docs && hardev step note s1 "step.ruling explained"',
+    *(f'hardev step {verb} s1 "lint rule fixed"' for verb in ("fail", "drop", "retry", "replan")),
+    *(f'bash "{bin_dir}/step.sh" {verb} s1 "rule fixed"'
+      for verb in ("note", "add", "start", "done", "fail", "drop", "retry", "replan")),
+    f'"{bin_dir}/step.sh" note s1 "rule fixed"',
     "hardev step note s1 progress",
 )
 indirect_limits = (
+    "S=step; hardev $S rule s1 abandon --reason x",
     "R=rule; hardev step $R s1 abandon --reason x",
     "echo rule s1 abandon --reason x | xargs hardev step",
     'set -- rule s1 abandon --reason x; hardev step "$@"',

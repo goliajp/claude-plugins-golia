@@ -9,7 +9,7 @@ RULING = re.compile(r"step\.ruling|step\.sh[\s\S]*?\brule\b|hardev[\s\S]*?\bstep
 ANSI_QUOTED = re.compile(r"\$'((?:\\.|[^'\\])*)'", re.S)
 ANSI_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.)", re.S)
 ANSI_CONTROL = dict(zip("abeEfnrtv", "\a\b\x1b\x1b\f\n\r\t\v"))
-QUOTE_MARKS = str.maketrans("", "", "'\"\\")
+RULING_CHARS = re.compile(r"[^a-z0-9._/\s-]")
 TOKEN = re.compile(
     r'''(?P<stderr>(?<![^\s;&|])2>[ \t]*/dev/null(?=$|[\s;&|]))|'[^']*'|"(?:[^"\\$`]|\\["\\])*"'''
     r"""|[^\s"'$`<>(){};&|\\#!~]+|(?P<join>&&|\|\||[;|\n])|[ \t]+"""
@@ -38,15 +38,33 @@ def ansi_escape(match):
     return ANSI_CONTROL.get(escape, escape)
 
 
-def ruling_text(command):
+def mentions_ruling(command):
+    if RULING.search(RULING_CHARS.sub("", command.lower())):
+        return True
     decoded = ANSI_QUOTED.sub(lambda match: ANSI_ESCAPE.sub(ansi_escape, match[1]), command)
-    return decoded.translate(QUOTE_MARKS).lower()
+    return RULING.search(RULING_CHARS.sub("", decoded.lower())) is not None
+
+
+def non_ruling_verb(verb):
+    return bool(verb) and verb.lower() != "rule"
 
 
 def ordinary_step(words):
-    if not words or words[0] != "hardev":
+    command, *rest = words
+    name = command.rsplit("/", 1)[-1].lower()
+    if name in ("bash", "sh"):
+        if rest and rest[0] == "--":
+            rest = rest[1:]
+        if not rest or rest[0].startswith("-"):
+            return False
+        command, *rest = rest
+        name = command.rsplit("/", 1)[-1].lower()
+        return name == "step.sh" and bool(rest) and non_ruling_verb(rest[0])
+    if name == "step.sh":
+        return bool(rest) and non_ruling_verb(rest[0])
+    if name != "hardev":
         return False
-    args = iter(words[1:])
+    args = iter(rest)
     verbs = []
     options = True
     for arg in args:
@@ -57,7 +75,7 @@ def ordinary_step(words):
         elif not options or (arg != "--json" and not arg.startswith(("--project=", "--lane="))):
             verbs.append(arg)
         if len(verbs) == 2:
-            return verbs[0] == "step" and verbs[1] in ("note", "add", "start", "done")
+            return verbs[0] == "step" and non_ruling_verb(verbs[1])
     return False
 
 
@@ -130,7 +148,7 @@ if __name__ == "__main__":
         sys.exit(1)
     if call.get("agent_id"):
         command = re.sub(r"\\\r?\n", "", command)
-        if RULING.search(ruling_text(command)) and not permitted(command):
+        if mentions_ruling(command) and not permitted(command):
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                               "permissionDecision": "deny",
                               "permissionDecisionReason": "step rulings belong to the manager session"}}))
