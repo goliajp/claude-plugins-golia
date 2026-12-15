@@ -22,6 +22,7 @@
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
+. "$SCRIPT_DIR/fixtures/timestamps.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "${TMP:?}"' EXIT
 REPO="$TMP/repo"
@@ -45,11 +46,6 @@ echo a > "$REPO/a.txt"; g add -A; g commit -q -m "feat: first"
 C0=$(g rev-parse --short HEAD)
 printf '{"rotationId":"r-test","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$((NOW - 5000))" "$C0" > "$ROT"
 
-ev() {
-  local ts=$((NOW - $1))
-  printf '{"at":"%s","ts":%s,"kind":"%s","rotationId":"r-test","head":"x"%s}\n' \
-    "$(date -u -r "$ts" +%Y-%m-%dT%H:%M:%SZ)" "$ts" "$2" "${3:+,$3}" >> "$EV"
-}
 agent() { printf '"agent":{"name":"%s","role":"%s","model":"m"%s}' "$1" "$2" "${3:+,$3}"; }
 run() {
   ROTATION_PROJECT_DIR="$REPO" ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/state" \
@@ -63,7 +59,7 @@ tx() {  # tx <agent id> <session> <seconds ago>: a transcript whose reply ended
   mkdir -p "$(dirname "$f")"
   printf '%s\n' '{"type":"user","message":{"content":"go"}}' \
     '{"type":"assistant","message":{"content":[{"type":"text","text":"done for now"}]}}' > "$f"
-  touch -t "$(date -r "$((NOW - $3))" +%Y%m%d%H%M.%S)" "$f"
+  set_fixture_mtime "$f" "$((NOW - $3))"
 }
 fresh() {
   rm -rf "${TMP:?}/cfg" "${TMP:?}/state"

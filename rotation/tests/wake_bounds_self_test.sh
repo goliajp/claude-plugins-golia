@@ -25,6 +25,7 @@
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
+. "$SCRIPT_DIR/fixtures/timestamps.sh"
 KDIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 TMP=$(mktemp -d)
 trap 'rm -rf "${TMP:?}"' EXIT
@@ -49,11 +50,6 @@ echo a > "$REPO/a.txt"; g add -A; g commit -q -m "feat: first"
 C0=$(g rev-parse --short HEAD)
 printf '{"rotationId":"r-test","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$((NOW - 3600))" "$C0" > "$ROT"
 
-ev() {
-  local ts=$((NOW - $1))
-  printf '{"at":"%s","ts":%s,"kind":"%s","rotationId":"r-test","head":"x"%s}\n' \
-    "$(date -u -r "$ts" +%Y-%m-%dT%H:%M:%SZ)" "$ts" "$2" "${3:+,$3}" >> "$EV"
-}
 agent() { printf '"agent":{"name":"%s","role":"%s","model":"m"%s}' "$1" "$2" "${3:+,$3}"; }
 CONF=/dev/null
 GREP_CMD=
@@ -75,7 +71,7 @@ tx() {
     agent) printf '%s\n' '{"type":"user","message":{"content":"go"}}' \
              '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu7","name":"Agent","input":{"subagent_type":"rotation:worker","prompt":"p"}}]}}' > "$f" ;;
   esac
-  touch -t "$(date -r "$((NOW - $2))" +%Y%m%d%H%M.%S)" "$f"
+  set_fixture_mtime "$f" "$((NOW - $2))"
 }
 fresh() {  # an executor (ag-ex, sess-A) whose reply ended 400 s ago, seen in its transcript
   rm -rf "${TMP:?}/cfg" "${TMP:?}/state"
