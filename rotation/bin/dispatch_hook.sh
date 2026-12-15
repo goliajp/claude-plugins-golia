@@ -24,7 +24,9 @@
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # a project on a release runs the release's copy of this hook (exec, nothing below runs here)
-input=$(cat)
+# Keep trailing newlines through command substitution and forward without adding one.
+input=$(cat && printf '.') || exit 1
+input=${input%.}
 sonnet=false
 sonnet_payload='"subagent_type"[[:space:]]*:[[:space:]]*"rotation:worker-sonnet"'
 if [[ "$input" =~ $sonnet_payload ]]; then
@@ -38,7 +40,7 @@ deny_unchecked_sonnet() {
 if "$sonnet"; then
   trap 'rc=$?; if [ "$rc" -ne 0 ]; then deny_unchecked_sonnet; exit 0; fi' EXIT
 fi
-. "$SCRIPT_DIR/hook_release.sh" <<<"$input" || exit 1
+. "$SCRIPT_DIR/hook_release.sh" < <(printf '%s' "$input") || exit 1
 _ROTATION_MAIN_TREE=1
 . "$SCRIPT_DIR/lib.sh" || exit 1
 [ -d "$PROJECT_ROTATION_DIR" ] || { deny_unchecked_sonnet; exit 0; }
