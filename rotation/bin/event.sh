@@ -271,7 +271,18 @@ while IFS= read -r line; do
 done <<EOF
 $pairs
 EOF
-autorun_record_event "$KIND" ${args[@]+"${args[@]}"}
+if ! autorun_record_event "$KIND" ${args[@]+"${args[@]}"}; then
+  case "$KIND" in
+    gate.*|remote.*)
+      if [[ ${ROTATION_GATE_RUN:-} =~ ^[0-9a-f]{32}$ ]]; then
+        live="$STATE_DIR/gate-run/$ROTATION_GATE_RUN.live"
+        python3 "$SCRIPT_DIR/gate_live.py" write-error "$live" "$KIND"
+        [ "$?" -ne 1 ] || rm -f "${live:?}"
+      fi ;;
+  esac
+  echo "event.sh: could not append $KIND to $EVENTS_LOG" >&2
+  exit 2
+fi
 echo "event: $KIND → $EVENTS_LOG"
 # a verdict on a step: the arbiter reads it now (advice only, never this script's exit code)
 case "$KIND" in

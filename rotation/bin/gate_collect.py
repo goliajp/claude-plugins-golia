@@ -253,7 +253,10 @@ def decide(events, sha, pos, token):
         raise Refuse(13, f"the job of run {token} ({r.get('log')} on {r.get('host')}) was not started through the kernel "
                          f"wrapper (remote.wrapped, remote.runLog; ROTATION_GATE_WRAP=1 in rotation.conf): its log does "
                          f"not prove the run ({CONTRACT})")
-    pending = open_jobs(mine)
+    pending, ambiguous_end = open_jobs(mine)
+    if ambiguous_end is not None:
+        raise Refuse(11, f"a remote.end of run {token} ({ambiguous_end.get('at')}, "
+                         f"log {ambiguous_end['remote'].get('log')}) matches more than one open job")
     for e in pending:
         q = obj(e, 'remote')
         if not gate_kind(q.get('kind')):

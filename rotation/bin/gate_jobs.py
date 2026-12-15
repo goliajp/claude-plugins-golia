@@ -21,6 +21,7 @@ def matches_end(start, end):
 
 def open_jobs(events):
     pending = []
+    ambiguous_end = None
     for event in events:
         remote = event.get('remote')
         if not isinstance(remote, dict):
@@ -31,4 +32,6 @@ def open_jobs(events):
             matches = [i for i, start in enumerate(pending) if matches_end(start['remote'], remote)]
             if len(matches) == 1:
                 pending.pop(matches[0])
-    return pending
+            elif len(matches) > 1 and ambiguous_end is None:
+                ambiguous_end = event
+    return pending, ambiguous_end

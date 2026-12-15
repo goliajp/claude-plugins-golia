@@ -9,6 +9,7 @@ to the open file description, so it stays held after this helper exits, until th
                    (released at once when obtained)                      2 the file cannot be opened
   launch <path>    record that a wrapped job is about to start (exit 2 if the descriptor is outside the run)
   exit <path> <rc> record the gate command's observed exit before writing gate.exit
+  write-error <path> <kind>  record an event append failure inside the launcher tree
   prune <dir> <events> <host>  remove released lock files for runs with a recorded gate.end on this host
 """
 import fcntl
@@ -81,6 +82,8 @@ def receipts(fd):
             launches += 1
         elif rc is None and re.fullmatch(rb'exit [0-9]{1,3}', line) and int(line[5:]) <= 255:
             rc = int(line[5:])
+        elif line.startswith(b'write-error '):
+            raise ValueError('could not append ' + line[len(b'write-error '):].decode('ascii'))
         else:
             raise ValueError('the liveness file contains an invalid or duplicate receipt')
     return launches, rc
@@ -130,6 +133,8 @@ def main(argv):
         return note(argv[1], 'launch')
     if argv[:1] == ['exit'] and len(argv) == 3:
         return note(argv[1], 'exit ' + argv[2])
+    if argv[:1] == ['write-error'] and len(argv) == 3:
+        return note(argv[1], 'write-error ' + argv[2])
     if argv[:1] == ['prune'] and len(argv) == 4:
         return prune(*argv[1:])
     print(__doc__.strip(), file=sys.stderr)

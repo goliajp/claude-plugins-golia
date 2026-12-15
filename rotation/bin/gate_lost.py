@@ -53,7 +53,8 @@ def lost(events, rc):
                 f"(remote.platforms) recorded no remote.start: the job never registered, so no remote.lost is recorded "
                 f"for it and `gate --collect` refuses this run (13) · run the gate again")
     out = []
-    for event in open_jobs(events):
+    pending, _ = open_jobs(events)
+    for event in pending:
         s = event['remote']
         if not gate_kind(s.get('kind')):
             continue

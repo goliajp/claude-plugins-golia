@@ -90,5 +90,36 @@ n0=$(lines); out=$(collect "$S" 2>&1); rc=$?
 expect_eq "collect: a distinct end leaves one gate remote.end to append" \
   "$rc $(since "$n0" remote.end 'e["remote"]["kind"]')" "0 gate"
 
+S=$(newc)
+cat > "$TMP/write-shim/python3" <<EOF_SHIM
+#!/bin/sh
+for arg do
+  if [ "\$arg" = kind=remote.end ] && [ ! -e "$TMP/remote.end.failed" ]; then
+    printf 'failed\n' > "$TMP/remote.end.failed"
+    exit 70
+  fi
+done
+exec "$REALPY" "\$@"
+EOF_SHIM
+play "job verdict $(printf %q "$(suite "$S" '6 pass / 0 fail / 0 skip')")" 'echo "ssh_rc=$?"' \
+  "ev remote.end remote.kind=gate remote.sha=$S remote.log=$RUNNER/verdict.log remote.status=fail remote.rc=int:1" \
+  'echo "event_rc=$?"' 'exit 3'
+n0=$(lines); out=$(PATH_PREFIX="$TMP/write-shim" gate "$S" 2>&1); rc=$?
+expect_eq "failed remote.end append: project gate exited 3" "$rc" 3
+expect_has "failed remote.end append: the wrapped test itself exited 0" "$out" '^ssh_rc=0$'
+expect_has "failed remote.end append: event.sh reports the write failure" "$out" '^event_rc=2$'
+expect_eq "failed remote.end append: the injected append failure happened" "$(cat "$TMP/remote.end.failed")" failed
+expect_eq "failed remote.end append: no remote.end reached the log" "$(count "$n0" remote.end)" 0
+refused "a failed result that could not be recorded still blocks collection" 11 "$S" "could not append remote.end"
+
+S=$(newc)
+play "job ambiguous $(printf %q "$(suite "$S" '5 pass / 0 fail / 0 skip')")" \
+  "ev remote.start remote.kind=bench remote.log=$RUNNER/ambiguous.log remote.host=r1" \
+  "ev remote.end remote.log=$RUNNER/ambiguous.log remote.status=ok" \
+  "ev remote.end remote.kind=bench remote.log=$RUNNER/ambiguous.log remote.host=r1 remote.status=ok" 'exit 255'
+n0=$(lines); out=$(gate "$S" 2>&1); rc=$?
+expect_eq "an ambiguous remote.end was followed by a bench-specific end" "$rc $(count "$n0" remote.end)" "255 2"
+refused "an ambiguous end must not cause a second gate end to be appended" 11 "$S" "matches more than one open job"
+
 echo "gate_receipts_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
