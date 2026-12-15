@@ -1105,12 +1105,12 @@ WINDOW_NOW=$((NOW - NOW % 3600 + 3601))
 WINDOW_END=$((WINDOW_NOW + 3598))
 export ROTATION_NOW="$WINDOW_NOW"
 win_round() {
-  local NOW=$WINDOW_NOW
+  local NOW=${1:-$NOW}
   reset
   ev 3500 rotation.end '"trigger":"self"'
   ev 3000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
 }
-win_round
+win_round "$WINDOW_NOW"
 out=$(run "$BIN/window.sh" status bench); rc=$?
 expect_eq "window: none recorded → status CLOSED, exit 1" "$rc:$out" "1:CLOSED name=bench"
 ROTATION_NOW=$((WINDOW_NOW - 2)) run "$BIN/window.sh" open bench --host mini --until +3600 --reason "r77 close bench" >/dev/null
