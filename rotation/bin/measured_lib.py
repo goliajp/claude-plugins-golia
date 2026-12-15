@@ -24,7 +24,7 @@ TOKEN_START, TOKEN_END = r'(?:^|[\s(;,])', r'(?=$|[\s,;)])'
 EXPLICIT_LABEL = r'reading\s*[:=]\s*'
 READING = re.compile(rf'{TOKEN_START}(?:{EXPLICIT_LABEL}|reading\s+){NUMBER}%?{TOKEN_END}')
 LEADING_LABEL = re.compile(rf'^\s*{EXPLICIT_LABEL}')
-UNIT = r'(?:ns|[uµμ]s|ms|s|min|h|B|[KMGT]i?B|bytes?|%)'
+UNIT = r'(?:ns|[uµμ]s|ms|s|min|h|B|[KMGT]i?B|bytes?)'
 LEGACY_READING = re.compile(rf'{TOKEN_START}{NUMBER}(?:%|\s+{UNIT}){TOKEN_END}')
 COMMIT_LABEL = re.compile(r'^\s*(?:commit|sha)(?=$|[\s:=])', re.IGNORECASE)
 

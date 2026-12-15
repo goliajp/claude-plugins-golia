@@ -94,6 +94,12 @@ run_case '92h a marked signed decimal with an exponent is a reading' 0 'TRIG-1 P
 mk_measured '1234567%'
 mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
 run_case '92i the percent suffix is a complete numeric unit' 0 'TRIG-1 PASS commits=0; measurement round'
+mk_measured '1234567 %'
+mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+run_case '92i2 a legacy percentage needs the percent suffix against the number' 1 'TRIG-1 FAIL commits=0'
+mk_measured 'reading: 1234567 %'
+mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+run_case '92i3 an explicit reading can carry a space before its unit' 0 'TRIG-1 PASS commits=0; measurement round'
 mk_measured 'log /tmp/4%2F/report or 1234567%2F'
 run_case '92j a percent-encoded path component does not supply a reading' 1 'TRIG-1 FAIL commits=0'
 mk_measured 'commit 105c312 note: took 22 ms'
