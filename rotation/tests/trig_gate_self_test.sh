@@ -107,7 +107,7 @@
 #  92 bare number, 92a numeric tag, 92b spaced marker, 92c assignment marker; 92d commit plus marker, 92d2 unit, 92d3 commit only
 #  92e byte unit, 92f hash suffix, 92g paths and status, 92h exponent, 92i percent, 92i2 spaced, 92i3 marked, 92j escape
 #  92k commit description, 92l independent sha, 92m assignment with sha, 92n ref named reading, 92o non-text, 92p numeric Git commit
-#  92q–92u attached units, punctuation and marker case; 92v–92ah legacy units, labels, descriptions and token boundaries
+#  92q–92u marked units and case; 92v–92ah legacy values and boundaries; 92p2 and 92ai–92an marked SHA, suffix and rate boundaries
 #  94 no reading (94b sha-only), 95 all dropped, 96 newer acceptance without restart → exit 1, TRIG-1 FAIL
 #  97  TRIG-12: no upstream of the base branch           → TRIG-12 SKIP saying so, not red
 #  98  upstream, nothing unpushed                         → TRIG-12 PASS

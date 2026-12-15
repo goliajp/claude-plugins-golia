@@ -144,6 +144,8 @@ if pair=$(numeric_commit); then
   printf 'actual numeric commit: short=%s full=%s\n' "$short" "$full"
   record_measurement "$short" "$full"
   run_case '92p a real numeric Git abbreviation is commit evidence only' 1 'TRIG-1 FAIL commits=0'
+  record_measurement "reading: $full" ''
+  run_case '92p2 a reading marker cannot turn a full SHA into a measurement' 1 'TRIG-1 FAIL commits=0'
 else
   bad '92p a real numeric Git abbreviation' 'no verified all-digit abbreviation in the bounded fixture'
 fi
@@ -165,12 +167,24 @@ reading_case '92ab a legacy percentage can end a sentence' '93%.'
 reading_case '92ac a landed commit description follows the same reading rule' 'landed abc1234: p99 22 ms'
 mk_measured 'log /tmp/12ms/op and /tmp/p99=12ms/report and archive/93%.'
 run_case '92ad unit-shaped substrings in paths do not count' 1 'TRIG-1 FAIL commits=0'
-reading_case '92ae a marked reading does not need a legacy unit' 'reading: 12widgets'
+mk_measured 'reading: 12widgets'
+run_case '92ae an unknown suffix is not a reading unit' 1 'TRIG-1 FAIL commits=0'
 mk_measured 'reading: 1.2.3'
 mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
 run_case '92af a malformed decimal cannot supply a marked reading by prefix' 1 'TRIG-1 FAIL commits=0'
 reading_case '92ag a colon-delimited metric can carry an attached unit' 'p99:12ms'
 reading_case '92ah a slash can delimit a legacy unit' 'p99 12ms/op'
+mk_measured 'reading: 2336685f'
+run_case '92ai a marked abbreviated SHA is not a reading' 1 'TRIG-1 FAIL commits=0'
+mk_measured 'reading 1234567abc'
+run_case '92aj a spaced marker cannot accept an attached arbitrary suffix' 1 'TRIG-1 FAIL commits=0'
+mk_measured 'reading: 1234567_run.log'
+run_case '92ak a marked filename is not a reading' 1 'TRIG-1 FAIL commits=0'
+mk_measured 'reading:1234567/foo'
+run_case '92al a slash after a bare marked number is not a boundary' 1 'TRIG-1 FAIL commits=0'
+mk_measured 'reading 1e5e5'
+run_case '92am a repeated exponent cannot supply a reading by prefix' 1 'TRIG-1 FAIL commits=0'
+reading_case '92an a slash can delimit a marked rate unit' 'reading: 12ms/op'
 g update-ref -d refs/tags/Reading || exit 1
 g update-ref -d refs/tags/1234567 || exit 1
 g update-ref -d refs/tags/reading || exit 1

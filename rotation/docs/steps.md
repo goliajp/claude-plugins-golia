@@ -35,6 +35,8 @@ step.sh done s3 <sha>
   When `step.sh` puts the first token in `step.sha`, count a reading from the remaining evidence, as in
   `<sha> reading: 1234567` or `<sha> p99 12ms`. When supplying `step.sha` independently with `event.sh`, begin
   the evidence with `reading:` or `reading=` to distinguish it from an older commit reference named `reading`.
+  Legacy free text remains ambiguous when an all-digit SHA has no separate `step.sha` field and is followed by a
+  recognized unit, as in `merged 1234567 h ago`. Record the commit and reading explicitly to avoid that ambiguity.
 - `retry <id> --as <action>` opens the next try; `fail <id> <evidence> [--final]` records a try that did not work;
   `replan <id> --plan <file>` moves the step to a new plan version (`step.replan from → to`).
 - `list --all` also lists steps of earlier rounds that are still open.
