@@ -59,7 +59,6 @@ if caller:
   fi
 fi
 
-[ -f "$EVENTS_LOG" ] || exit 0
 command -v python3 >/dev/null 2>&1 || { autorun_hook_error dispatch_hook "python3 not found"; exit 0; }
 err=$(mktemp "${TMPDIR:-/tmp}/rotation-hook.XXXXXX") || exit 0
 out=$(printf '%s' "$input" | ROTATION_CURRENT_ID=$(autorun_current_rotation_id) \
@@ -75,7 +74,10 @@ while IFS= read -r row; do
     '') ;;
     DENY\ *) deny=${row#DENY } ;;
     NOTE\ *) notice=${row#NOTE } ;;
-    *) IFS=$'\t' read -r -a f <<<"$row"; autorun_record_event "${f[@]}" ;;
+    *) IFS=$'\t' read -r -a f <<<"$row"
+       if ! autorun_record_event "${f[@]}" && [[ "$row" == *'"type":"worker-sonnet"'* ]]; then
+         deny="worker-sonnet dispatch could not be recorded"
+       fi ;;
   esac
 done <<EOF
 $out

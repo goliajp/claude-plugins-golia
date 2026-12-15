@@ -298,7 +298,7 @@ PY
 out=$(env ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="$R/rotation.conf" ROTATION_PROJECT_SH="$R/project.sh" ROTATION_STATE_DIR="$STATE" bash "$K2/bin/doctor.sh" 2>&1); rc=$?
 expect_eq "16 tiers.tsv changed, not regenerated: exit 1" "$rc" 1
 expect_has "16 agents named with the stale files" "$out" '^FAIL agents .*STALE agents/executor\.md'
-expect_has "16 every main-tier type is stale" "$out" 'STALE agents/research\.md'
+expect_has "16 another main-tier type is stale" "$out" 'STALE agents/reviewer\.md'
 expect_not "16 a best-tier type is not" "$out" 'STALE agents/debug\.md'
 bash "$K2/bin/gen_agents.sh" >/dev/null
 out=$(env ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF="$R/rotation.conf" ROTATION_PROJECT_SH="$R/project.sh" ROTATION_STATE_DIR="$STATE" bash "$K2/bin/doctor.sh" 2>&1); rc=$?

@@ -192,8 +192,15 @@ out=$(arb); expect_has "7e a step without a class passes with the flag no-class,
 # observe: a dispatch for the step after a retry-same with no step.try opens try 2 (inferred)
 log2 infer
 arb >/dev/null
+evnow 99 '"kind":"agent.dispatch","dispatch":{"id":"denied-sonnet","decision":"deny","step":"s3","attempt":2,"subagentType":"rotation:worker-sonnet","type":"worker-sonnet"}'
+out=$(arb); expect_has "8 Sonnet denial does not advance the attempt" "$out" "ARBITER retry-same step=s3 try=1"
 evnow 100 '"kind":"agent.dispatch","dispatch":{"id":"d2","step":"s3","attempt":2,"subagentType":"rotation:worker","expected":{"tier":"main"}}'
 out=$(arb); expect_has "8 a dispatch after the suggestion is the next try, inferred" "$out" "ARBITER wait step=s3 try=2 reason=step not done"
+
+fresh infer_sonnet; opening; reviewer rv1; done_try 1 bbb222
+arb --after gate --rc 124 --sha bbb222 >/dev/null
+evnow 100 '"kind":"agent.dispatch","dispatch":{"id":"sonnet-resume","decision":"allow","step":"s3","attempt":1,"subagentType":"rotation:worker-sonnet","type":"worker-sonnet","expected":{"tier":"sonnet-medium"}}'
+out=$(arb); expect_has "8 a Sonnet recovery stays on the first attempt" "$out" "ARBITER retry-same step=s3 try=1"
 
 # one failing gate over two steps with no verdict: nobody is blamed
 fresh unattr

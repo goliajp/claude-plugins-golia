@@ -36,7 +36,8 @@ import hashlib, json, os, re, secrets, sys
 
 sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; leave no __pycache__ in it
 from dispatch_audit import CHECK_KINDS, line, read_events  # noqa: E402
-from dispatch_holds import holds  # noqa: E402
+from dispatch_holds import SONNET_WORKER, holds  # noqa: E402
+from dispatch_policy import SONNET_TYPE, deny_dispatch, in_force, sonnet_hold  # noqa: E402
 from review_identity import reviewer_type  # noqa: E402
 from review_lifecycle import late_stop, lifecycle, originating_round  # noqa: E402
 from permit_lib import claim, free_permits, model_matches, permit_fits  # noqa: E402
@@ -65,11 +66,6 @@ def tables(kdir):
     roles, roles_sha = table(kdir, "roles.tsv")
     tiers, tiers_sha = table(kdir, "tiers.tsv")
     return {r["type"]: r for r in roles}, tiers, {"roles": roles_sha, "tiers": tiers_sha}
-
-
-def in_force(tiers, tier, family="claude"):
-    rows = [t for t in tiers if t["tier"] == tier and t["family"] == family and t["status"] in ("active", "canary")]
-    return rows[-1] if rows else None
 
 
 def overrides():
@@ -145,28 +141,31 @@ def type_list(roles, tiers):
 
 def pre(payload, log, kdir):
     mode = os.environ.get("ROTATION_DISPATCH_MODE") or "observe"
-    if mode == "off" or payload.get("tool_name") not in ("Agent", "Task"):
+    ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    st = ti.get("subagent_type") or "general-purpose"
+    if payload.get("tool_name") not in ("Agent", "Task") or (mode == "off" and st != SONNET_TYPE):
         return []
     events = read_events(log)
     if not in_round(events, payload):
-        return []
+        return ["DENY worker-sonnet requires a registered round"] if st == SONNET_TYPE else []
     roles, tiers, shas = tables(kdir)
-    ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-    st = ti.get("subagent_type") or "general-purpose"
     ty = kernel_type(st, roles)
     given_model, given_effort = ti.get("model"), ti.get("effort")
     m = STEP_RE.match(ti.get("description") or "") if isinstance(ti.get("description"), str) else None
     step, attempt = (m.group(1), int(m.group(2))) if m else (None, None)
     expected, permit = None, None
-    held = holds(events, os.environ.get("ROTATION_CURRENT_ID") or "", ty, step)
-    # a dispatch refused for a hold takes no permit
-    blocked = mode == "enforce" and bool(held)
+    rid = os.environ.get("ROTATION_CURRENT_ID") or ""
+    held = holds(events, rid, ty, step)
+    if ty == SONNET_WORKER:
+        held.extend(sonnet_hold(events, rid, step, attempt, mode, st))
+    blocked = (mode == "enforce" or ty == SONNET_WORKER) and bool(held)
     project_type = ty is not None and not st.startswith("rotation:")
     if ty and not project_type:
         row = in_force(tiers, roles[ty]["tier"])
         if row:
             expected = {"model": row["model"], "effort": row["effort"], "tier": roles[ty]["tier"], "row": row["id"]}
-        for p in free_permits(events, os.environ.get("ROTATION_CURRENT_ID") or ""):
+        permits = () if ty == SONNET_WORKER else free_permits(events, rid)
+        for p in permits:
             if step and not blocked and permit_fits(p, ty, given_model, given_effort, step, attempt) and claim(log, p["id"]):
                 permit = p
                 expected = {"model": p["model"], "effort": p["effort"], "tier": p.get("tier"), "row": None, "permit": p["id"]}
@@ -177,7 +176,7 @@ def pre(payload, log, kdir):
             mismatch.append("model")
         if given_effort is not None and given_effort != expected["effort"]:
             mismatch.append("effort")
-    refuse = mode == "enforce" and (st == "general-purpose" or bool(mismatch) or bool(held))
+    refuse = blocked or (mode == "enforce" and (st == "general-purpose" or bool(mismatch)))
     prompt = ti.get("prompt") if isinstance(ti.get("prompt"), str) else ""
     doc = {
         "id": new_id(payload.get("tool_use_id")), "mode": mode, "decision": "deny" if refuse else "allow",
@@ -198,17 +197,7 @@ def pre(payload, log, kdir):
     if permit and not refuse:
         out.append(line("permit.use", permit={"id": permit["id"], "dispatch": doc["id"]}))
     if refuse:
-        if st == "general-purpose":
-            why = "general-purpose is not a rotation agent type"
-        elif not mismatch:
-            out.append(f"DENY rotation dispatch refused ({mode}): " + "; ".join(h["why"] for h in held))
-            return out
-        else:
-            why = "; ".join(f"{k} {ti.get(k)!r} is not the {expected[k]!r} {st} runs on" for k in mismatch)
-            why += " (the type's definition already sets model and effort: pass neither)"
-            why += "".join(f"; {h['why']}" for h in held)
-        out.append(f"DENY rotation dispatch refused ({mode}): {why}. Dispatch one of: {type_list(roles, tiers)}. "
-                   f"`bash \"$(cat .claude/rotation/kernel.path)/bin/agent_type.sh\" --list` prints the same.")
+        out.append(deny_dispatch(st, ti, expected, mismatch, held, mode, lambda: type_list(roles, tiers)))
     return out
 
 

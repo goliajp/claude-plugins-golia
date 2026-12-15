@@ -141,6 +141,46 @@ expect_eq "design.review refuses a verdict other than pass or fail" "$rc" 2
 design s7 5 pass >/dev/null 2>&1
 expect_eq "a passing design review releases the step" "$(pre tw8 rotation:worker 's7#5 after redesign')" ""
 
+
+# the Sonnet implementation type uses the accepted step class and shares the existing holds
+printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=1\n' > "$CONF"
+fresh sonnet
+henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s2 --class mech rename >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s3 --class hard redesign >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s4 classify >/dev/null 2>&1 || exit 1
+expect_has "Sonnet refuses a hard step" "$(reason "$(pre ts3 rotation:worker-sonnet 's3#1 design')")" "general or mech"
+expect_has "Sonnet refuses an unclassified step" "$(reason "$(pre ts4 rotation:worker-sonnet 's4#1 classify')")" "general or mech"
+expect_has "Sonnet requires a step in the active plan" "$(reason "$(pre ts5 rotation:worker-sonnet 's5#1 unknown')")" "general or mech"
+expect_eq "Claude Sonnet may implement general" "$(pre ts1 rotation:worker-sonnet 's1#1 implement')" ""
+expect_eq "Sonnet has the medium Claude tier"   "$(last_dispatch "$STATE/events.jsonl" 'd["expected"]["model"], d["expected"]["effort"], d["expected"]["tier"]')"   "('claude-sonnet-5-5', 'medium', 'sonnet-medium')"
+expect_has "a Sonnet worker occupies the shared cap" "$(reason "$(pre tw1 rotation:worker 's2#1 rename')")" "ROTATION_MAX_COMMITTERS=1"
+expect_has "a Sonnet launch observes that same cap" "$(reason "$(pre ts2 rotation:worker-sonnet 's2#1 rename')")" "ROTATION_MAX_COMMITTERS=1"
+ev '{"kind":"agent.unverified","ts":1,"rotationId":"r-cur","check":{"dispatch":"ts1","agentId":"missing-result"}}'
+expect_eq "missing evidence does not turn the same attempt into a failed review" "$(pre ts-resume rotation:worker-sonnet 's1#1 resume')" ""
+ev '{"kind":"agent.end","ts":2,"rotationId":"r-cur","dispatch":{"id":"ts-resume"}}'
+expect_eq "Claude Sonnet may implement mech" "$(pre ts2b rotation:worker-sonnet 's2#1 rename')" ""
+ev '{"kind":"agent.end","ts":2,"rotationId":"r-cur","dispatch":{"id":"ts2b"}}'
+ev '{"kind":"agent.start","ts":1,"rotationId":"r-cur","agent":{"name":"rv1","id":"r1","role":"reviewer"}}'
+review s1 1 fail || exit 1
+expect_has "a real failed review refuses Sonnet for the same step" "$(reason "$(pre ts-retry rotation:worker-sonnet 's1#2 retry')")" "retry it through the Opus worker route"
+expect_has "resubmitting attempt 1 after the failed review cannot reuse Sonnet" "$(reason "$(pre ts-reuse rotation:worker-sonnet 's1#1 retry')")" "retry it through the Opus worker route"
+expect_eq "the same retry can use the normal worker" "$(pre tw-opus rotation:worker 's1#2 retry')" ""
+expect_eq "the normal retry still expects Opus medium"   "$(last_dispatch "$STATE/events.jsonl" 'd["expected"]["model"], d["expected"]["effort"]')" "('claude-opus-5-5', 'medium')"
+ev '{"kind":"agent.end","ts":2,"rotationId":"r-cur","dispatch":{"id":"tw-opus"}}'
+review s1 2 fail || exit 1
+expect_has "Sonnet is also held by redesign" "$(reason "$(pre ts-hold rotation:worker-sonnet 's1#3 after two fails')")" 'back to design'
+design s1 3 pass >/dev/null || exit 1
+expect_has "redesign does not restart the Sonnet assignment" "$(reason "$(pre ts-replan rotation:worker-sonnet 's1#1 after redesign')")" 'retry it through the Opus worker route'
+expect_eq "redesign releases the original retry route" "$(pre tw-replan rotation:worker 's1#3 after redesign')" ""
+ev '{"kind":"agent.end","ts":2,"rotationId":"r-cur","dispatch":{"id":"tw-replan"}}'
+
+out=$(henv bash "$KBIN/event.sh" agent.dispatch dispatch.id=external-s2 dispatch.type=worker-sonnet 2>&1); rc=$?
+expect_eq "the manual entry cannot write Sonnet dispatch evidence" "$rc" 2
+expect_has "the manual entry points to kernel-owned evidence" "$out" 'recorded only by the kernel'
+printf 'ROTATION_DISPATCH_MODE=observe\n' > "$CONF"
+expect_has "the explicit Sonnet type requires enforce" "$(reason "$(pre ts-observe rotation:worker-sonnet 's2#1 observe')")" 'ROTATION_DISPATCH_MODE=enforce'
+
 echo
 echo "dispatch_holds_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

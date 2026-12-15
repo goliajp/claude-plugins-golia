@@ -1,7 +1,7 @@
 # tier → model and effort, kept by the operator; the kernel only reads it. One row per change, never edited in
 # place: a change appends a row with prev=<the id it replaces> and sets the replaced row's status to superseded.
 # The row in force for a tier and family is the last one whose status is active or canary.
-# columns: id, tier (best | main | lean), family (claude | codex), model (full name, never an alias), effort,
+# columns: id, tier (best | main | lean | sonnet-medium), family (claude | codex), model (full name, never an alias), effort,
 #          status (active | canary | superseded | retired), since (date), basis, price (price table version; - none),
 #          prev (id of the row this one replaced; - none)
 id	tier	family	model	effort	status	since	basis	price	prev
@@ -12,3 +12,4 @@ t4	main	codex	gpt-6.2-sol	medium	active	2026-12-10	codex_model.sh model; effort 
 t5	lean	claude	claude-sonnet-5-5	low	canary	2026-12-10	no quality data yet	-	-
 t6	lean	codex	gpt-6.2-sol	low	canary	2026-12-10	used before at this effort; no quality data	-	-
 t7	best	codex	gpt-6.3-astra	medium	active	2026-12-12	operator 2026-12-12: newest astra replaces 6.2-astra; per family only the newest of a line	-	t2
+t8	sonnet-medium	claude	claude-sonnet-5-5	medium	canary	2026-12-15	implementation pilot for general and mech steps	-	-
