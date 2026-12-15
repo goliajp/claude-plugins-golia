@@ -5,7 +5,7 @@ finished work when the plan it was bound to says so. The round counts as complet
   - the frozen copy that acceptance names still has the accepted sha256,
   - the round plan was not accepted again after that start,
   - every `## step <id>` section of that frozen copy is a step of this round that is done or dropped, at least one done,
-  - every done step's step.done carries a reading: a number in its evidence outside any commit sha.
+  - every done step's step.done carries an explicit reading or a legacy value with a unit.
 usage: measured_lib.py <rotation id> <lane label>   (ROTATION_CLAUDE_DIR, ROTATION_WINDOW_LOGS as bundle.sh sets them)
 prints `COMPLETE <bundle> <n> <version> <steps> <step.done event id>,…` or `NO <why>`; exit 0 either way
 """
@@ -19,13 +19,28 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import step_lib  # noqa: E402
 from bundle_lib import all_events  # noqa: E402
 
-# a commit sha: 7 to 40 hex digits with at least one letter; a reading is a number anywhere else in the evidence
-SHA = re.compile(r'\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b')
+NUMBER = r'[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?'
+TOKEN_START, TOKEN_END = r'(?:^|[\s(;,])', r'(?=$|[\s,;)])'
+READING = re.compile(rf'{TOKEN_START}reading(?:\s*[:=]\s*|\s+){NUMBER}%?{TOKEN_END}')
+UNIT = r'(?:ns|[uµμ]s|ms|s|min|h|B|[KMGT]i?B|bytes?|%)'
+LEGACY_READING = re.compile(rf'{TOKEN_START}{NUMBER}(?:%|\s+{UNIT}){TOKEN_END}')
+COMMIT_LABEL = re.compile(r'^\s*(?:commit|sha)(?=$|[\s:=])', re.IGNORECASE)
 
 
 def obj(e, key):
     v = e.get(key)
     return v if isinstance(v, dict) else {}
+
+
+def has_reading(step):
+    evidence = step.get('evidence') or ''
+    if step.get('sha'):
+        # step.sh resolved the first token as the commit reference
+        rest = evidence.split(maxsplit=1)[1:]
+        return bool(rest and READING.search(rest[0]))
+    if READING.search(evidence):
+        return True
+    return not COMMIT_LABEL.match(evidence) and bool(LEGACY_READING.search(evidence))
 
 
 def judge(events, rid, lane, root):
@@ -58,9 +73,8 @@ def judge(events, rid, lane, root):
         if st['state'] == 'done':
             last = [e for e in events if e.get('kind') == 'step.done' and e.get('rotationId') == rid
                     and str(obj(e, 'step').get('id')) == i][-1]
-            ev = obj(last, 'step').get('evidence') or ''
-            if not re.search(r'\d', SHA.sub(' ', ev)):
-                return None, f'step {i} is done with no reading recorded (step.done evidence has no number outside a sha)'
+            if not has_reading(obj(last, 'step')):
+                return None, f'step {i} is done with no reading recorded (use reading: <number>)'
             done.append(last.get('id') or '')
     if not ids:
         return None, f'r{n} of {b} has no step section'

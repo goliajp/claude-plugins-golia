@@ -1,0 +1,103 @@
+# ── 90-93: a measurement round its bound round plan completed (no commit) ──
+CONF="$TMP/rotation.conf"
+REAL_SHA=$(g rev-parse --short HEAD); mk_stamps
+MB="$REPO/.claude/bundles/main/m1"; mkdir -p "$MB"
+printf '# r1 of m1\n\n## step s1\n- accept: `cat x`\n- expect: 1\n' > "$MB/r1.plan.md"
+MSHA=$(shasum -a 256 "$MB/r1.plan.md" | cut -d' ' -f1)
+cp "$MB/r1.plan.md" "$MB/r1.plan.${MSHA:0:8}.md"; chmod 444 "$MB/r1.plan.${MSHA:0:8}.md"
+mk_measured() {  # mk_measured [step.done evidence]
+  local now; now=$(date +%s)
+  {
+    printf '{"id":"%s-aaaa0001","ts":%d,"kind":"rplan.accept","rotationId":"r-prev","rplan":{"bundle":"m1","n":1,"stage":"final","sha256":"%s","file":".claude/bundles/main/m1/r1.plan.%s.md"}}\n' "$((now-1100))" "$((now-1100))" "$MSHA" "${MSHA:0:8}"
+    printf '{"id":"%s-aaaa0002","ts":%d,"kind":"rplan.start","rotationId":"r-x","rplan":{"bundle":"m1","n":1,"version":"%s","sha256":"%s"}}\n' "$((now-1000))" "$((now-1000))" "${MSHA:0:8}" "$MSHA"
+    printf '{"id":"%s-aaaa0003","ts":%d,"kind":"step.add","rotationId":"r-x","step":{"id":"s1","text":"measure"}}\n' "$((now-900))" "$((now-900))"
+    if [ "$#" -gt 0 ]; then
+      printf '{"id":"%s-aaaa0004","ts":%d,"kind":"step.done","rotationId":"r-x","step":{"id":"s1","evidence":"%s"}}\n' "$((now-800))" "$((now-800))" "$1"
+    fi
+  } > "$TMP/events.jsonl"
+  MDONE="$((now-800))-aaaa0004"
+}
+record_measurement() {
+  local evidence=$1 sha=$2
+  mk_measured
+  if ! run_gate bash "$BIN/step.sh" done s1 "$evidence" >/dev/null; then
+    bad "step.sh records $evidence" 'step.sh done failed'
+    return
+  fi
+  if MDONE=$(python3 - "$TMP/events.jsonl" "$evidence" "$sha" <<'PY'
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+done = [row for row in rows if row['kind'] == 'step.done']
+assert len(done) == 1, done
+step = done[0]['step']
+assert step['evidence'] == sys.argv[2] and (step.get('sha') or '') == sys.argv[3], step
+print(done[0]['id'])
+PY
+  ); then
+    ok "step.sh preserves the evidence and sha fields for $evidence"
+  else
+    bad "step.sh records correct fields for $evidence" 'unexpected persisted evidence'
+  fi
+  mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+}
+mk_log "$TMP/rot.jsonl" 1200 0
+mk_measured "reading 1 (log /tmp/m.log)"
+mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+run_case "90 measurement round complete, 0 commits, 20 min: TRIG-1 passes" 0 'TRIG-1 PASS commits=0; measurement round: r1 of m1'
+run_case "90b …TRIG-2 does not apply its floor" 0 'TRIG-2 PASS .*the floor is not applied'
+run_case "90c …closed: names the step.done event" 0 "TRIG-3 PASS axis=A closed=$MDONE"
+chmod u+w "$MB/r1.plan.${MSHA:0:8}.md"; echo "- tampered" >> "$MB/r1.plan.${MSHA:0:8}.md"
+run_case "91 the frozen copy no longer has the accepted sha256: TRIG-1 enforces" 1 'TRIG-1 FAIL commits=0'
+cp "$MB/r1.plan.md" "$MB/r1.plan.${MSHA:0:8}.md"
+mk_measured '1234567'
+run_case '92 a bare all-digit value has no reading marker: not complete' 1 'TRIG-1 FAIL commits=0'
+fixture_sha=$(g rev-parse HEAD)
+g update-ref refs/tags/1234567 "$fixture_sha" || exit 1
+g update-ref refs/tags/reading "$fixture_sha" || exit 1
+g update-ref refs/tags/reading=1234567 "$fixture_sha" || exit 1
+record_measurement '1234567' "$fixture_sha"
+run_case '92a a real commit reference with 1234567 as its spelling: not complete' 1 'TRIG-1 FAIL commits=0'
+record_measurement 'reading 1234567' ''
+run_case '92b the reading marker makes 1234567 a measurement despite a same-named ref' 0 'TRIG-1 PASS commits=0; measurement round'
+record_measurement 'reading=1234567' ''
+run_case '92c the assignment-style marker takes precedence over a same-named ref' 0 'TRIG-1 PASS commits=0; measurement round'
+record_measurement '1234567 reading: 1234567 (log /tmp/m123.log)' "$fixture_sha"
+run_case '92d a real commit and an explicit reading can coexist in the same evidence' 0 'TRIG-1 PASS commits=0; measurement round'
+record_measurement '1234567 1234567 B' "$fixture_sha"
+run_case '92d2 evidence typed as a commit needs an explicit reading marker' 1 'TRIG-1 FAIL commits=0'
+mk_measured '1234567 B'
+mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+run_case '92e a number and a separate byte unit remain a legacy reading' 0 'TRIG-1 PASS commits=0; measurement round'
+mk_measured '1234567b'
+run_case '92f an attached letter does not supply a unit or a reading' 1 'TRIG-1 FAIL commits=0'
+mk_measured 'log /tmp/1234567/reading=72.log; status=128'
+run_case '92g path names and status numbers do not supply a reading' 1 'TRIG-1 FAIL commits=0'
+mk_measured 'reading: -1.25e-3 ms (log /tmp/m123.log)'
+mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+run_case '92h a marked signed decimal with an exponent is a reading' 0 'TRIG-1 PASS commits=0; measurement round'
+mk_measured '1234567%'
+mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
+run_case '92i the percent suffix is a complete numeric unit' 0 'TRIG-1 PASS commits=0; measurement round'
+mk_measured 'log /tmp/4%2F/report or 1234567%2F'
+run_case '92j a percent-encoded path component does not supply a reading' 1 'TRIG-1 FAIL commits=0'
+mk_measured 'commit 105c312 note: took 22 ms'
+run_case '92k a commit description requires an explicit reading' 1 'TRIG-1 FAIL commits=0'
+g update-ref -d refs/tags/1234567 || exit 1
+g update-ref -d refs/tags/reading || exit 1
+g update-ref -d refs/tags/reading=1234567 || exit 1
+mk_measured "ok"
+run_case "94 a done step whose evidence has no number (ok): not complete" 1 'TRIG-1 FAIL commits=0'
+mk_measured "commit 105c312"
+run_case "94b a number only inside a sha: not complete" 1 'TRIG-1 FAIL commits=0'
+mk_measured "reading 1 (log /tmp/m.log)"
+sed -i.bak 's/"kind":"step.done","rotationId":"r-x","step":{"id":"s1","evidence":"reading 1 (log \/tmp\/m.log)"}/"kind":"step.drop","rotationId":"r-x","step":{"id":"s1","reason":"not needed"}/' "$TMP/events.jsonl"
+run_case "95 every step dropped: not complete (N1)" 1 'TRIG-1 FAIL commits=0'
+mk_measured "reading 1 (log /tmp/m.log)"
+printf '# r1 of m1\n\n## step s1\n- accept: `cat x`\n- expect: 1\n\n## step s2\n- accept: `cat y`\n- expect: 2\n' > "$MB/r1.plan.v2.md"
+MSHA2=$(shasum -a 256 "$MB/r1.plan.v2.md" | cut -d' ' -f1)
+printf '{"id":"%s-aaaa0005","ts":%d,"kind":"rplan.accept","rotationId":"r-x","rplan":{"bundle":"m1","n":1,"stage":"final","sha256":"%s","file":".claude/bundles/main/m1/r1.plan.v2.md"}}\n' "$(date +%s)" "$(( $(date +%s) - 700 ))" "$MSHA2" >> "$TMP/events.jsonl"
+run_case "96 the plan accepted again after the start, no new start: not complete (S-2)" 1 'TRIG-1 FAIL commits=0'
+: > "$TMP/events.jsonl"
+run_case "93 no bound round plan, 0 commits: TRIG-1 fails as before" 1 'TRIG-1 FAIL commits=0'
+run_case "93b …and TRIG-3 cannot verify closed:" 1 'TRIG-3 FAIL .*rev-list .* returned nothing'
+rm -rf "${REPO:?}/.claude/bundles"

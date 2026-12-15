@@ -177,7 +177,11 @@ case "$CMD" in
   done)
     [ -n "$TEXT" ] || { echo "step.sh: done needs the evidence (a sha, a log, a reading)" >&2; exit 2; }
     need planned started
-    sha=$(git -C "$PROJECT_DIR" rev-parse --verify -q "${TEXT%% *}^{commit}" 2>/dev/null)
+    first=${TEXT%% *}; sha=
+    case "$first" in
+      reading|reading:*|reading=*) ;;
+      *) sha=$(git -C "$PROJECT_DIR" rev-parse --verify -q "$first^{commit}" 2>/dev/null) ;;
+    esac
     KV=(); [ -z "$sha" ] || KV+=("step.sha=$sha")
     [ "${TRY:-0}" -gt 0 ] && KV+=("step.try=int:$TRY")
     rec step.done "step.id=$ID" "step.evidence=$TEXT" ${KV[@]+"${KV[@]}"}
