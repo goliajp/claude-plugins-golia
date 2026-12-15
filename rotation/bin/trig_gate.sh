@@ -193,7 +193,7 @@ resolve_wall() {
     fi
   else
     last_ts=$(printf '%s\n' "$row" | cut -f1)
-    now=$(date +%s)
+    now=${ROTATION_NOW:-$(date +%s)}
     wall_sec=$(( now - last_ts ))
   fi
   if [ "$wall_sec" -ge "$TRIG2_MAX_WALL_SEC" ]; then

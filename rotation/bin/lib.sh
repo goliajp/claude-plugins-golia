@@ -499,7 +499,7 @@ autorun_round_measures() {
   [ -n "$row" ] || { printf '\t\n'; return; }
   last_ts=$(printf '%s\n' "$row" | cut -f1)
   last_head=$(printf '%s\n' "$row" | cut -f2)
-  python3 - "$EVENTS_LOG" "$last_ts" "$(date +%s)" "$PROJECT_DIR" "$last_head" "$AGENT_ORIGIN_PATTERN" <<'PY'
+  python3 - "$EVENTS_LOG" "$last_ts" "${ROTATION_NOW:-$(date +%s)}" "$PROJECT_DIR" "$last_head" "$AGENT_ORIGIN_PATTERN" <<'PY'
 import json, os, subprocess, sys
 log, round_ts, now, repo, prev, origin = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6]
 events = []

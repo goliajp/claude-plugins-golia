@@ -87,10 +87,10 @@ esac
 fields=("window.name=$NAME")
 if [ -n "$UNTIL" ]; then
   until=$(python3 - "$UNTIL" <<'PY'
-import datetime, sys, time
+import datetime, os, sys, time
 v = sys.argv[1].strip()
 if v.startswith('+') and v[1:].isdigit():
-    t = int(time.time()) + int(v[1:])
+    t = int(os.environ.get('ROTATION_NOW') or time.time()) + int(v[1:])
 elif v.isdigit():
     t = int(v)
 else:

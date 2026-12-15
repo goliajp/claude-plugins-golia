@@ -1101,7 +1101,7 @@ out=$(CONF="$TMP/open1800.conf" watch); expect_eq "ROTATION_OPEN_WORKER_STALE=18
 expect_has "and the line says over 1800 s" "$out" " s (over 1800 s) since "
 printf '%s\n' "$ROT_SAVED" > "$ROT"
 
-unset ROTATION_NOW
+export ROTATION_NOW="$NOW"
 
 # ── windows: window.sh records them, status derives them from the events, the watchdog reads them ──
 win_round() {
@@ -1109,6 +1109,7 @@ win_round() {
   ev 3500 rotation.end '"trigger":"self"'
   ev 3000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
 }
+. "$SCRIPT_DIR/fixtures/window_clock_cases.sh"
 win_round
 out=$(run "$BIN/window.sh" status bench); rc=$?
 expect_eq "window: none recorded → status CLOSED, exit 1" "$rc:$out" "1:CLOSED name=bench"
@@ -1116,9 +1117,8 @@ run "$BIN/window.sh" open bench --host mini --until +3600 --reason "r77 close be
 expect_eq "window: open is recorded" "$?" "0"
 out=$(run "$BIN/window.sh" status bench); rc=$?
 expect_eq "window: open → status exit 0" "$rc" "0"
-expect_has "window: status prints the OPEN line" "$out" "OPEN name=bench host=mini until=$(fixture_utc_at "$((NOW + 3600))" '%Y-%m-%dT%H')"
-expect_has "window: not overdue before its end" "$out" "overdue=no"
-expect_has "window.open carries the end as epoch and ISO, host and reason" "$(grep '"window.open"' "$EV")" '"host":"mini","reason":"r77 close bench"'
+expect_eq "window: status prints the full OPEN deadline" "$out" "OPEN name=bench host=mini until=$(fixture_utc_at "$((NOW + 3600))") overdue=no"
+expect_has "window.open carries the exact deadline as epoch and ISO, host and reason" "$(grep '"window.open"' "$EV")" "\"until\":$((NOW + 3600)),\"untilAt\":\"$(fixture_utc_at "$((NOW + 3600))")\",\"host\":\"mini\",\"reason\":\"r77 close bench\""
 expect_eq "window: status --json" "$(run "$BIN/window.sh" status bench --json | python3 -c 'import json,sys; w=json.load(sys.stdin); print(w["open"], w["host"], isinstance(w["until"], int), w["overdue"])')" "True mini True False"
 expect_eq "window: status without a name lists the open ones" "$(run "$BIN/window.sh" status)" "$out"
 out=$(run "$BIN/window.sh" open bench --until +7200); rc=$?

@@ -202,7 +202,7 @@ chmod +x "$TMP"/bin/*.sh
 mk_log() {
   local file=$1 age=$2 n=$3; shift 3
   local ts base
-  ts=$(( $(date +%s) - age ))
+  ts=$(( ${ROTATION_NOW:-$(date +%s)} - age ))
   base=$(g rev-parse --short "HEAD~$n")
   : > "$file"
   if [ "$#" -eq 0 ]; then
@@ -537,7 +537,8 @@ run_case "39 merge counts as one first-parent commit" 1 'TRIG-1 FAIL.*commits=1 
 # ── TRIG-2 under ROTATION_TRIG2_MEASURE=active ─────────────────────────
 # The events log is the fixture's: a round's start is whatever was written
 # after the last self row's ts.
-NOW=$(date +%s)
+NOW=$(( $(date +%s) - 120 ))
+export ROTATION_NOW="$NOW"
 mk_events() {  # mk_events <seconds ago> <kind> <json members or ''> ... (triples)
   : > "$TMP/events.jsonl"
   while [ "$#" -ge 3 ]; do
@@ -552,14 +553,14 @@ mk_handoff "$GOOD_AXIS" "closed: $REAL_SHA merged topic" "$GOOD_GATE"
 mk_events 3000 rotation.start '"mode":"subagent","rotationAgent":"rot-1"'
 CONF="$TMP/conf-active.conf" run_case "40 active measure reads rotation.start" 1 'TRIG-2 PASS active wall=50min inside'
 mk_events 600 rotation.start '"mode":"subagent","rotationAgent":"rot-1"'
-CONF="$TMP/conf-active.conf" run_case "41 active wall under the floor" 1 'TRIG-2 FAIL active wall=6[0-9][0-9]s \(10min\) < floor'
+CONF="$TMP/conf-active.conf" run_case "41 active wall under the floor" 1 'TRIG-2 FAIL active wall=600s \(10min\) < floor'
 mk_events
 CONF="$TMP/conf-active.conf" run_case "42 active wall unknown fails" 1 'TRIG-2 FAIL active wall unknown'
 mk_events 4000 agent.start '"agent":{"name":"rot-1","role":"rotation","id":"ag-1"}' 3900 agent.start '"agent":{"name":"w1","role":"worker"}'
 CONF="$TMP/conf-active.conf" run_case "43 active wall from the first rotation agent.start" 1 'TRIG-2 PASS active wall=66min inside'
 mk_log "$TMP/rot.jsonl" 30000 1
 mk_events 20000 rotation.start '"mode":"subagent","rotationAgent":"rot-1"'
-CONF="$TMP/conf-active.conf" run_case "44 active wall past the cap waives TRIG-1" 0 'TRIG-1 WAIVED commits=1 closed=1 but active wall=200[0-9][0-9]s ≥ cap'
+CONF="$TMP/conf-active.conf" run_case "44 active wall past the cap waives TRIG-1" 0 'TRIG-1 WAIVED commits=1 closed=1 but active wall=20000s ≥ cap'
 mk_conf "$TMP/conf-measure-bogus.conf" 'ROTATION_TRIG2_MEASURE=bogus'
 CONF="$TMP/conf-measure-bogus.conf" run_case "45 unknown TRIG2 measure is a configuration error" 2 'ROTATION_TRIG2_MEASURE must be trigger or active'
 mk_log "$TMP/rot.jsonl" 7200 1
@@ -584,18 +585,17 @@ row_measures() {  # record a row with the current fixtures and print "<activeWal
   run_gate bash -c '. "$1/lib.sh"; autorun_record_rotation r-measures self' _ "$BIN" >/dev/null 2>&1
   python3 -c 'import json,sys; r=json.loads(open(sys.argv[1]).read().strip().split("\n")[-1]); print(r.get("activeWallSec"), r.get("managerCommits"))' "$TMP/rot.jsonl"
 }
-in_range() { [ "$1" != None ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }  # the row's now is a few seconds after NOW
 mk_events 6000 agent.start '"agent":{"name":"rot-1","role":"rotation","id":"ag-1"}' \
           5000 rotation.start '"mode":"subagent","rotationAgent":"rot-1","agent":{"name":"rot-1","id":"ag-1"}' \
           3000 agent.end '"agent":{"name":"rot-1","role":"rotation","id":"ag-1","status":"ok"}'
 set -- $(row_measures)
-in_range "$1" 5000 5060 && [ "$2" = 2 ] \
+[ "$1" = 5000 ] && [ "$2" = 2 ] \
   && ok "47 row: activeWallSec from rotation.start ($1), managerCommits=2 (executor interval, Agent-Origin and the branch excluded; merge is one)" \
   || bad "47 row: activeWallSec / managerCommits" "got activeWallSec=$1 managerCommits=$2"
 mk_log "$TMP/rot.jsonl" 7200 4
 mk_events 6000 agent.start '"agent":{"name":"rot-1","role":"rotation","id":"ag-1"}'
 set -- $(row_measures)
-in_range "$1" 6000 6060 && [ "$2" = 0 ] \
+[ "$1" = 6000 ] && [ "$2" = 0 ] \
   && ok "48 row: activeWallSec falls back to the first rotation agent.start ($1); an open executor interval runs to now" \
   || bad "48 row: activeWallSec from agent.start" "got activeWallSec=$1 managerCommits=$2"
 mk_log "$TMP/rot.jsonl" 7200 4
@@ -604,6 +604,7 @@ set -- $(row_measures)
 [ "$1" = None ] && [ "$2" = 3 ] \
   && ok "49 row: no start event → activeWallSec null, managerCommits=3 (every first-parent commit without Agent-Origin)" \
   || bad "49 row: null active wall" "got activeWallSec=$1 managerCommits=$2"
+unset ROTATION_NOW
 
 # ── TRIG-8: the gate on record, not the gate in the handoff ─────────────
 # The repository now ends in case 47's four first-parent commits (HEAD~4 = the
@@ -722,10 +723,12 @@ CONF="$TMP/conf-observe1a.conf" run_case "58 TRIG-1a observe does not relax TRIG
   'TRIG-1 FAIL commits=3 < N=12 \(observed, not enforced\) and only 1 thing\(s\) named'
 mk_conf "$TMP/conf-observe2.conf" 'ROTATION_TRIG2_MODE=observe' 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_CLOSED=1'
 mk_conf "$TMP/conf-enforce2.conf" 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_CLOSED=1'
+export ROTATION_NOW="$NOW"
 mk_log "$TMP/rot.jsonl" 1200 4
 CONF="$TMP/conf-observe2.conf" run_case "59 TRIG-2 observe: under the floor, not blocked" 0 \
-  'TRIG-2 OBSERVE wall=1[0-9]{3}s \(20min\) < floor=30min — not enforced \(ROTATION_TRIG2_MODE=observe\)'
-CONF="$TMP/conf-enforce2.conf" run_case "59e the same under enforce is blocked" 1 'TRIG-2 FAIL wall=1[0-9]{3}s \(20min\) < floor=30min'
+  'TRIG-2 OBSERVE wall=1200s \(20min\) < floor=30min — not enforced \(ROTATION_TRIG2_MODE=observe\)'
+CONF="$TMP/conf-enforce2.conf" run_case "59e the same under enforce is blocked" 1 'TRIG-2 FAIL wall=1200s \(20min\) < floor=30min'
+unset ROTATION_NOW
 mk_conf "$TMP/conf-observe2a.conf" 'ROTATION_TRIG2_MODE=observe' 'ROTATION_TRIG2_MEASURE=active' 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_CLOSED=1'
 mk_log "$TMP/rot.jsonl" 7200 4
 mk_events
