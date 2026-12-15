@@ -523,7 +523,8 @@ autorun_commits_since_last_self() {
 #                   left is work the main tree received from the manager (or
 #                   anyone else) while no executor was running.
 #
-# The round starts at the last self row's timestamp. Without that row both values are unknown.
+# The round's events are those with ts ≥ the last self row's ts. On a cold
+# start (no self row) both are unknown.
 autorun_round_measures() {
   local row last_ts last_head
   row=$(autorun_last_self_row)

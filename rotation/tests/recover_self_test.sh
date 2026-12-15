@@ -1100,7 +1100,9 @@ open_round 2400
 out=$(CONF="$TMP/open1800.conf" watch); expect_eq "ROTATION_OPEN_WORKER_STALE=1800 in the conf: 40 min open is STALE" "$?" "11"
 expect_has "and the line says over 1800 s" "$out" " s (over 1800 s) since "
 printf '%s\n' "$ROT_SAVED" > "$ROT"
+
 export ROTATION_NOW="$NOW"
+
 # ── windows: window.sh records them, status derives them from the events, the watchdog reads them ──
 win_round() {
   reset
@@ -1150,6 +1152,7 @@ expect_has "…the refusal names the window and says to open it first" "$out" "w
 expect_eq "…nothing appended" "$(grep -c . "$EV")" "$n0"
 out=$(run "$BIN/event.sh" executor.waiting workers=list:w5 waiting.window=bnech 2>&1); rc=$?
 expect_eq "event.sh: the same with workers named too is refused (2)" "$rc" "2"
+
 # ── CLOSE-OVERDUE: the close has a limit (ROTATION_CLOSE_LIMIT_SEC, default 3600) from its latest close.plan ──
 ROT_SAVED=$(cat "$ROT")
 export ROTATION_NOW="$NOW"

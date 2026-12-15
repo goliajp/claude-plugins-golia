@@ -535,7 +535,8 @@ mk_handoff "$GOOD_AXIS" "closed: $REAL_SHA merged topic" "$GOOD_GATE"
 run_case "39 merge counts as one first-parent commit" 1 'TRIG-1 FAIL.*commits=1 '
 
 # ── TRIG-2 under ROTATION_TRIG2_MEASURE=active ─────────────────────────
-# Offset the fixture clock so an unpinned wall measurement cannot accidentally pass.
+# The events log is the fixture's: a round's start is whatever was written
+# after the last self row's ts.
 NOW=$(( $(date +%s) - 120 ))
 export ROTATION_NOW="$NOW"
 mk_events() {  # mk_events <seconds ago> <kind> <json members or ''> ... (triples)
@@ -604,6 +605,7 @@ set -- $(row_measures)
   && ok "49 row: no start event → activeWallSec null, managerCommits=3 (every first-parent commit without Agent-Origin)" \
   || bad "49 row: null active wall" "got activeWallSec=$1 managerCommits=$2"
 unset ROTATION_NOW
+
 # ── TRIG-8: the gate on record, not the gate in the handoff ─────────────
 # The repository now ends in case 47's four first-parent commits (HEAD~4 = the
 # first merge), three of them the main session's; a rules table whose check
@@ -721,10 +723,12 @@ CONF="$TMP/conf-observe1a.conf" run_case "58 TRIG-1a observe does not relax TRIG
   'TRIG-1 FAIL commits=3 < N=12 \(observed, not enforced\) and only 1 thing\(s\) named'
 mk_conf "$TMP/conf-observe2.conf" 'ROTATION_TRIG2_MODE=observe' 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_CLOSED=1'
 mk_conf "$TMP/conf-enforce2.conf" 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_CLOSED=1'
-ROTATION_NOW="$NOW" mk_log "$TMP/rot.jsonl" 1200 4
-ROTATION_NOW="$NOW" CONF="$TMP/conf-observe2.conf" run_case "59 TRIG-2 observe: under the floor, not blocked" 0 \
+export ROTATION_NOW="$NOW"
+mk_log "$TMP/rot.jsonl" 1200 4
+CONF="$TMP/conf-observe2.conf" run_case "59 TRIG-2 observe: under the floor, not blocked" 0 \
   'TRIG-2 OBSERVE wall=1200s \(20min\) < floor=30min — not enforced \(ROTATION_TRIG2_MODE=observe\)'
-ROTATION_NOW="$NOW" CONF="$TMP/conf-enforce2.conf" run_case "59e the same under enforce is blocked" 1 'TRIG-2 FAIL wall=1200s \(20min\) < floor=30min'
+CONF="$TMP/conf-enforce2.conf" run_case "59e the same under enforce is blocked" 1 'TRIG-2 FAIL wall=1200s \(20min\) < floor=30min'
+unset ROTATION_NOW
 mk_conf "$TMP/conf-observe2a.conf" 'ROTATION_TRIG2_MODE=observe' 'ROTATION_TRIG2_MEASURE=active' 'ROTATION_TRIG1_MIN_COMMITS=3' 'ROTATION_TRIG1_MIN_CLOSED=1'
 mk_log "$TMP/rot.jsonl" 7200 4
 mk_events
