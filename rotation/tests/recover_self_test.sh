@@ -1101,10 +1101,11 @@ out=$(CONF="$TMP/open1800.conf" watch); expect_eq "ROTATION_OPEN_WORKER_STALE=18
 expect_has "and the line says over 1800 s" "$out" " s (over 1800 s) since "
 printf '%s\n' "$ROT_SAVED" > "$ROT"
 # ── windows: window.sh records them, status derives them from the events, the watchdog reads them ──
-WINDOW_NOW=$((NOW - NOW % 3600 + 1))
+WINDOW_NOW=$((NOW - NOW % 3600 + 3601))
 WINDOW_END=$((WINDOW_NOW + 3598))
 export ROTATION_NOW="$WINDOW_NOW"
 win_round() {
+  local NOW=$WINDOW_NOW
   reset
   ev 3500 rotation.end '"trigger":"self"'
   ev 3000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
@@ -1113,10 +1114,10 @@ win_round
 out=$(run "$BIN/window.sh" status bench); rc=$?
 expect_eq "window: none recorded → status CLOSED, exit 1" "$rc:$out" "1:CLOSED name=bench"
 ROTATION_NOW=$((WINDOW_NOW - 2)) run "$BIN/window.sh" open bench --host mini --until +3600 --reason "r77 close bench" >/dev/null
-expect_eq "window: open is recorded one second before the hour" "$?" "0"
+expect_eq "window: open is recorded at $(fixture_utc_at "$((WINDOW_NOW - 2))")" "$?" "0"
 out=$(run "$BIN/window.sh" status bench); rc=$?
 expect_eq "window: open → status exit 0" "$rc" "0"
-expect_eq "window: status one second after the hour preserves the full deadline" "$out" "OPEN name=bench host=mini until=$(fixture_utc_at "$WINDOW_END") overdue=no"
+expect_eq "window: status at $(fixture_utc_at "$WINDOW_NOW") preserves the full deadline" "$out" "OPEN name=bench host=mini until=$(fixture_utc_at "$WINDOW_END") overdue=no"
 expect_has "window.open carries the exact deadline as epoch and ISO, host and reason" "$(grep '"window.open"' "$EV")" "\"until\":$WINDOW_END,\"untilAt\":\"$(fixture_utc_at "$WINDOW_END")\",\"host\":\"mini\",\"reason\":\"r77 close bench\""
 expect_eq "window: status --json" "$(run "$BIN/window.sh" status bench --json | python3 -c 'import json,sys; w=json.load(sys.stdin); print(w["open"], w["host"], isinstance(w["until"], int), w["overdue"])')" "True mini True False"
 expect_eq "window: status without a name lists the open ones" "$(run "$BIN/window.sh" status)" "$out"
@@ -1151,7 +1152,6 @@ expect_has "…the refusal names the window and says to open it first" "$out" "w
 expect_eq "…nothing appended" "$(grep -c . "$EV")" "$n0"
 out=$(run "$BIN/event.sh" executor.waiting workers=list:w5 waiting.window=bnech 2>&1); rc=$?
 expect_eq "event.sh: the same with workers named too is refused (2)" "$rc" "2"
-
 # ── CLOSE-OVERDUE: the close has a limit (ROTATION_CLOSE_LIMIT_SEC, default 3600) from its latest close.plan ──
 ROT_SAVED=$(cat "$ROT")
 export ROTATION_NOW="$NOW"
