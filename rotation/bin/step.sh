@@ -15,7 +15,10 @@
 #                                     the sha256 (8 hex) of the file's `## step <id>` section (planScope=section), else
 #                                     of the whole file (planScope=file). In a round that an rplan.start bound to round
 #                                     plans, --plan is required and must lie under one of the bound bundles.
-#                                     relative --plan paths are resolved from the project root and stored as normalized absolute paths.
+#                                     Relative --plan paths resolve from the project root and are stored as normalized
+#                                     absolute paths with the filename as it appears on disk. The plan identity is
+#                                     lane / bundle / r<n>. The current round matches failures by step ID. An earlier
+#                                     round matches if any add or replan for that step used the same plan identity.
 #   step.sh start <id> [--branch B --worktree W] [--tier T]
 #                                     try 1 begins: records the base commit (the branch's head, else HEAD) and the
 #                                     branch and worktree (taken from the working directory when it is a linked
