@@ -3,12 +3,22 @@ STATE="$TMP/audit-state"
 EV="$STATE/events.jsonl"
 mkdir -p "$STATE"
 printf '%s\n' r-audit > "$STATE/rotation.current"
+printf '%s\n' ROTATION_DISPATCH_MODE=enforce >> "$TMP/conf"
 run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
 
 agent_log() {
   local ident=$1
   shift
   ROTATION_AGENT_ID="$ident" run bash "$BIN/agent_log.sh" "$@" >/dev/null || exit 1
+}
+decision() {
+  python3 - "$EV" "$1" <<'PYTEST'
+import json, sys
+rows = [row["dispatch"] for line in open(sys.argv[1]) for row in [json.loads(line)]
+        if row["kind"] == "agent.dispatch" and row["dispatch"].get("toolUseId") == sys.argv[2]]
+assert len(rows) == 1, rows
+print(rows[0]["decision"], *(hold["hold"] for hold in rows[0]["held"]))
+PYTEST
 }
 claude_dispatch abandoned-audit rotation:reviewer s-abandon
 agent_log abandoned-real start same-name reviewer opus
@@ -55,8 +65,8 @@ for attempt in 1 2; do
   eq "the forged identity cannot submit result $attempt" "$?" 2
 done
 eq 'the forged identity leaves no implementation result or redesign marker' "$(num review.result):$(num step.redesign)" 0:0
-forge_out=$(ROTATION_DISPATCH_MODE=enforce claude_dispatch still-allowed rotation:worker s-forged)
-eq 'enforce admits a worker after the rejected identity and results' "$forge_out" ''
+claude_dispatch still-allowed rotation:worker s-forged >/dev/null
+eq 'enforce admits a worker after the rejected identity and results' "$(decision still-allowed)" allow
 
 claude_dispatch early-late-conflict rotation:reviewer s-live
 start early-claim early-late-conflict claude reviewer s-live
@@ -64,12 +74,12 @@ verdict review.result review s-live early-claim early-late-conflict fail >/dev/n
 claude_dispatch live-second rotation:reviewer s-live
 claude_stop live-second second-real rotation:reviewer
 verdict review.result review s-live second-real live-second fail >/dev/null || exit 1
-before=$(ROTATION_DISPATCH_MODE=enforce claude_dispatch denied-before-conflict rotation:worker s-live)
-grep -q 'permissionDecision.*deny' <<<"$before"
+before=$(claude_dispatch denied-before-conflict rotation:worker s-live)
+grep -q 'permissionDecision.*deny' <<<"$before" && [ "$(decision denied-before-conflict)" = 'deny redesign' ]
 eq 'two independently admitted failures hold the worker before conflicting identity evidence' "$?" 0
 claude_stop early-late-conflict actual-not-claimed rotation:reviewer
-after=$(ROTATION_DISPATCH_MODE=enforce claude_dispatch allowed-after-conflict rotation:worker s-live)
-eq 'the actual late identity conflict lifts the running hold' "$after" ''
+claude_dispatch allowed-after-conflict rotation:worker s-live >/dev/null
+eq 'the actual late identity conflict lifts the running hold' "$(decision allowed-after-conflict)" allow
 eq 'the append-only log retains both submitted results and their redesign marker' "$(num review.result):$(num step.redesign)" 2:1
 
 claude_dispatch linked-abnormal rotation:reviewer s-abnormal
@@ -81,8 +91,12 @@ claude_stop missing-abnormal missing-id rotation:reviewer '[]' claude-sonnet-5-5
 claude_dispatch missing-stop rotation:reviewer s-no-stop
 claude_dispatch past-stop rotation:reviewer s-past-stop
 run bash "$BIN/manager_log.sh" stop >/dev/null || exit 1
-out=$(run bash "$BIN/trigger.sh" hook)
-eq 'actual trigger closes the origin and writes no-stop checks' "$?" 0
+# Give the reaper a session ancestor in this isolated repository.
+ln -s "$(command -v bash)" "$TMP/claude"
+out=$(run "$TMP/claude" "$BIN/trigger.sh" hook 2>&1)
+rc=$?
+eq 'actual trigger closes the origin and writes no-stop checks' "$rc" 0
+[ "$rc" -eq 0 ] || printf '%s\n' "$out"
 next=$(awk '/^rotation / {print $2; exit}' <<<"$out")
 [ -n "$next" ] || exit 1
 run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
