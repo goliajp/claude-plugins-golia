@@ -21,14 +21,13 @@ from bundle_lib import all_events  # noqa: E402
 
 NUMBER = r'[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?'
 TOKEN_START = r'(?:^|[\s(;,])'
-TOKEN_END = r'(?=\.?(?:$|[\s,;)]))'
+TOKEN_END = r'(?=$|[\s,;)/]|\.(?:$|[\s,;)]))'
 EXPLICIT_LABEL = r'(?i:reading)\s*[:=]\s*'
 EXPLICIT_END = r'(?=$|[^0-9.]|\.(?:$|[\s,;)]))'
 # match the full number before checking its boundary so a malformed decimal cannot be truncated
 READING = re.compile(rf'{TOKEN_START}(?:{EXPLICIT_LABEL}|(?i:reading)\s+)'
                      rf'(?=(?P<number>{NUMBER}))(?P=number){EXPLICIT_END}')
-TIME_UNIT = r'(?:ns|[uµμ]s|ms|s|min|h)'
-UNIT = rf'(?:{TIME_UNIT}|[kKMGT]i?B|bytes?|x)(?:/{TIME_UNIT})?'
+UNIT = r'(?:ns|[uµμ]s|ms|s|min|h|[kKMGT]i?B|bytes?|x)'
 LEADING_LABEL = re.compile(rf'^\s*{EXPLICIT_LABEL}')
 METRIC_LABEL = r'(?:(?:[A-Za-z][A-Za-z0-9_-]*)?[:=][ \t]*)?'
 LEGACY_READING = re.compile(rf'{TOKEN_START}{METRIC_LABEL}{NUMBER}(?:%|[ \t]*{UNIT}|[ \t]+B){TOKEN_END}')

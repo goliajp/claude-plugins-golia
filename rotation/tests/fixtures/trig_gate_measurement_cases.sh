@@ -163,13 +163,14 @@ reading_case '92z a legacy reading can carry a rate unit' 'rss 2 MB/s'
 reading_case '92aa a legacy byte unit accepts lowercase k' '12 kB'
 reading_case '92ab a legacy percentage can end a sentence' '93%.'
 reading_case '92ac a landed commit description follows the same reading rule' 'landed abc1234: p99 22 ms'
-mk_measured 'log /tmp/p99=12ms/report and archive/93%.'
+mk_measured 'log /tmp/12ms/op and /tmp/p99=12ms/report and archive/93%.'
 run_case '92ad unit-shaped substrings in paths do not count' 1 'TRIG-1 FAIL commits=0'
 reading_case '92ae a marked reading does not need a legacy unit' 'reading: 12widgets'
 mk_measured 'reading: 1.2.3'
 mk_handoff "$GOOD_AXIS" "closed: $MDONE measured the reading" "$GOOD_GATE"
 run_case '92af a malformed decimal cannot supply a marked reading by prefix' 1 'TRIG-1 FAIL commits=0'
 reading_case '92ag a colon-delimited metric can carry an attached unit' 'p99:12ms'
+reading_case '92ah a slash can delimit a legacy unit' 'p99 12ms/op'
 g update-ref -d refs/tags/Reading || exit 1
 g update-ref -d refs/tags/1234567 || exit 1
 g update-ref -d refs/tags/reading || exit 1
