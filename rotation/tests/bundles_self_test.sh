@@ -61,6 +61,8 @@ good_plan() {
 - class: general
 - intent: add the x line; one commit "feat: add x"
 - change: \`src/a.rs\`
+- affected: \`git grep -n needle -- src/\` hits=1
+  - src/a.rs:1 — change: update the match
 - claim: src/**
 - how: append the line after src/a.rs:3
 - accept: \`grep -c x src/a.rs\`
@@ -74,6 +76,11 @@ chk() { printf '%s\n' "$1" > "$TMP/p.md"; run python3 "$BIN/plan_check.py" "$TMP
 
 # ── check ─────────────────────────────────────────────────────────────
 expect_eq "check: a well-formed plan passes" "$(chk "$(good_plan)")" "rc=0"
+expect_has "check: affected is required for a general step" "$(chk "$(good_plan | sed '/^- affected:/d; /src\/a.rs:1 —/d')")" "field affected is empty or missing"
+expect_has "check: affected needs a quoted command" "$(chk "$(good_plan | sed 's#^- affected: .*#- affected: unquoted hits=1#')")" "needs a command in backquotes"
+expect_has "check: affected counts match the handling lines" "$(chk "$(good_plan | sed 's/hits=1/hits=2/')")" 'lists 1 matches, expected hits=2'
+expect_eq "check: affected supports grouped matches" "$(chk "$(good_plan | sed 's/hits=1/hits=2/; s#src/a.rs:1 —#src/a.rs x2 —#')")" "rc=0"
+expect_has "check: affected handling lines need a decision" "$(chk "$(good_plan | sed 's/ — change: update the match/ — inspect/')")" "needs a path and a change or keep decision"
 expect_has "check: an empty field" "$(chk "$(good_plan | sed 's/^- deps: none/- deps:/')")" "FAIL s1 field deps is empty"
 expect_has "check: a path missing at the base" "$(chk "$(good_plan | sed 's#^- change: `src/a.rs`#- change: `src/b.rs`#')")" "FAIL s1 change: src/b.rs does not exist"
 expect_eq "check: a new file marked (new) is fine" "$(chk "$(good_plan | sed 's#^- change: `src/a.rs`#- change: `src/b.rs` (new)#')")" "rc=0"

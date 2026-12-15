@@ -160,6 +160,18 @@ def crossed_rounds():
     print(f"{scenario}: {origin} → {middle} → {observed}, current filled once with original rejection {raw[0]['id']}")
 
 
+def retry_close():
+    close(origin)
+    trigger, resume = park("trigger.sh", "hook", key="first-close", position="interrupt-close", command=scratch / "claude")
+    ended, = [e for e in rows() if e["kind"] == "rotation.end"]
+    assert ended["rotationId"] == origin and not intent.exists()
+    resume.touch()
+    take(trigger, 2)
+    call("trigger.sh", "hook", command=scratch / "claude")
+    assert intent.read_text().strip() == ended["next"]
+    assert [e for e in rows() if e["kind"] == "rotation.end"] == [ended]
+
+
 def trusted_collision():
     dispatch("confirmed-first")
     dispatch("belated-same-id")
@@ -253,6 +265,8 @@ if os.environ["RACE_POSITION"] == "before":
 elif "kind=rotation.end" in sys.argv:
     assert text.count("os.close(fd)") == 1
     text = text.replace("os.close(fd)", "os.close(fd)\\npark()")
+    if os.environ["RACE_POSITION"] == "interrupt-close":
+        text = text.replace("\\npark()", "\\npark()\\nraise SystemExit(42)")
 exec(compile(text, str(source), "exec"))
 ''')
 try:
@@ -260,6 +274,8 @@ try:
         trusted_collision()
     elif scenario == "receipt":
         stale_receipt()
+    elif scenario == "retry-close":
+        retry_close()
     else:
         crossed_rounds()
 finally:

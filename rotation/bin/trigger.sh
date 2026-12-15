@@ -142,7 +142,7 @@ fi
 rotation_id=$(autorun_new_id)
 
 # 0. the session that ends here, under the id it ran as, before the new id is written
-autorun_record_event rotation.end "trigger=$TRIGGER" "next=$rotation_id" || exit 2
+rotation_id=$(ROTATION_CAPTURE_CLOSE_NEXT=1 autorun_record_event rotation.end "trigger=$TRIGGER" "next=$rotation_id") || exit 2
 
 # 1. intent file (read by the Stop hook; also a discoverable trace).
 printf '%s\n' "$rotation_id" > "$INTENT_FILE"

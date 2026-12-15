@@ -112,12 +112,16 @@ previously completed step.
 A second redesign for the same step and round waits for a manager ruling. Only `step.sh rule <id> split --into <a,b>
 --reason <text>`, `step.sh rule <id> abandon --reason <text>`, or `step.sh rule <id> change-plan --plan <file>
 --reason <text>` resolves that hold. A split child is registered with `step.sh add <child> --from <id> ...` and starts
-under design review. A changed plan also needs design review. A design pass alone does not release a manager hold.
+under design review. In a bound round, a change-plan ruling needs a plan under a bound bundle with a matching
+final `rplan accept`. The revised design still needs review. A design pass alone does not release a manager hold.
 
 A pending manager ruling stays out of the completed count and is carried into the handoff and the next round's
 queue. The kernel compares the caller with the current manager session and records the available session and agent
-identifiers. The Claude Bash hook catches direct subagent calls to the ruling command. The hook guards against
-accidental invocation; script wrapping and processes with access to the event log require separate identity controls.
+identifiers. The Bash hook is the subagent check for Claude, whose shell does not receive an agent identifier.
+Codex uses its thread as the session. For a Claude session, the kernel can additionally reject a call when a
+managed launcher supplies the subagent identifier.
+These checks guard against accidental invocation. Script wrapping and processes with access to the event log
+require separate identity controls.
 
 Record debug findings with `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
 debug.report=`.

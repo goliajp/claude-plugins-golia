@@ -1,8 +1,10 @@
 """Validate step mutations against the locked review ledger."""
 
+import hashlib
 import os
 import re
 import sys
+from pathlib import Path
 
 from dispatch_audit import read_events
 from dispatch_lib import manager_session
@@ -29,6 +31,38 @@ def split_children(events, rid):
     return children
 
 
+def bound_plan_problem(events, ledger, plan):
+    bundles = {(e.get("rplan") or {}).get("bundle") for e in ledger.events if e.get("kind") == "rplan.start"}
+    bundles.discard(None)
+    if not bundles:
+        return None
+    project = Path(os.environ["AUTORUN_EVENT_PROJECT"])
+    path = (project / plan.partition("#")[0]).resolve()
+    root = (project / ".claude" / "bundles").resolve()
+    outside = "change-plan requires a plan under a bundle this round is bound to"
+    try:
+        lane, bundle, *_ = path.relative_to(root).parts
+    except ValueError:
+        return outside
+    if bundle not in bundles:
+        return outside
+    not_accepted = "change-plan requires an accepted round plan (rplan accept)"
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return not_accepted
+    for e in reversed(events):
+        accepted = fields(e.get("rplan"))
+        if (e.get("kind") != "rplan.accept" or accepted.get("stage") != "final" or accepted.get("bundle") != bundle
+                or not accepted.get("file") or accepted.get("sha256") != digest):
+            continue
+        frozen = (project / accepted["file"]).resolve()
+        editable = root / lane / bundle / f'r{accepted.get("n")}.plan.md'
+        if frozen == editable.with_name(f"{editable.stem}.{digest[:8]}.md") and path in (frozen, editable):
+            return None
+    return not_accepted
+
+
 def ruled_records(record, events, ledger, state):
     body = record["step"]
     action = body.get("action")
@@ -47,11 +81,8 @@ def ruled_records(record, events, ledger, state):
     if action == "change-plan":
         if not isinstance(body.get("plan"), str) or not body["plan"] or not body.get("to") or body["to"] == plan.get("planVersion"):
             return reject(record, state, "change-plan requires a different plan version")
-        bundles = {(e.get("rplan") or {}).get("bundle") for e in ledger.events if e.get("kind") == "rplan.start"}
-        bundles.discard(None)
-        directories = os.path.normpath(body["plan"].partition("#")[0]).split("/")[:-1]
-        if bundles and not bundles.intersection(directories):
-            return reject(record, state, "change-plan requires a plan under a bundle this round is bound to")
+        if problem := bound_plan_problem(events, ledger, body["plan"]):
+            return reject(record, state, problem)
         change = {"id": ident, "from": plan.get("planVersion"), "to": body["to"], "plan": body["plan"]}
         extension = ancillary(record, "step.replan", "step", change)
     elif action in ("split", "abandon"):
@@ -102,9 +133,13 @@ def close_with_carry(record, path):
     from rework_lib import manager_holds
 
     rid = record.get("rotationId")
-    if not rid or not record.get("next"):
-        return [record]
+    next_rid = record.get("next")
+    if not rid or not next_rid:
+        return [record], next_rid
     events = read_events(path)
+    prior = round_end(events, rid)
+    if prior.get("next"):
+        return [], prior["next"]
     children = split_children(events, rid)
     for e in events:
         if e.get("rotationId") == rid and e.get("kind") == "step.add":
@@ -118,9 +153,9 @@ def close_with_carry(record, path):
     for item in items:
         body = dict(item, originRound=rid)
         queued = ancillary(record, "step.carry", "step", body)
-        queued["rotationId"] = record["next"]
+        queued["rotationId"] = next_rid
         rows.append(queued)
-    return rows
+    return rows, next_rid
 
 
 if __name__ == "__main__":

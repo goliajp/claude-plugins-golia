@@ -72,7 +72,7 @@ denied 'change-plan rejects the same plan version' 'requires a different plan ve
 denied 'split rejects duplicate ids' 'distinct new step ids' step_cmd rule held split --into x,x --reason duplicate
 denied 'unknown ruling action is refused' 'ruling must be split' event step.ruling step.id=held step.action=other step.reason=test
 denied 'caller cannot supply manager identity' 'taken from the calling session' event step.ruling step.id=held step.action=abandon step.reason=test managerSession=s1
-denied 'Claude subagent identity cannot use the manager session' 'current manager session' run env CLAUDE_CODE_AGENT_ID=child bash "$BIN/step.sh" rule held abandon --reason denied
+denied 'a supplied managed-launch identity cannot use the Claude manager session' 'current manager session' run env CLAUDE_CODE_AGENT_ID=child bash "$BIN/step.sh" rule held abandon --reason denied
 denied 'an empty session cannot rule' 'current manager session' run env -u CLAUDE_CODE_SESSION_ID bash "$BIN/step.sh" rule held abandon --reason denied
 run bash "$BIN/manager_log.sh" stop fixture >/dev/null || exit 1
 denied 'a stopped manager cannot rule' 'current manager session' step_cmd rule held abandon --reason denied
@@ -83,6 +83,8 @@ denied 'a change-plan ruling must use a bound bundle' 'this round is bound to' s
 python3 "$HERE/fixtures/ruling_hook_cases.py" "$BIN"
 eq 'configured Bash handlers deny ordinary subagent ruling commands' "$?" 0
 event_ok rotation.end next=r-after-hold trigger=hook
+out=$(run bash -c '. "$1/lib.sh"; ROTATION_CAPTURE_CLOSE_NEXT=1 autorun_record_event rotation.end next=r-duplicate trigger=hook' fixture "$BIN")
+eq 'a retried close reuses its destination and writes no second carry' "$out:$(num rotation.end):$(num step.carry)" r-after-hold:1:1
 denied 'a step cannot be added after its rotation closes' 'rotation closed or changed' event step.add step.id=after-close step.text=denied
 denied 'a completion cannot be written after its rotation closes' 'rotation closed or changed' event step.done step.id=held step.evidence=HEAD
 printf 'r-after-hold\n' > "$STATE/rotation.current"
@@ -156,3 +158,4 @@ event_ok rotation.end next=r-split-later trigger=hook
 printf 'r-split-later\n' > "$STATE/rotation.current"
 step_cmd add held-b --class general --from held second >/dev/null || exit 1
 denied 'a carried child enters design review when added' 'held for design-required' step_cmd done held-b HEAD
+. "$HERE/fixtures/review_plan_ruling_cases.sh"

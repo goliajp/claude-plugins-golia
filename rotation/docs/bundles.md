@@ -47,6 +47,8 @@ during a round never hides a WAKE or a QUOTA.
 - class: mech | general | hard
 - intent: <one sentence; the commit it becomes>
 - change: `path/a.rs`, `path/new.rs` (new); new names and signatures; what must not change
+- affected: `git grep -n lookup_name -- path/` hits=1
+  - path/a.rs:12 — change: pass the bound name
 - claim: path/**
 - how: <the branches that matter; `file:line` to copy from; traps>
 - accept: `<command>`
@@ -58,6 +60,9 @@ during a round never hides a WAKE or a QUOTA.
 
 A worker is given only its own `## step` section. A `mech` step may list files only under `change` and one list or
 command under `how`; `return` is optional.
+
+The `affected` entry is required for `general` and `hard`. Give the search command in backquotes and a `hits`
+count. List a `change` or `keep` decision with a reason for each match. A row marked `path xN` can group N matches.
 
 ## The mechanical check
 

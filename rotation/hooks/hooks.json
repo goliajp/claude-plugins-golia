@@ -40,22 +40,17 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(*step.sh rule *)",
+            "if": "Bash(*step.sh*rule*)",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/ruling_hook.sh\""
           },
           {
             "type": "command",
-            "if": "Bash(*event.sh step.ruling *)",
+            "if": "Bash(*step.ruling*)",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/ruling_hook.sh\""
           },
           {
             "type": "command",
-            "if": "Bash(*hardev step rule *)",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/ruling_hook.sh\""
-          },
-          {
-            "type": "command",
-            "if": "Bash(*hardev event add step.ruling *)",
+            "if": "Bash(*hardev*step*rule*)",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/ruling_hook.sh\""
           }
         ]
