@@ -18,6 +18,7 @@ class Rework:
     released: int = -1
     release_event: str | None = None
     failures: list = field(default_factory=list)
+    accepted_failures: set = field(default_factory=set)
     passes: set = field(default_factory=set)
     earlier_shas: set = field(default_factory=set)
     pass_events: set = field(default_factory=set)
@@ -98,6 +99,7 @@ def calculate(ledger, step, ordered=None):
                     state.pass_events.add(event.get("id"))
             elif body.get("verdict") == "fail":
                 state.failures.append(event.get("id") or f"line-{submitted + 1}")
+                state.accepted_failures.add(event.get("id"))
                 if len(state.failures) == 2:
                     state.count += 1
                     state.entered = at
@@ -121,6 +123,6 @@ def manager_holds(events, rid):
         if ident and (state := calculate(ledger, ident, ordered)).status == "manager-hold":
             plan = planned.get((rid, ident), {})
             result.append({"id": ident, "ordinal": state.count, "reviews": state.failures,
-                           "planVersion": plan.get("planVersion"), "text": plan.get("text"),
+                           "planVersion": plan.get("planVersion"), "text": plan.get("text") or ident,
                            "plan": plan.get("plan"), "class": plan.get("class"), "tries": plan.get("tries", [])})
     return result

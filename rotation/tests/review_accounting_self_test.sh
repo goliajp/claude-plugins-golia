@@ -126,10 +126,10 @@ printf '%s\n' '{"kind":"review.result","id":"historical-first","rotationId":"r-r
 claude_stop late-role late-id plan-local
 PYTHONPATH="$BIN" PYTHONDONTWRITEBYTECODE=1 python3 - "$EV" <<'PY'
 import json,sys
-from dispatch_holds import failed_reviews
 from review_accounting import Reviews
+from rework_lib import calculate
 events = [json.loads(line) for line in open(sys.argv[1])]
-assert failed_reviews(events, "r-review", "s8") == ["historical-first"]
+assert calculate(Reviews(events, "r-review"), "s8").failures == ["historical-first"]
 assert any(item["event"] == "historical-first" and "conflicts" in item["reason"]
            for item in Reviews(events, "r-review").report()["unmatched"])
 PY
@@ -180,6 +180,8 @@ for race in duplicate round rework; do
 done
 run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" hook
 eq 'rotation change after actual stop hook decision preserves both late receipts in the dispatch round' "$?" 0
+run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" step-round
+eq 'a step add is rejected when its rotation changes while waiting for the lock' "$?" 0
 . "$HERE/fixtures/review_lane_cases.sh"
 . "$HERE/fixtures/review_audit_cases.sh"
 . "$HERE/fixtures/review_confirmation_cases.sh"

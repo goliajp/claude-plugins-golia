@@ -104,7 +104,7 @@ for arg in args:
             fail(f"{key}: not valid JSON")
     node = doc
     parts = key.split('.')
-    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound', 'reviewBasis') or not all(parts):
+    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound', 'reviewBasis', 'splitCarry') or not all(parts):
         fail(f"key '{key}' is reserved or empty")
     for p in parts[:-1]:
         node = node.setdefault(p, {})

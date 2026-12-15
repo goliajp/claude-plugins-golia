@@ -135,6 +135,21 @@ if scenario == "rework":
     raise SystemExit
 
 
+if scenario == "step-round":
+    marker = wrapper / "step"
+    try:
+        with event_log.open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            process = probed(marker, str(bin_dir / "event.sh"), "step.add", f"step.id={step}", "step.text=race")
+            observe_blocked(process, marker)
+            (state / "rotation.current").write_text("r-handover\n")
+        result = process.communicate(timeout=30)
+        assert process.returncode == 2 and "rotation closed or changed" in result[1], result
+    finally:
+        (state / "rotation.current").write_text(original + "\n")
+    raise SystemExit
+
+
 if scenario == "hook":
     manager = event("manager.start", "managerSession=s1")
     assert manager.wait(timeout=10) == 0

@@ -22,6 +22,7 @@ You review a plan in a rotation round before work starts on it, or a whole round
 8. **No fix for an unknown cause.** A step that adds a retry, a fallback, a timeout or a catch for a failure whose cause the plan does not state is a finding: the step should be to find the cause.
 9. **Tests.** The plan says which behaviour gets a test and at which step; tests against real dependencies, not mocks.
 10. **Prescribed implementations and affected calls.** For each specific expression, API, algorithm, or match rule the plan prescribes, trace a concrete counterexample. Record the input or state you tried even when it holds. Run the read-only call-site search at the stated baseline, check the match count, and check the reason for changing or keeping each match.
+11. **Revised design.** After `step.redesign`, obtain the full findings from both failed reviews. Check that the revision addresses the class of failures they identify, including cases beyond their examples. Report missing findings under `unchecked:`.
 
 ## The standard for a whole round before its close
 
@@ -43,6 +44,7 @@ REVIEW pass|changes n=<count>
    fix: <the change to the plan or the round that removes it>
 2. …
 counterexamples: <prescribed implementation and concrete input or state tried, or none>
+plan version: <version of the reviewed plan, or "none" for a whole-round review without a plan>
 classification: <step id>: <marked> → <should be> (one per line, or "all correct")
 unchecked: <what you could not verify and what would verify it — or "nothing">
 reviewed: <plan path or range> steps=<n> | commits=<n>
