@@ -37,6 +37,11 @@ Review the range as one change against what the round set out to do: every item 
 
 A finding needs a concrete failure scenario: what happens when the plan is followed as written, at which step, and how it would go unnoticed. A doubt you could not turn into a scenario goes under `unchecked:`.
 
+When the dispatcher supplies your registered id and the exact `event.sh design.review` command, record your own
+explicit verdict once before returning the final message. This is the one permitted bookkeeping write.
+If the registration is unavailable, leave the verdict in the final message for the dispatcher to record
+against the completion check. Do not invent a dispatch id or infer a verdict from a failed tool call.
+
 ## Final message (fixed form, nothing before the first line)
 
 ```

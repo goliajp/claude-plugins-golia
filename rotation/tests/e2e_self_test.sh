@@ -316,7 +316,7 @@ blocked_keeps_running() {
   expect_not "$tag no second rotation.start: the round's active wall keeps its start" "$(kinds "$EV" | sed 's/.*trigger.result//')" 'rotation.start'
   ROTATION_AGENT_ID=ag-w4 kenv "$KERNEL/agent_log.sh" start w4 worker m "a task" >/dev/null
   kenv "$KERNEL/event.sh" executor.waiting workers=list:w4 >/dev/null
-  kenv "$KERNEL/event.sh" agent.stop "agent=raw:{\"name\":\"rot-e2e\",\"role\":\"rotation\",\"id\":\"ag-e2e\"}" 'hook=raw:{"event":"SubagentStop"}' >/dev/null
+  henv bash "$KERNEL/subagent_stop_hook.sh" >/dev/null <<< '{"hook_event_name":"SubagentStop","agent_id":"ag-e2e","agent_type":"rotation:executor"}'
   kenv "$KERNEL/agent_log.sh" end w4 worker m "a task" >/dev/null
   kenv "$KERNEL/manager_log.sh" resume ag-e2e wake rot-e2e >/dev/null 2>&1
   sleep 1
