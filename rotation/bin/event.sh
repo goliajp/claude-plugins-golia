@@ -276,8 +276,7 @@ if ! autorun_record_event "$KIND" ${args[@]+"${args[@]}"}; then
     gate.*|remote.*)
       if [[ ${ROTATION_GATE_RUN:-} =~ ^[0-9a-f]{32}$ ]]; then
         live="$STATE_DIR/gate-run/$ROTATION_GATE_RUN.live"
-        python3 "$SCRIPT_DIR/gate_live.py" write-error "$live" "$KIND"
-        [ "$?" -ne 1 ] || rm -f "${live:?}"
+        python3 "$SCRIPT_DIR/gate_live.py" write-error "$live" "$KIND" || rm -f "${live:?}"
       fi ;;
   esac
   echo "event.sh: could not append $KIND to $EVENTS_LOG" >&2
