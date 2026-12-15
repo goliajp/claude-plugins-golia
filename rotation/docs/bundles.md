@@ -61,6 +61,7 @@ during a round never hides a WAKE or a QUOTA.
 A worker is given only its own `## step` section. A `mech` step may list files only under `change` and one list or
 command under `how`; `return` is optional.
 
+For zero matches, use `hits=0 — <reason>` or follow `hits=0` with an indented `- none — <reason>` line.
 The `affected` entry is required for `general` and `hard`. Give the search command in backquotes and a `hits`
 count. List a `change` or `keep` decision with a reason for each match. A row marked `path xN` can group N matches.
 

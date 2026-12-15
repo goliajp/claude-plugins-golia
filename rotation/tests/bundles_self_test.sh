@@ -81,6 +81,11 @@ expect_has "check: affected needs a quoted command" "$(chk "$(good_plan | sed 's
 expect_has "check: affected counts match the handling lines" "$(chk "$(good_plan | sed 's/hits=1/hits=2/')")" 'lists 1 matches, expected hits=2'
 expect_eq "check: affected supports grouped matches" "$(chk "$(good_plan | sed 's/hits=1/hits=2/; s#src/a.rs:1 —#src/a.rs x2 —#')")" "rc=0"
 expect_has "check: affected handling lines need a decision" "$(chk "$(good_plan | sed 's/ — change: update the match/ — inspect/')")" "needs a path and a change or keep decision"
+zero_hits=$(good_plan | sed 's/hits=1/hits=0/; /src\/a.rs:1 —/d')
+expect_has "R26 check: zero affected calls needs a reason" "$(chk "$zero_hits")" 'hits=0 needs a reason'
+expect_eq "R26 check: accept a reason on the header" "$(chk "$(printf '%s\n' "$zero_hits" | sed 's/hits=0/hits=0 — the entry point is new/')")" "rc=0"
+expect_eq "R26 check: accept a none entry with a reason" "$(chk "$(good_plan | sed 's/hits=1/hits=0/; s#- src/a.rs:1 — change: update the match#- none — the entry point is new#')")" "rc=0"
+expect_has "R26 check: reject a bare none entry" "$(chk "$(good_plan | sed 's/hits=1/hits=0/; s#- src/a.rs:1 — change: update the match#- none#')")" 'hits=0 needs a reason'
 expect_has "check: an empty field" "$(chk "$(good_plan | sed 's/^- deps: none/- deps:/')")" "FAIL s1 field deps is empty"
 expect_has "check: a path missing at the base" "$(chk "$(good_plan | sed 's#^- change: `src/a.rs`#- change: `src/b.rs`#')")" "FAIL s1 change: src/b.rs does not exist"
 expect_eq "check: a new file marked (new) is fine" "$(chk "$(good_plan | sed 's#^- change: `src/a.rs`#- change: `src/b.rs` (new)#')")" "rc=0"

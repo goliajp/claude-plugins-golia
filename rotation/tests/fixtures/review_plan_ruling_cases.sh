@@ -19,7 +19,7 @@ write_ruling_plan() {
 - class: general
 - intent: $1
 - change: \`src/stub.rs\` (new)
-- affected: \`git grep -n needle -- src/\` hits=0
+- affected: \`git grep -n needle -- src/\` hits=0 — the new entry point has no callers at the base
 - claim: src/**
 - how: add the new file
 - accept: \`git status --short\`

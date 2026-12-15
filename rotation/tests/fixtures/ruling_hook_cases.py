@@ -1,6 +1,5 @@
-"""Check dispatch through the configured Bash handlers and the actual ruling hook."""
+"""Check the Bash matcher and send each case through the actual ruling hook."""
 
-from fnmatch import fnmatchcase
 import json
 from pathlib import Path
 import subprocess
@@ -9,42 +8,77 @@ import sys
 
 bin_dir = Path(sys.argv[1]).resolve()
 rules = json.loads((bin_dir.parent / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
-handlers = [hook for rule in rules if rule["matcher"] == "Bash" for hook in rule["hooks"]]
-commands = (
+hooks = [hook for rule in rules if rule["matcher"] == "Bash" for hook in rule["hooks"]]
+assert len(hooks) == 1 and "if" not in hooks[0]
+invocation = hooks[0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(bin_dir.parent))
+ruling = "hardev step rule s1 abandon --reason x"
+refused = (
+    ruling,
     "bash .claude/rotation/step.sh rule s1 abandon --reason x",
     "bash .claude/rotation/event.sh step.ruling step.id=s1",
-    "hardev step rule s1 abandon --reason x",
     "hardev event add step.ruling step.id=s1",
     "hardev --project . step rule held abandon --reason x",
     "hardev step -- rule held abandon --reason x",
     "hardev --lane main event add step.ruling step.id=s1",
-    "FOO=1 hardev step rule held abandon --reason x",
+    "FOO=1 " + ruling,
     f'bash "{bin_dir}/step.sh" rule held abandon --reason x',
     "hardev step --lane=main rule held abandon --reason x",
-    "true && hardev --project . step rule held abandon --reason x",
+    "true && " + ruling,
+    f'out="$({ruling})"',
+    f'out=`{ruling}`',
+    f"sh -c '{ruling}'",
+    f"bash -lc '{ruling}'",
+    f"bash <<< '{ruling}'",
+    f"echo '{ruling}' | sh",
+    f"cat <<'DOC'\n{ruling}\nDOC",
+    f"cat it's\n{ruling}",
+    f"printf %s $'can\\'t'\n{ruling}",
+    *(f"{prefix} {ruling}" for prefix in ("exec", "env -i", "timeout 60", "nohup", "time -p", "xargs")),
+    f"{{ {ruling}; }}",
+    f"if false; then true; else {ruling}; fi",
+    f"> result.txt {ruling}",
+    "har\\\ndev st\\\nep ru\\\nle s1 abandon --reason x",
+    "H=hardev; $H step rule s1 abandon --reason x",
+    "$H step rule s1 abandon --reason x",
+    f'cat "$({ruling})"',
+    "cat step.ruling > notes.txt",
+    "cat step.ruling <(bash script.sh)",
+    "sed -n 'w step.ruling' events.jsonl",
+    "sed -n '1e touch step.ruling' events.jsonl",
+    """awk 'BEGIN {system("touch step.ruling")}'""",
+    "awk -f step.ruling events.jsonl",
+    "rg --pre=step.ruling event",
+    "rg --hostname-bin step.ruling event",
+    "git diff --output=step.ruling",
+    "git show --ext-diff step.ruling",
+    "less -ostep.ruling events.jsonl",
 )
-other_commands = (
+allowed = (
     "git grep 'step.ruling'",
-    "hardev step note s1 'as a rule keep this documented'",
-    "hardev event add harness.note note.text=step.ruling",
-    'printf "%s" "hardev step rule held abandon --reason x"',
-    "printf '%s' ';' hardev step rule held abandon --reason x",
-    "true # ; hardev step rule held abandon --reason x",
-    f'bash "{bin_dir}/step.sh" note s1 "rule notes"',
+    "git log --oneline -- step.ruling",
+    "git show HEAD:step.ruling",
+    "git diff -- step.ruling",
+    "rg -n 'hardev step rule' docs | head -n 2",
+    "grep -c step.ruling events.jsonl && wc -l events.jsonl",
+    "cat notes.txt; tail -n 1 step.ruling",
+    "sed -n '1,3p' step.ruling",
+    "awk '/step.ruling/ {print $1}' events.jsonl",
+    "jq '.[] | select(.kind == \"step.ruling\")' events.json",
+    "less -N step.ruling",
+    "rg 'step.ruling' docs\ncat notes.txt",
+    "hardev step note s1 progress",
 )
-for command, ruling in [(c, True) for c in commands] + [(c, False) for c in other_commands]:
-    matching = [h for h in handlers if fnmatchcase(command, h["if"].removeprefix("Bash(").removesuffix(")"))]
-    assert matching, command
-    for hook in matching:
-        invocation = hook["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(bin_dir.parent))
-        for agent in ("child", None):
-            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                       "tool_input": {"command": command}, "session_id": "s1"}
-            if agent:
-                payload["agent_id"] = agent
-            result = subprocess.run(["bash", "-c", invocation], input=json.dumps(payload),
-                                    capture_output=True, text=True, check=True)
-            if agent and ruling:
-                assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny", result
-            else:
-                assert not result.stdout, result
+for command, denied in [(c, True) for c in refused] + [(c, False) for c in allowed]:
+    for agent in ("child", None):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                   "tool_input": {"command": command}, "session_id": "s1"}
+        if agent:
+            payload["agent_id"] = agent
+        result = subprocess.run(["bash", "-c", invocation], input=json.dumps(payload),
+                                capture_output=True, text=True, check=True)
+        if agent and denied:
+            assert result.stdout, command
+            assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny", command
+        else:
+            assert not result.stdout, (command, result.stdout)
+print(f"ruling hook: {len(refused)} denied and {len(allowed)} allowed for subagents, all allowed for managers")

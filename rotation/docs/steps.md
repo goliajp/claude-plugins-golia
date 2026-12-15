@@ -120,8 +120,11 @@ queue. The kernel compares the caller with the current manager session and recor
 identifiers. The Bash hook is the subagent check for Claude, whose shell does not receive an agent identifier.
 Codex uses its thread as the session. For a Claude session, the kernel can additionally reject a call when a
 managed launcher supplies the subagent identifier.
-These checks guard against accidental invocation. Script wrapping and processes with access to the event log
-require separate identity controls.
+For subagents, the Bash hook refuses commands whose text mentions a ruling unless all segments belong to its
+read-only command allowlist. Shell evaluation and redirections are outside that allowlist. Use an editing tool to
+write documentation that mentions rulings, including text you would normally insert via a here-document.
+These checks guard against accidental invocation. A separate script file containing a ruling and direct event-log
+writes remain outside this check. They require separate identity controls.
 
 Record debug findings with `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
 debug.report=`.

@@ -95,16 +95,24 @@ def affected_problems(sid, affected, cls):
     if not affected:
         return [f'FAIL {sid} field affected is empty or missing'] if cls in ('general', 'hard') else []
     header, *rows = affected.splitlines()
-    match = re.fullmatch(r'`[^`]+`\s+hits=(\d+)', header)
+    match = re.fullmatch(r'`[^`]+`\s+hits=(\d+)(?:\s+(?:—|--)\s+(\S.*))?', header)
     if not match:
         return [f'FAIL {sid} affected needs a command in backquotes followed by hits=<number>']
+    hits, reason = int(match.group(1)), match.group(2)
+    if hits == 0:
+        if (reason and not rows) or (not reason and len(rows) == 1
+                                    and re.fullmatch(r'-\s+none\s+(?:—|--)\s+\S.*', rows[0])):
+            return []
+        return [f'FAIL {sid} affected hits=0 needs a reason on the header or a single none entry']
+    if reason:
+        return [f'FAIL {sid} affected header reason is only for hits=0']
     count = 0
     for row in rows:
         item = re.fullmatch(r'-\s+\S+(?:\s+x([1-9]\d*))?\s+(?:—|--)\s+(?:change|keep):\s+\S.*', row)
         if not item:
             return [f'FAIL {sid} affected entry needs a path and a change or keep decision with a reason']
         count += int(item.group(1) or 1)
-    if count != int(match.group(1)):
+    if count != hits:
         return [f'FAIL {sid} affected lists {count} matches, expected hits={match.group(1)}']
     return []
 
