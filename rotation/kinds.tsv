@@ -32,6 +32,8 @@ remote.abandon	manager	no	remote.reason	event.sh: the manager gives up a lost jo
 remote.*	job	yes	-	-
 gate.end	job	yes	-	adapter_run.sh gate
 gate.export	job	yes	export.sha export.tree	adapter_run.sh gate: the clean tree of the gated commit the gate command syncs
+gate.start	job	yes	start.sha start.pid start.pidStart start.host	adapter_run.sh gate: the run begins; its token is the envelope's run
+gate.exit	job	yes	exit.sha exit.rc	adapter_run.sh gate: the gate command's exit, with the resolved full sha; gate --collect refuses a run that exited 0, 1 or 2
 gate.*	job	yes	-	-
 preflight.end	job	yes	-	adapter_run.sh preflight
 close.plan	job	yes	-	close_plan.sh

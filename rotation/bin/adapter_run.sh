@@ -28,8 +28,12 @@
 #   bench          <sha> [segments] ...   events remote.start remote.end
 #   gate --collect <sha>                  no job is run: the gate.end (and remote.end) of a gate that ended on its
 #                                         runner after the session holding its ssh died, from the project's
-#                                         ROTATION_GATE_COLLECT_CMD (gate_collect.sh; its exit codes are its own:
-#                                         0 F = 0 · 1 F > 0 · 2..11 refused, nothing recorded)
+#                                         ROTATION_GATE_COLLECT_PARSE_CMD (gate_collect.sh; its exit codes are its own:
+#                                         0 F = 0 · 1 F > 0 · 2..12 refused, nothing recorded); the batch check
+#                                         and the arbiter get the full sha of the gate.end it appended
+#
+# Every gate run records gate.exit (exit{sha,rc}: the resolved full sha and the command's
+# exit) after the command ends; `gate --collect` refuses a run whose recorded exit is 0, 1 or 2.
 #
 # A gate gets the gated commit exported clean (gate_export.sh) when rotation.conf sets ROTATION_GATE_EXPORT=1 (off by default until the project's gate command syncs ROTATION_GATE_TREE): the
 # command runs with ROTATION_GATE_TREE (the exported tree, to sync instead of the main tree) and ROTATION_GATE_SHA (the
@@ -52,12 +56,34 @@ shift
 # collected gate as they follow a gate that ran; a refusal recorded nothing for them to read
 if [ "$WHAT" = gate ] && [ "${1:-}" = --collect ]; then
   shift
-  bash "$SCRIPT_DIR/gate_collect.sh" "$@"
+  unset ROTATION_GATE_RUN
+  ERRF=$(mktemp)
+  bash "$SCRIPT_DIR/gate_collect.sh" "$@" 2>"$ERRF"
   rc=$?
+  cat "$ERRF" >&2
   case "$rc" in
     0|1)
+      # collected only when the gate.end of the run it names was appended; its full sha goes on downstream
+      T=$(sed -nE 's/^gate --collect: collected [0-9a-f]{40} run=([0-9a-f]{32})$/\1/p' "$ERRF" | tail -1)
+      rm -f "${ERRF:?}"
+      FULL=$(python3 -c '
+import json, sys
+sha = ""
+for l in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    try:
+        e = json.loads(l)
+    except ValueError:
+        continue
+    if isinstance(e, dict) and e.get("kind") == "gate.end" and e.get("run") == sys.argv[2] \
+            and isinstance(e.get("gate"), dict) and e["gate"].get("via") == "collect" \
+            and isinstance(e.get("collect"), dict) and e["collect"].get("run") == sys.argv[2]:
+        sha = e["gate"].get("sha") or ""
+print(sha)' "$EVENTS_LOG" "${T:-none}" 2>/dev/null)
+      [ -n "$T" ] && [ -n "$FULL" ] || { echo "adapter_run: gate --collect exited $rc and appended no gate.end of its run: an internal error, not a result" >&2; exit 2; }
+      autorun_after_write
       [ "$rc" -ne 0 ] || bash "$SCRIPT_DIR/trig_gate.sh" --commits 2>&1 | sed 's/^/batch-check: /' >&2
-      bash "$SCRIPT_DIR/arbiter.sh" --after gate --rc "$rc" --sha "$1" 2>&1 | sed 's/^/arbiter: /' >&2 || true ;;
+      bash "$SCRIPT_DIR/arbiter.sh" --after gate --rc "$rc" --sha "$FULL" 2>&1 | sed 's/^/arbiter: /' >&2 || true ;;
+    *) rm -f "${ERRF:?}" ;;
   esac
   exit "$rc"
 fi
@@ -82,22 +108,64 @@ before=0
 [ -f "$EVENTS_LOG" ] && before=$(wc -l < "$EVENTS_LOG" | tr -d ' ')
 OUT=$(mktemp)
 EXPORT_PARENT=""
-trap 'rm -f "$OUT"; [ -z "$EXPORT_PARENT" ] || rm -rf "${EXPORT_PARENT:?}"' EXIT
-if [ "$WHAT" = gate ] && [ "${ROTATION_GATE_EXPORT:-0}" = 1 ]; then
+trap 'rm -f "${OUT:?}"; [ -z "$EXPORT_PARENT" ] || rm -rf "${EXPORT_PARENT:?}"' EXIT
+# a gate run: its commit resolved to the full sha, its token, its liveness lock and gate.start, before the command
+if [ "$WHAT" = gate ]; then
   [ -n "${1:-}" ] || { echo "usage: adapter_run.sh gate <sha> ..." >&2; exit 2; }
+  case "$1" in -*) echo "adapter_run: gate: '$1' names no commit of $PROJECT_DIR; the gate did not run" >&2; exit 2 ;; esac
+  ROTATION_GATE_SHA=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --verify -q "$1^{commit}" 2>/dev/null)
+  [[ $ROTATION_GATE_SHA =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "adapter_run: gate: '$1' names no commit of $PROJECT_DIR; the gate did not run" >&2; exit 2; }
+  ROTATION_GATE_RUN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  [[ $ROTATION_GATE_RUN =~ ^[0-9a-f]{32}$ ]] \
+    || { echo "adapter_run: gate: no run token from /dev/urandom; the gate did not run" >&2; exit 2; }
+  export ROTATION_GATE_SHA ROTATION_GATE_RUN
+  unset ROTATION_GATE_TREE
+  if [ "${ROTATION_GATE_WRAP:-0}" = 1 ]; then export ROTATION_GATE_WRAP=1; else unset ROTATION_GATE_WRAP; fi
+  # the liveness lock: descriptor 198, inherited by everything the gate command starts here and held until the
+  # last of them exits; `gate --collect` proves the run's launcher tree gone by obtaining it
+  LIVE="$STATE_DIR/gate-run/$ROTATION_GATE_RUN.live"
+  # an inherited descriptor 198 (a gate started inside a gate) is closed first: bash 3.2 leaves an inherited
+  # descriptor in place on `exec 198>`
+  exec 198>&-
+  mkdir -p "$STATE_DIR/gate-run" && ( set -C; : > "$LIVE" ) && exec 198>> "$LIVE" \
+    || { echo "adapter_run: gate: cannot open the liveness lock $LIVE; the gate did not run" >&2; exit 2; }
+  python3 "$SCRIPT_DIR/gate_live.py" take \
+    || { echo "adapter_run: gate: the liveness lock $LIVE was not obtained; the gate did not run" >&2; exit 2; }
+  # the lock must outlive the helper that took it (a flock held by the open file description): checked from a
+  # separate open of the file, which must find it held
+  python3 "$SCRIPT_DIR/gate_live.py" probe "$LIVE" 198>&- \
+    || { echo "adapter_run: gate: the liveness lock on $LIVE does not read as held from another process (this filesystem does not keep a flock with the inherited descriptor); a run here could not be proven finished, so the gate did not run" >&2; exit 2; }
+  autorun_record_event gate.start "start=raw:$(python3 -c 'import json,sys; print(json.dumps({"sha": sys.argv[1], "pid": int(sys.argv[2]), "pidStart": " ".join(sys.argv[3].split()), "host": sys.argv[4]}))' \
+    "$ROTATION_GATE_SHA" "$$" "$(LC_ALL=C ps -o lstart= -p $$)" "$(hostname)")" \
+    || { echo "adapter_run: gate: gate.start was not recorded; the gate did not run" >&2; exit 2; }
+fi
+if [ "$WHAT" = gate ] && [ "${ROTATION_GATE_EXPORT:-0}" = 1 ]; then
   EXPORT_PARENT=$(mktemp -d "${TMPDIR:-/tmp}/rotation-gate.XXXXXX")
   exp=$(bash "$SCRIPT_DIR/gate_export.sh" "$1" "$EXPORT_PARENT"); erc=$?
   [ "$erc" -eq 0 ] || { echo "adapter_run: gate: the commit '$1' was not exported (gate_export.sh exit $erc); the gate did not run" >&2; exit "$erc"; }
-  IFS=$'\t' read -r ROTATION_GATE_SHA ROTATION_GATE_TREE exp_files <<<"$exp"
-  export ROTATION_GATE_SHA ROTATION_GATE_TREE
+  IFS=$'\t' read -r exp_sha ROTATION_GATE_TREE exp_files <<<"$exp"
+  [ "$exp_sha" = "$ROTATION_GATE_SHA" ] || { echo "adapter_run: gate: the export names $exp_sha, the gate $ROTATION_GATE_SHA; the gate did not run" >&2; exit 2; }
+  export ROTATION_GATE_TREE
   autorun_record_event gate.export "export=raw:$(python3 -c 'import json,sys; print(json.dumps({"sha": sys.argv[1], "tree": sys.argv[2], "files": int(sys.argv[3]), "also": sys.argv[4].split()}))' \
     "$ROTATION_GATE_SHA" "$ROTATION_GATE_TREE" "$exp_files" "${ROTATION_GATE_ALSO:-}")"
 fi
 bash "$CMD" "$@" | tee "$OUT"
 rc=${PIPESTATUS[0]}
+# the gate command's exit, on record for `gate --collect` with the resolved sha: a run that finished (0, 1, 2) is not
+# collected
+if [ "$WHAT" = gate ]; then
+  if ! python3 "$SCRIPT_DIR/gate_live.py" exit "$LIVE" "$rc"; then
+    echo "adapter_run: gate: could not retain exit $rc in the liveness file; collection is unavailable" >&2
+    rm -f "${LIVE:?}"
+  fi
+  autorun_record_event gate.exit "exit=raw:$(python3 -c 'import json,sys; print(json.dumps({"sha": sys.argv[1], "rc": int(sys.argv[2])}))' \
+    "$ROTATION_GATE_SHA" "$rc")" \
+    || echo "adapter_run: gate: could not append gate.exit (exit $rc)" >&2
+fi
 # the arbiter reads the run's events for the steps whose commit it covers; its line goes to stderr and it never
 # changes this script's exit code
-case "$WHAT" in preflight) ARB_SHA=$(autorun_git_head) ;; *) ARB_SHA=${1:-} ;; esac
+case "$WHAT" in preflight) ARB_SHA=$(autorun_git_head) ;; gate) ARB_SHA=$ROTATION_GATE_SHA ;; *) ARB_SHA=${1:-} ;; esac
 arbiter() { bash "$SCRIPT_DIR/arbiter.sh" --after "$WHAT" --rc "$1" ${ARB_SHA:+--sha "$ARB_SHA"} 2>&1 | sed 's/^/arbiter: /' >&2 || true; }
 # a gate that did not finish (exit >= 3: the ssh dropped, the end marker was not read) has no result: its runner
 # jobs with no recorded end are lost, not failed, and are collected from their logs once they end
@@ -106,20 +174,42 @@ if [ "$WHAT" = gate ] && [ "$rc" -ge 3 ]; then
   while IFS= read -r -u 3 job; do
     [ -n "$job" ] || continue
     bash "$SCRIPT_DIR/event.sh" remote.lost "remote=raw:$job" >/dev/null </dev/null && n=$((n + 1))
-  done 3<<<"$(python3 "$SCRIPT_DIR/gate_lost.py" "$EVENTS_LOG" "$before" "$rc")"
-  [ "$n" -eq 0 ] || echo "adapter_run: gate exited $rc: the end of $n runner job(s) was not obtained, recorded remote.lost; once the job has ended: adapter_run.sh gate --collect ${1:-<sha>}" >&2
+  done 3<<<"$(python3 "$SCRIPT_DIR/gate_lost.py" "$EVENTS_LOG" "$ROTATION_GATE_RUN" "$rc")"
+  [ "$n" -eq 0 ] || echo "adapter_run: gate exited $rc: the end of $n runner job(s) was not obtained, recorded remote.lost; to collect a wrapped single-platform gate after the job has ended: adapter_run.sh gate --collect $ROTATION_GATE_SHA" >&2
 fi
+# what follows is not the run's: the arbiter's and the batch check's events carry no token
+RUN_T=${ROTATION_GATE_RUN:-}
+unset ROTATION_GATE_RUN
+[ "$WHAT" != gate ] || exec 198>&-
 [ "$rc" -eq 0 ] || { arbiter "$rc"; exit "$rc"; }
 
 missing=()
 if [ -n "$LINE" ] && ! grep -qE -- "$LINE" "$OUT"; then
   missing+=("line /$LINE/")
 fi
-for kind in $KINDS; do
-  if ! [ -f "$EVENTS_LOG" ] || ! tail -n +"$(( before + 1 ))" "$EVENTS_LOG" | grep -qF "\"kind\":\"$kind\""; then
-    missing+=("event $kind")
-  fi
-done
+# a gate's record is the events of its run (its token); the other commands', the events appended while they ran
+if [ "$WHAT" = gate ]; then
+  got=$(python3 -c '
+import json, sys
+kinds = set()
+for l in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    try:
+        e = json.loads(l)
+    except ValueError:
+        continue
+    if isinstance(e, dict) and e.get("run") == sys.argv[2]:
+        kinds.add(e.get("kind"))
+print(" ".join(sorted(k for k in kinds if isinstance(k, str))))' "$EVENTS_LOG" "$RUN_T" 2>/dev/null)
+  for kind in $KINDS; do
+    case " $got " in *" $kind "*) ;; *) missing+=("event $kind of run $RUN_T") ;; esac
+  done
+else
+  for kind in $KINDS; do
+    if ! [ -f "$EVENTS_LOG" ] || ! tail -n +"$(( before + 1 ))" "$EVENTS_LOG" | grep -qF "\"kind\":\"$kind\""; then
+      missing+=("event $kind")
+    fi
+  done
+fi
 if [ "${#missing[@]}" -gt 0 ]; then
   echo "adapter_run: $WHAT ($VAR) exited 0 without its record: ${missing[*]} — the kernel cannot credit this run" >&2
   arbiter 64

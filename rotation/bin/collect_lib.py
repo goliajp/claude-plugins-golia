@@ -4,14 +4,15 @@ names the kernel's scripts by (its own path as invoked, not this module's resolv
 
   ROTATION_REMOTE_COLLECT_CMD  `<cmd> <kind> <sha> <log> <host> <rotationId>` prints the commands that take a
                                finished job's results, one per line
-  ROTATION_GATE_COLLECT_CMD    registered: a gate job's first collect command is `adapter_run.sh gate --collect <sha>`
+  ROTATION_GATE_COLLECT_PARSE_CMD  registered: a gate job started through the kernel wrapper (its remote.start
+                               has a run token and remote.wrapped) gets `adapter_run.sh gate --collect <sha>` first
 """
 import os
 import shlex
 import subprocess
 
 COLLECT_CMD = os.environ.get('ROTATION_REMOTE_COLLECT_CMD', '')
-GATE_COLLECT_CMD = os.environ.get('ROTATION_GATE_COLLECT_CMD', '')
+GATE_PARSE_CMD = os.environ.get('ROTATION_GATE_COLLECT_PARSE_CMD', '')
 
 
 def gate_collect_line(kernel, sha):
@@ -38,11 +39,12 @@ def collect_commands(kernel, job):
         out = [f"bash {shlex.quote(os.path.join(kernel, 'event.sh'))} remote.end remote.kind={shlex.quote(job['kind'] or '')}"
                f" remote.sha={shlex.quote(job['sha'] or '')} remote.log={shlex.quote(job['log'] or '')}{host} remote.status=ok"]
     # a gate's counts: the kernel writes its gate.end (and remote.end) from the project's own parser, first
-    if gate_job(job) and job['sha'] and GATE_COLLECT_CMD:
+    if gate_collectable(job):
         out.insert(0, gate_collect_line(kernel, job['sha']))
     return out
 
 
-def gate_job(job):
-    """a gate's job: the gate itself, or one platform of a multi-platform gate (gate-<platform>)"""
-    return job['kind'] == 'gate' or (job['kind'] or '').startswith('gate-')
+def gate_collectable(job):
+    """a gate job `gate --collect` may take: the parse command registered, the job started by the kernel wrapper in a
+    run with a token"""
+    return bool(job['kind'] == 'gate' and job['host'] and job['sha'] and GATE_PARSE_CMD and job.get('run') and job.get('wrapped') is True)

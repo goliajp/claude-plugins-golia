@@ -68,14 +68,12 @@ echo "$pass pass / $fail fail / $skip skip" | tee -a "$log"
 ```
 
 ```bash
-# gate_collect.sh <sha> <remote log> <host or -> <local copy> — the counts of a gate that ended after its session
-# died (ROTATION_GATE_COLLECT_CMD; the kernel checks the end marker and the sha, and writes the events)
-case "${1:-}" in *[!0-9a-f]*|'') echo "usage: gate_collect.sh <sha> <log> <host|-> <copy>" >&2; exit 2;; esac
-[ "$#" -eq 4 ] || exit 2
+# gate_collect_parse.sh <sha> <slice file>
+# register as ROTATION_GATE_COLLECT_PARSE_CMD in project.sh and enable ROTATION_GATE_WRAP in rotation.conf
+[ "$#" -eq 2 ] || exit 2
 . "$(dirname "$0")/gate_parse.sh"
-if [ "$3" = - ]; then cp "$2" "$4"; else scp -q "$3:$2" "$4"; fi || exit 1
-read -r pass fail skip <<<"$(gate_counts "$4")"
-logsha=$(sed -n 's/^gate sha=//p' "$4" | head -1)
+read -r pass fail skip <<<"$(gate_counts "$2")"
+logsha=$(sed -n 's/^gate sha=//p' "$2" | head -1)
 [ -n "$logsha" ] && [ -n "$skip" ] || exit 1
 echo "GATE-COLLECT sha=$logsha pass=$pass fail=$fail skip=$skip"
 ```
