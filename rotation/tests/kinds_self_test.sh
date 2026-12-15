@@ -14,6 +14,7 @@
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
+. "$SCRIPT_DIR/fixtures/timestamps.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "${TMP:?}"' EXIT
 REPO="$TMP/repo"
@@ -38,11 +39,6 @@ printf '{"rotationId":"r-test","at":"x","ts":%s,"project":"repo","trigger":"self
 printf '#!/bin/sh\n[ -f "$1" ] || exit 1\ngrep -qE -- "$2" "$1"\n' > "$TMP/grep_seen.sh"
 chmod +x "$TMP/grep_seen.sh"
 
-ev() {
-  local ts=$((NOW - $1))
-  printf '{"at":"%s","ts":%s,"kind":"%s","rotationId":"r-test","head":"x"%s}\n' \
-    "$(date -u -r "$ts" +%Y-%m-%dT%H:%M:%SZ)" "$ts" "$2" "${3:+,$3}" >> "$EV"
-}
 agent() { printf '"agent":{"name":"%s","role":"%s","model":"m"%s}' "$1" "$2" "${3:+,$3}"; }
 run() {
   ROTATION_PROJECT_DIR="$REPO" ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/state" \

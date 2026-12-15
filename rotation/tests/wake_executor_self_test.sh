@@ -12,6 +12,7 @@
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
+. "$SCRIPT_DIR/fixtures/timestamps.sh"
 FIX="$SCRIPT_DIR/fixtures/reopened-superseded"
 TMP=$(mktemp -d)
 trap 'rm -rf "${TMP:?}"' EXIT
@@ -50,7 +51,7 @@ transcript() {
   printf '%s\n' '{"type":"user","message":{"content":"continue"}}' \
     '{"type":"assistant","message":{"content":[{"type":"text","text":"ROTATION-OPEN reason=TRIG-1,TRIG-3 leftover=implement B0 in this round\n\ncommits: 0"}]}}' \
     '{"type":"attachment"}' > "$f"
-  touch -t "$(date -r 1796869436 +%Y%m%d%H%M.%S)" "$f"
+  set_fixture_mtime "$f" 1796869436
 }
 run() {
   ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF=/dev/null ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/state" \
