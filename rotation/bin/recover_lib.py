@@ -42,8 +42,8 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
                              the commands that take the results and record the end (the project knows where each
                              kind leaves its files). Prints nothing for a kind it does not know, and the page then
                              offers recording the end alone. Unset: the same fallback for every kind.
-  ROTATION_GATE_COLLECT_CMD  registered (project.sh): a gate job's first collect command is
-                             `adapter_run.sh gate --collect <sha>`, which writes its gate.end from the project's parser
+  ROTATION_GATE_COLLECT_PARSE_CMD  registered (project.sh): a gate job started through the kernel wrapper gets
+                             `adapter_run.sh gate --collect <sha>` as its first collect command
   ROTATION_WORKER_STALE      seconds (rotation.conf, default 1200): a non-executor agent of this round still registered
                              as running whose transcript has not been written for that long is `dead?` on the page
                              and a WAKE for the watchdog, until a manager.resume of this round records the manager
@@ -85,7 +85,7 @@ from remote_kill import kill_command  # noqa: E402
 from transcript_lib import config_dirs, final_text, find_transcript, last_turn, open_tool_call  # noqa: E402,F401
 import dispatch_audit  # noqa: E402
 import kinds_lib  # noqa: E402
-from collect_lib import GATE_COLLECT_CMD, collect_commands, gate_collect_line, gate_job  # noqa: E402
+from collect_lib import collect_commands, gate_collect_line, gate_collectable  # noqa: E402
 from watch_lib import idle_lane, launcher_state, live_processes, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
@@ -183,7 +183,7 @@ def split_records(events):
 
 
 def executor_events(events):
-    return [e for e in events if not is_manager_event(e)]
+    return [e for e in events if e.get('kind') not in ('gate.exit', 'remote.lost') and not is_manager_event(e)]
 
 
 def dirty_files():
@@ -383,8 +383,8 @@ def marker_seen(log, marker, host):
 def open_remotes(events, probe):
     """remote.start rows with no later remote.end (or gate.end) for the same log; a job whose marker is already in
     its log carries the commands that collect it (`collect`). a remote.lost (the adapter did not obtain the job's
-    end) does not end it: the job is marked `lost`, its end unknown, and a gate job offers `gate --collect` unless its
-    marker is known to be missing (the collect checks the marker itself); no `end it` command is offered for it until
+    end) leaves the job open. A wrapped single-platform job offers `gate --collect` when its marker is seen or
+    unavailable. No `end it` command is offered until
     a remote.abandon gives it up (`abandoned`), when the next close ends its pid"""
     opened = []
     for e in events:
@@ -404,7 +404,8 @@ def open_remotes(events, probe):
             r = e.get('remote') or {}
             opened.append({'kind': r.get('kind'), 'sha': r.get('sha'), 'log': r.get('log'), 'marker': r.get('marker'),
                            'host': r.get('host'), 'startedTs': e.get('ts'), 'startedAt': iso(e.get('ts')), 'rotationId': e.get('rotationId'),
-                           'pid': r.get('pid'), 'pidStart': r.get('pidStart'), 'launcher': r.get('launcher'), 'by': r.get('by')})
+                           'pid': r.get('pid'), 'pidStart': r.get('pidStart'), 'launcher': r.get('launcher'), 'by': r.get('by'),
+                           'run': e.get('run'), 'wrapped': r.get('wrapped')})
         elif k in ('remote.end', 'gate.end'):
             r = e.get('remote') or e.get('gate') or {}
             if r.get('log'):
@@ -416,7 +417,7 @@ def open_remotes(events, probe):
         seen = marker_seen(o['log'], o['marker'], o['host']) if probe else None
         o['terminal'] = {True: 'seen', False: 'not-seen', None: 'unknown'}[seen]
         o['collect'] = collect_commands(KERNEL_DIR, o) if seen else []
-        if o.get('lost') and seen is None and gate_job(o) and o['sha'] and GATE_COLLECT_CMD:
+        if o.get('lost') and seen is None and gate_collectable(o):
             o['collect'] = [gate_collect_line(KERNEL_DIR, o['sha'])]
         o['local'] = launcher_state(o['launcher'])
         o['orphan'] = o['local'] == 'gone'
@@ -699,9 +700,7 @@ def waiting_state(events, probe=True):
         elif k != 'agent.stop' and (k != 'process.end' or pid in own):
             after.append(e)
     window = spec.get('window') or (w.get('window') if isinstance(w.get('window'), str) else None)
-    # a remote.end / gate.end is written by the job's own wait command, a window.* by the job holding the window,
-    # not by the executor deciding anything: such a record after the executor declared what it waits for does not
-    # answer that declaration
+    # job ends and window records leave the executor's waiting declaration in force
     ended_job = lambda e: e.get('kind') in ('remote.end', 'gate.end') or (e.get('kind') or '').startswith('window.')
     state = {'at': iso(w.get('ts')), 'ts': w.get('ts'), 'remote': remote, 'workers': workers, 'window': window,
              'manager': manager, 'refTs': w.get('ts')}
@@ -1011,7 +1010,8 @@ def print_scene(s):
     for o in s['remotes']:
         p(f"  kind={o['kind']} sha={o['sha']} log={o['log']} host={o['host'] or '—'} started={o['startedAt']} terminal={o['terminal']}"
           + (f" · a worker's job ({o['by']}), the executor waits for it" if o['by'] else '')
-          + (f" · end unknown, collectable (remote.lost {o['lost']['reason']} {o['lost']['at']})" if o.get('lost') and not o.get('abandoned') else '')
+          + (f" · end unknown{', collectable' if gate_collectable(o) else ''} "
+             f"(remote.lost {o['lost']['reason']} {o['lost']['at']})" if o.get('lost') and not o.get('abandoned') else '')
           + (f" · lost, given up (remote.abandon {o['abandoned']['at']}: {o['abandoned']['reason']}): the next close ends its registered pid"
              if o.get('abandoned') else ''))
         if o.get('pid') is not None or o['local'] != 'unrecorded':
