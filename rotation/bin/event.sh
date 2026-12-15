@@ -40,8 +40,8 @@
 #                     — one escalated dispatch of that type and step, in the round it is issued in (the event's
 #                     rotationId). Anyone who can run this script can issue one: who may is not checked yet
 #   design.review     design.step= design.try=int: design.verdict=pass|fail design.reviewer= design.dispatch=
-#                     a pass lets workers at a step that went back to design again. A review.result fail that is the
-#                     step's second in the round since its last passing design review also records step.redesign
+#                     a qualifying pass clears the first redesign. Two effective code failures record step.redesign;
+#                     a repeated redesign needs a manager ruling.
 #
 # With ROTATION_LANE unset, a call from inside a lane's tree is refused (autorun_lane_of_cwd: under
 # .claude/lanes/<lane>/, or a worktree on a lane's branch): there the first lane's log is what the links resolve
@@ -65,7 +65,7 @@ if [ -z "$ROTATION_LANE" ]; then
 fi
 KIND=$1
 shift
-case "$KIND" in review.rejected|review.unlinked|step.redesign|step.rejected|step.carry) echo "event.sh: $KIND is recorded by review submission" >&2; exit 2 ;; esac
+case "$KIND" in review.rejected|review.unlinked|step.redesign|step.rejected|step.carry|step.reopen) echo "event.sh: $KIND is recorded by review submission" >&2; exit 2 ;; esac
 
 # a wait on a window is checked against every lane's log (a lane waits on a window another lane opened)
 [ "$KIND" != executor.waiting ] || export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"

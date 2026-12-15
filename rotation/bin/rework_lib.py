@@ -121,5 +121,6 @@ def manager_holds(events, rid):
         if ident and (state := calculate(ledger, ident, ordered)).status == "manager-hold":
             plan = planned.get((rid, ident), {})
             result.append({"id": ident, "ordinal": state.count, "reviews": state.failures,
-                           "planVersion": plan.get("planVersion"), "text": plan.get("text")})
+                           "planVersion": plan.get("planVersion"), "text": plan.get("text"),
+                           "plan": plan.get("plan"), "class": plan.get("class"), "tries": plan.get("tries", [])})
     return result

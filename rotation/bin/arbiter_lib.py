@@ -300,15 +300,15 @@ def unattributed(events, cur, ctx, done):
 
 
 def run_step(ctx, st, events, prior):
+    """(lines, events to record) for the step's last try"""
     state = calculate(Reviews(events, ctx['rid']), st['id'])
     if state.status == 'manager-hold':
         return [f"ARBITER to-manager step={st['id']} reason=manager ruling required after redesign {state.count}"], []
-    if state.status != 'clear':
-        return [f"ARBITER wait step={st['id']} reason={state.status}"], []
+    if state.status == 'closed':
+        return [], []
     if state.released >= 0:
         ctx = dict(ctx, review_events=[e for e in ctx['review_events'] if (e.get('review') or {}).get('verdict') != 'pass'
                                        or e.get('id') in state.pass_events])
-    """(lines, events to record) for the step's last try"""
     tr = st['tries'][-1]
     if any(r['ts'] > tr['ts'] for r in st['replans']):
         return [], []
@@ -321,6 +321,8 @@ def run_step(ctx, st, events, prior):
     s, wait, sig = build(ctx, st, tr, events)
     if s is None:
         return [wait], []
+    if s['action'] == 'pass' and state.status != 'clear':
+        return [f"ARBITER wait step={st['id']} reason={state.status}"], []
     mine = [p for p in prior if p.get('step') == st['id'] and p.get('try') == tr['try']]
     old = next((p for p in mine if p.get('key') == s['key']), None)
     if old:

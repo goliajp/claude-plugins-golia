@@ -8,25 +8,48 @@ run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
 rework_verdict() {
   local step=$1 dispatch=$2 kind=$3 verdict=$4 role=reviewer key=review
   if [ "$kind" = design.review ]; then role=reviewer-plan; key=design; fi
+  shift 4
   start "$dispatch" "$dispatch" codex "$role" "$step"
   event "$kind" "$key.step=$step" "$key.reviewer=$dispatch" "$key.dispatch=$dispatch" \
-    "$key.verdict=$verdict" "$key.points=int:1"
+    "$key.verdict=$verdict" "$key.points=int:1" "$@"
 }
 step_cmd() { run bash "$BIN/step.sh" "$@"; }
 
-step_cmd add held --class general implement >/dev/null || exit 1
+plan_file="$TMP/rework-plan.md"
+printf '## step held\n- intent: accepted\n' > "$plan_file"
+step_cmd add held --class general --plan "$plan_file" implement >/dev/null || exit 1
 step_cmd start held >/dev/null || exit 1
-rework_verdict held failure-1 review.result fail >/dev/null || exit 1
+base=$(git -C "$REPO" rev-parse HEAD)
+tree=$(git -C "$REPO" rev-parse 'HEAD^{tree}')
+fixture_commit() { git -C "$REPO" -c user.name=t -c user.email=t@t commit-tree "$tree" "$@"; }
+reviewed=$(fixture_commit -p "$base" -m 'fixture: reviewed before clearance')
+unrelated=$(fixture_commit -m 'fixture: independent root')
+rework_verdict held failure-1 review.result fail "review.sha=$reviewed" >/dev/null || exit 1
 rework_verdict held early-clear design.review pass >/dev/null || exit 1
 rework_verdict held failure-2 review.result fail >/dev/null || exit 1
 eq 'a design pass while clear does not reset a failure' "$(num step.redesign)" 1
 blocked=$(rework_verdict held blocked-pass review.result pass 2>&1); rc=$?
 eq 'a held step rejects a code pass' "$rc" 2
 eq 'a held step rejects completion through event.sh' "$(event step.done step.id=held step.evidence=HEAD >/dev/null 2>&1; echo $?)" 2
+start before-clear before-clear codex reviewer held
 rework_verdict held real-clear design.review pass >/dev/null || exit 1
 eq 'an old review cannot let the reopened step complete' "$(step_cmd done held HEAD >/dev/null 2>&1; echo $?)" 2
+denied() {
+  local label=$1 want=$2 out rc
+  shift 2
+  out=$("$@" 2>&1); rc=$?
+  case "$rc:$out" in
+    2:*"$want"*) eq "$label" yes yes ;;
+    *) eq "$label" "$rc:$out" "2:$want" ;;
+  esac
+}
+denied 'clearance HEAD cannot be reused' 'commit after' rework_verdict held same-head review.result pass
+denied 'non-descendant code cannot be passed' 'commit after' rework_verdict held unrelated review.result pass "review.sha=$unrelated"
+denied 'code reviewed before clearance cannot be passed' 'already recorded' rework_verdict held old-sha review.result pass "review.sha=$reviewed"
 git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m 'fix: revised step' || exit 1
+denied 'an earlier dispatch cannot approve new code after clearance' 'dispatch predates' event review.result review.step=held review.reviewer=before-clear review.dispatch=before-clear review.verdict=pass review.points=int:0
 rework_verdict held after-clear review.result pass >/dev/null || exit 1
+denied 'a different completion SHA does not borrow the pass' 'fresh code review pass' step_cmd done held "$reviewed"
 step_cmd done held HEAD >/dev/null || exit 1
 rework_verdict held failure-3 review.result fail >/dev/null || exit 1
 rework_verdict held failure-4 review.result fail >/dev/null || exit 1
@@ -34,6 +57,17 @@ eq 'the second batch survives design clearance and reopens the completion' "$(nu
 rework_verdict held too-late-design design.review pass >/dev/null || exit 1
 eq 'a design pass alone cannot clear the manager hold' "$(step_cmd done held HEAD >/dev/null 2>&1; echo $?)" 2
 eq 'a foreign Codex thread cannot rule' "$(run env -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=foreign bash "$BIN/step.sh" rule held abandon --reason denied >/dev/null 2>&1; echo $?)" 2
+denied 'executor cannot drop a manager hold' 'requires a manager ruling' step_cmd drop held bypass
+denied 'executor cannot replan a manager hold' 'requires a manager ruling' event step.replan step.id=held step.from=old step.to=new step.plan=plan
+denied 'ruling needs a reason' 'needs a reason' step_cmd rule held abandon
+denied 'change-plan rejects the same plan version' 'requires a different plan version' step_cmd rule held change-plan --plan "$plan_file" --reason unchanged
+denied 'split rejects duplicate ids' 'distinct new step ids' step_cmd rule held split --into x,x --reason duplicate
+denied 'unknown ruling action is refused' 'ruling must be split' event step.ruling step.id=held step.action=other step.reason=test
+denied 'caller cannot supply manager identity' 'taken from the calling session' event step.ruling step.id=held step.action=abandon step.reason=test managerSession=s1
+denied 'Claude subagent identity cannot use the manager session' 'current manager session' run env CLAUDE_CODE_AGENT_ID=child bash "$BIN/step.sh" rule held abandon --reason denied
+out=$(printf '%s\n' '{"agent_id":"child"}' | bash "$BIN/ruling_hook.sh")
+case "$out" in *'"permissionDecision": "deny"'*) eq 'Bash hook refuses a subagent ruling' yes yes ;;
+  *) eq 'Bash hook refuses a subagent ruling' "$out" deny ;; esac
 event_ok rotation.end next=r-after-hold trigger=hook
 printf 'r-after-hold\n' > "$STATE/rotation.current"
 out=$(step_cmd list)
@@ -42,6 +76,8 @@ case "$out" in
   *) eq 'the next round automatically lists the carried hold' "$out" 'manager-hold' ;;
 esac
 step_cmd rule held split --into held-a,held-b --reason narrower >/dev/null || exit 1
+denied 'a repeated ruling is refused' 'not waiting for a manager ruling' step_cmd rule held abandon --reason duplicate
+denied 'split children must be named by the ruling' 'no manager split authorizes' step_cmd add held-z --class general --from held outside
 step_cmd add held-a --class general --from held first >/dev/null || exit 1
 eq 'a split child starts under design' "$(step_cmd done held-a HEAD >/dev/null 2>&1; echo $?)" 2
 PYTHONPATH="$BIN" PYTHONDONTWRITEBYTECODE=1 python3 - "$EV" <<'PY'
@@ -52,7 +88,8 @@ rows = [e["review"] for e in events if e["kind"] == "review.result"]
 assert [row["ordinal"] for row in rows] == list(range(1, 6))
 assert all(row["try"] == 1 and row["type"] == "code" and len(row["sha"]) in (40, 64) for row in rows)
 assert [e["step"]["ordinal"] for e in events if e["kind"] == "step.redesign"] == [1, 2]
-assert any(e["kind"] == "step.carry" and e["rotationId"] == "r-after-hold" for e in events)
+carry = next(e["step"] for e in events if e["kind"] == "step.carry" and e["rotationId"] == "r-after-hold")
+assert carry["class"] == "general" and carry["tries"][0]["try"] == 1
 assert any(e["kind"] == "step.ruling" and e["managerSession"] == "s1" for e in events)
 PY
 eq 'the kernel derives the review try, ordinal, type and carried identity' "$?" 0
@@ -60,14 +97,20 @@ eq 'the kernel derives the review try, ordinal, type and carried identity' "$?" 
 
 step_cmd add late --class general verify >/dev/null || exit 1
 step_cmd start late >/dev/null || exit 1
-rework_verdict late late-first review.result fail >/dev/null || exit 1
 claude_dispatch late-failure rotation:reviewer late
 start late-reviewer late-failure claude reviewer late
 verdict review.result review late late-reviewer late-failure fail >/dev/null || exit 1
 step_cmd done late HEAD >/dev/null || exit 1
 claude_stop late-failure late-reviewer rotation:reviewer
-out=$(step_cmd list)
-case "$out" in
-  *late*redesign*) eq 'a late confirmed failure reopens the recorded completion' yes yes ;;
-  *) eq 'a late confirmed failure reopens the recorded completion' "$out" 'late redesign' ;;
-esac
+out=$(run python3 "$BIN/step_lib.py" view "$EV" r-after-hold info late)
+eq 'a single late confirmed failure reopens the raw step state' "${out%%$'\037'*}" started
+eq 'one late failure does not count as a redesign' "$(num step.redesign)" 2
+denied 'a clear step cannot be ruled' 'not waiting for a manager ruling' step_cmd rule late abandon --reason denied
+denied 'caller cannot set code ordinal' 'assigned by the kernel' event review.result review.step=late review.verdict=pass review.reviewer=late-reviewer review.ordinal=int:9
+denied 'caller cannot set code review type' 'assigned by the kernel' event review.result review.step=late review.verdict=pass review.reviewer=late-reviewer review.type=code
+denied 'review needs a SHA' 'needs review.sha' run bash "$BIN/event.sh" review.result review.step=late review.verdict=pass review.reviewer=late-reviewer
+denied 'review SHA must resolve' 'does not resolve' event review.result review.step=late review.verdict=pass review.reviewer=late-reviewer review.sha=missing-r3-commit
+denied 'design review does not take a commit' 'uses design.planVersion' event design.review design.step=late design.verdict=pass design.reviewer=late-reviewer design.sha=HEAD
+for derived in step.redesign step.rejected step.carry; do
+  denied "$derived is kernel-owned" 'recorded by review submission' event "$derived" step.id=late
+done

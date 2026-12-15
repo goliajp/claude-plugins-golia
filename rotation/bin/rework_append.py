@@ -17,16 +17,16 @@ def reject(record, state, message):
     body = {"id": record["step"]["id"], "requestedKind": record["kind"],
             "class": state.status, "ordinal": state.count, "reason": message}
     print(f"step {body['id']}: {message}", file=sys.stderr)
-    return [ancillary(record, "step.rejected", "step", body)], 2
+    return [ancillary(record, "step.rejected", "step", body)], 3
 
 
-def ruled_records(record, ledger, state):
+def ruled_records(record, events, ledger, state):
     body = record["step"]
     action = body.get("action")
     session = record.get("managerSession")
     if state.status != "manager-hold":
         return reject(record, state, "the step is not waiting for a manager ruling")
-    if not session or session != manager_session(ledger.events) or (
+    if not session or session != manager_session(events) or (
         os.environ.get("CLAUDE_CODE_SESSION_ID") and record.get("managerAgent")
     ):
         return reject(record, state, "a ruling requires the current manager session")
@@ -64,7 +64,7 @@ def checked_step(record, path, rid):
     if rid != current_round() or (rid and round_end(events, rid)):
         return reject(record, state, "the step's rotation closed or changed")
     if kind == "step.ruling":
-        return ruled_records(record, ledger, state)
+        return ruled_records(record, events, ledger, state)
     if kind == "step.add":
         declared = any(
             e["kind"] == "step.ruling" and fields(e.get("step")).get("id") == step["from"]

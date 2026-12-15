@@ -70,6 +70,7 @@ design.review	executor	no	design.step design.verdict design.reviewer	a review of
 step.redesign	job	no	step.id	a batch of failed reviews that requires design or a manager ruling
 step.ruling	manager	no	step.id step.action step.reason	manager ruling on a held step
 step.carry	job	no	step.id step.originRound	a manager hold queued in a new rotation
+step.reopen	job	no	step.id step.review	a late confirmed review invalidated completion
 step.rejected	job	no	step.id step.reason	a refused step operation
 manager.start	manager	no	-	manager_log.sh
 manager.spawn	manager	no	-	manager_log.sh

@@ -130,7 +130,7 @@ review s7 4 fail
 expect_eq "fixture: event.sh recorded the four reviews (and the two of the earlier round)" "$(count "$STATE/events.jsonl" review.result)" 6
 expect_eq "a third failed review records no second step.redesign" "$(count "$STATE/events.jsonl" step.redesign)" 1
 r=$(reason "$(pre tw2 rotation:worker 's7#5 again')")
-expect_has "a worker for the step is refused" "$r" "step s7 failed review 3 times in this round.*design\.review"
+expect_has "a worker for the step is refused" "$r" "step s7 failed review 2 times in this round.*design\.review"
 r=$(reason "$(pre tw3 rotation:worker-mech 's7#5 again')")
 expect_has "worker-mech for the step is refused" "$r" "step s7"
 expect_eq "another step's worker is allowed" "$(pre tw4 rotation:worker 's8#1 other')" ""

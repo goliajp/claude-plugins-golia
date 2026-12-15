@@ -128,7 +128,7 @@ def apply(st, k, s, e):
         st['state'], st['evidence'] = 'done', s.get('evidence', '')
         if tr:
             tr['done'] = {'sha': s.get('sha'), 'evidence': s.get('evidence'), 'ts': e.get('ts') or 0}
-    elif k == 'step.redesign' and s.get('schema') == 2 and st['state'] == 'done':
+    elif k == 'step.reopen' and st['state'] == 'done':
         st['state'], st['evidence'] = 'started', None
         if tr:
             tr['done'] = None
@@ -166,6 +166,7 @@ def steps(events, rid=None):
             out.setdefault(key, new_step(e, s, i))
             if k == 'step.carry':
                 out[key]['state'] = 'started'
+                out[key]['tries'] = [dict(attempt, done=None, fail=None) for attempt in s.get('tries', [])]
                 out[key]['note'] = 'manager ruling carried from ' + (s.get('originRound') or 'previous rotation')
         elif key in out:
             apply(out[key], k, s, e)
@@ -229,7 +230,7 @@ def view(log, rid, mode, arg=None, repo=None):
         ordered = effective_order(ledger)
         for st in rows:
             state = calculate(ledger, st["id"], ordered)
-            if state.status in ("manager-hold", "redesign", "design-required"):
+            if st["state"] in ("planned", "started", "done") and state.status in ("manager-hold", "redesign", "design-required"):
                 st["state"] = "started"
                 st["note"] = f"{state.status}: redesign {state.count}"
                 st["rework"] = state.status

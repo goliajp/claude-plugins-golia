@@ -7,7 +7,7 @@
               is not registered or has an agent.end after its registration (a worker paused on its own task runs on).
   redesign    a committing worker for a step (the description's `<step>#<attempt>`) whose review failed twice in the
               round (review.result verdict=fail) since the last design.review verdict=pass of that step: the step is
-              back in design, and only a passing review of its revised design lets a worker at it again.
+              back in design, and a qualifying design pass releases the first redesign; a later hold needs a manager ruling.
 
 The dispatch hook records the holds in agent.dispatch (`held`) in every mode and refuses the call in enforce mode.
 """
@@ -96,7 +96,9 @@ def holds(events, rid, ty, step=None):
         if state.status == "manager-hold":
             out.append({"hold": "manager-hold", "step": step, "reviews": fails,
                         "why": f"step {step} reached redesign {state.count}; the manager must rule"})
-        elif state.status in ("redesign", "design-required", "closed"):
+        elif state.status == "closed":
+            out.append({"hold": "closed", "step": step, "why": f"step {step} was closed by a manager ruling"})
+        elif state.status in ("redesign", "design-required"):
             out.append({"hold": "redesign", "step": step, "reviews": fails,
                         "why": f"step {step} failed review {len(fails)} times in this round and is back to design: no worker "
                                f"for it until its revised design passes review (`event.sh design.review design.step={step} "

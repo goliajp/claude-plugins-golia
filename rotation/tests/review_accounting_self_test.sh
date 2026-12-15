@@ -21,6 +21,10 @@ eq() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); echo "ok   $1"; else fail=$(
 run() { env -u CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID=s1 ROTATION_PROJECT_DIR="$REPO" ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$TMP/conf" ROTATION_PROJECT_SH=/dev/null "$@"; }
 event() {
   if [ "$1" = review.result ]; then
+    local arg
+    for arg in "$@"; do
+      case "$arg" in review.sha=*) run bash "$BIN/event.sh" "$@"; return ;; esac
+    done
     run bash "$BIN/event.sh" "$@" review.sha=HEAD
   else
     run bash "$BIN/event.sh" "$@"
@@ -164,7 +168,7 @@ eq 'close Markdown names the completed reviewer with no result' "$?" 0
 
 . "$HERE/fixtures/review_identity_cases.sh"
 
-for race in duplicate round; do
+for race in duplicate round rework; do
   run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" "$race"
   eq "$race is decided under the actual append lock" "$?" 0
   out=$(run python3 "$HERE/fixtures/review_append_race.py" "$BIN" "$STATE" "$TMP" "$race" --without-lock 2>&1)

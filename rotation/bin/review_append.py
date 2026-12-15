@@ -127,6 +127,13 @@ def review_transition(record, events, rid, step, dispatch, before):
         result = fields(event.get("review"))
         if (event.get("kind") == "review.result" and event.get("id") not in prior_ids
                 and result.get("dispatch") == dispatch and result.get("step") == step):
+            if record["kind"] in CHECK_KINDS and result.get("verdict") == "fail":
+                planned = steps(ledger.events, rid).get((rid, step))
+                if planned and planned["state"] == "done":
+                    last = planned["tries"][-1] if planned["tries"] else None
+                    if not last or last["try"] == result["try"]:
+                        records.append(ancillary(record, "step.reopen", "step",
+                                                 {"id": step, "review": event["id"], "try": result["try"]}))
             return records, 0, (rid, step, result["try"], event["id"])
     return records, 0, None
 
