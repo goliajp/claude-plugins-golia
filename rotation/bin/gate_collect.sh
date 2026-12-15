@@ -7,10 +7,13 @@
 # The run is the latest remote.start with remote.kind=gate whose remote.sha matches <sha> (full or prefix, either
 # way). A single-platform gate is that one job. A multi-platform gate records that row as its local summary and one
 # remote.start per platform, remote.kind gate-<platform>: its jobs are the platform rows of the sha recorded after
-# the summary row (or, when none follows it, between the previous summary row of the sha and it), the latest of each
+# the summary row and nothing earlier (the gate records its summary row first), the latest of each
 # platform. The summary row lists the platforms the run expects (remote.platforms): each must have its row; a
 # platform row not listed (a conditional platform) is collected too, its end marker required like any other; a run
 # with platform rows and no list is refused, so a platform that never registered is never read as a complete gate.
+# A run never reaches back before its summary row: a host-less summary row with no platform row after it is refused
+# (11) when it has a list, and when earlier runs of the sha have platform rows; with neither it is a local
+# single-platform gate.
 # The project's ROTATION_GATE_COLLECT_CMD copies a job's log here and reads the counts with the same parse
 # function its gate command uses; the kernel never reads counts out of a log. Called once per job as
 #   <cmd> <sha> <remote log> <host or -> <local copy path>
@@ -38,7 +41,8 @@
 #       that sha already exists · 7 the collect command exited non-zero · 8 it printed no well-formed GATE-COLLECT
 #       line · 9 a local copy is missing or lacks the end marker · 10 a log records another sha ·
 #       11 the platforms are not complete: a platform the summary row lists (remote.platforms) has no row in the
-#       run, or the run has platform rows and the summary row lists none
+#       run, or the run has platform rows and the summary row lists none, or a host-less summary row has no
+#       platform row after it while earlier runs of the sha have some
 #       Nothing is appended on any exit but 0 and 1.
 
 set -u
@@ -83,10 +87,8 @@ anchor = events[a]
 sha = str(rem(anchor).get('sha'))
 platform_row = lambda i: (events[i].get('kind') == 'remote.start' and str(rem(events[i]).get('kind') or '').startswith('gate-')  # noqa: E731
                           and same(str(rem(events[i]).get('sha') or ''), sha))
+# a run is its summary row and the platform rows after it; an earlier run's rows are never read as this one's
 rows = [i for i in range(a + 1, len(events)) if platform_row(i)]
-if not rows:
-    lo = idx[-2] + 1 if len(idx) > 1 else 0
-    rows = [i for i in range(lo, a) if platform_row(i)]
 latest = {}
 for i in rows:
     latest[rem(events[i])['kind']] = i
@@ -120,6 +122,12 @@ if expected:
               f"{','.join(missing)} recorded no remote.start in the most recent run (present: {','.join(there) or 'none'}): "
               f"the job never registered, its result is not on record and the gate is incomplete; run the gate again")
         raise SystemExit(11)
+elif not latest and not rem(anchor).get('host') and any(platform_row(i) for i in range(a)):
+    print(f"the most recent run of {sha} (summary remote.start {anchor.get('at')}) has no gate-<platform> row after its "
+          f"summary row while earlier runs of the sha have some: nothing is registered for this run, and an earlier "
+          f"run's rows are not its result · a multi-platform gate records its summary row first, then its platform rows "
+          f"(docs/configuration.md#the-gate-collect-command); run the gate again")
+    raise SystemExit(11)
 elif latest:
     print(f"the run of {sha} has platform rows ({','.join('gate-' + p for p in there)}) but its summary remote.start "
           f"({anchor.get('at')}) carries no remote.platforms: a platform that never registered cannot be told from one "

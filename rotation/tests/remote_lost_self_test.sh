@@ -13,8 +13,10 @@
 #   failure       a gate with F > 0: gate.end as before, no remote.lost, `gate --collect` refuses (6)
 #   launcher      remote.end present, no gate.end: collectable, no second remote.end
 #   contract      exit 255 with a failing gate.end: WARN gate.contract, no remote.lost
-#   rerun         two runs of one sha: the collect reads the most recent run, single and multi-platform, with the
-#                 platform rows recorded before or after the summary row
+#   rerun         two runs of one sha: the collect reads the most recent run, single and multi-platform; platform
+#                 rows recorded before the summary row are not the run's (no remote.lost, refused 11)
+#   boundary      run 2 lost with complete logs, run 3 only its summary row: refused (11) with or without a list,
+#                 run 2's logs not read; run 2 lost, run 3 complete: run 3's counts only
 #   refused       a platform whose log lacks the end marker: exit 9 naming the platform, nothing appended
 #   platforms     the summary row's remote.platforms: a listed platform that never registered → the adapter names
 #                 it and records no remote.lost for it, the collect refuses (11) with no gate.end; none registered
@@ -272,17 +274,19 @@ expect_eq "multi rerun: its two platforms" "$(since "$n0" gate.end '[(p["platfor
 expect_eq "multi rerun: linux's remote.end is fail" "$(since "$n0" remote.end '(e["remote"]["kind"], e["remote"]["status"])' | tr '\n' ' ')" \
   "('gate-mac', 'ok') ('gate-linux', 'fail') ('gate', 'fail') "
 
-# platform rows recorded before the summary row: still the most recent run
+# platform rows recorded before the summary row are not the run's: the summary row comes first
 R=$C9
-for t in a b; do
-  play "ev remote.start remote.kind=gate-mac \"remote.sha=\$1\" remote.log=/logs/pre-$t.log \"remote.marker=^DONE gate\" remote.host=r1" \
-    'ev remote.start remote.kind=gate "remote.sha=$1" remote.log=gate-summary.log "remote.marker=^ALL DONE" remote.platforms=list:mac' 'exit 255'
-  gate "$R" >/dev/null 2>&1
-done
-runner_log r1 /logs/pre-a.log "$R" "1 pass / 5 fail / 0 skip"
-runner_log r1 /logs/pre-b.log "$R" "2 pass / 0 fail / 0 skip"
-out=$(collect "$R" 2>/dev/null); rc=$?
-expect_eq "platform rows first: the most recent run's" "$rc $out" "0 2 pass / 0 fail / 0 skip"
+play "ev remote.start remote.kind=gate-mac \"remote.sha=\$1\" remote.log=/logs/pre-a.log \"remote.marker=^DONE gate\" remote.host=r1" \
+  'ev remote.start remote.kind=gate "remote.sha=$1" remote.log=gate-summary.log "remote.marker=^ALL DONE" remote.platforms=list:mac' 'exit 255'
+n0=$(lines)
+out=$(gate "$R" 2>&1)
+expect_eq "platform rows first: no remote.lost for a row before the summary row" "$(count "$n0" remote.lost)" 0
+expect_has "platform rows first: mac is named as never registered" "$out" "platform\(s\) mac listed on the summary row"
+runner_log r1 /logs/pre-a.log "$R" "2 pass / 0 fail / 0 skip"
+n0=$(lines)
+out=$(collect "$R" 2>&1); rc=$?
+expect_eq "platform rows first: collect refuses (11)" "$rc" 11
+expect_eq "platform rows first: nothing appended" "$(lines)" "$n0"
 
 # ── the expected platforms on the summary row ───────────────────────────
 for i in 1 2 3 4 5 6; do echo "p$i" > "$M/a.txt"; g commit -q -am "feat: p$i"; eval "P$i=\$(g rev-parse HEAD)"; done
@@ -366,6 +370,42 @@ gate "$R" >/dev/null 2>&1
 runner_log r1 /logs/one.log "$R" "2 pass / 0 fail / 0 skip"
 out=$(collect "$R" 2>/dev/null); rc=$?
 expect_eq "single platform, no list: collected as before" "$rc $out" "0 2 pass / 0 fail / 0 skip"
+
+# ── the run boundary: a run is its summary row and the platform rows after it ──
+for i in 1 2 3; do echo "q$i" > "$M/a.txt"; g commit -q -am "feat: q$i"; eval "Q$i=\$(g rev-parse HEAD)"; done
+plog() { echo "ev remote.start remote.kind=gate-$1 \"remote.sha=\$1\" remote.log=/logs/$1-$3.log \"remote.marker=^DONE gate\" remote.host=$2"; }
+# run 2 complete on its runners but lost; run 3 recorded only its summary row before the session dropped
+for list in mac,linux ''; do
+  R=$Q1; [ -n "$list" ] || R=$Q2
+  play "$(summary mac,linux)" "$(plog mac r1 run2)" "$(plog linux r2 run2)" 'exit 255'
+  gate "$R" >/dev/null 2>&1
+  runner_log r1 /logs/mac-run2.log "$R" "3 pass / 0 fail / 0 skip"
+  runner_log r2 /logs/linux-run2.log "$R" "4 pass / 0 fail / 0 skip"
+  play "$(summary "$list")" 'exit 255'
+  gate "$R" >/dev/null 2>&1
+  : > "$CALLS"
+  n0=$(lines)
+  out=$(collect "$R" 2>&1); rc=$?
+  expect_eq "run 3 summary only (list '${list}'): collect refuses (11)" "$rc" 11
+  expect_eq "run 3 summary only (list '${list}'): nothing appended" "$(lines)" "$n0"
+  expect_eq "run 3 summary only (list '${list}'): run 2's logs are not read" "$(grep -c . "$CALLS")" 0
+done
+expect_has "run 3 summary only, no list: the refusal says nothing is registered for this run" "$out" \
+  "^gate --collect: the most recent run of $Q2 .* has no gate-<platform> row after its summary row .*nothing is registered for this run"
+# run 2 lost, run 3 complete: run 3's counts only
+R=$Q3
+play "$(summary mac,linux)" "$(plog mac r1 q3a)" "$(plog linux r2 q3a)" 'exit 255'
+gate "$R" >/dev/null 2>&1
+play "$(summary mac,linux)" "$(plog mac r1 q3b)" "$(plog linux r2 q3b)" 'exit 255'
+gate "$R" >/dev/null 2>&1
+runner_log r1 /logs/mac-q3a.log "$R" "1 pass / 7 fail / 0 skip"
+runner_log r2 /logs/linux-q3a.log "$R" "1 pass / 7 fail / 0 skip"
+runner_log r1 /logs/mac-q3b.log "$R" "5 pass / 0 fail / 0 skip"
+runner_log r2 /logs/linux-q3b.log "$R" "6 pass / 0 fail / 1 skip"
+n0=$(lines)
+out=$(collect "$R" 2>/dev/null); rc=$?
+expect_eq "run 3 complete: its counts only" "$rc $out" "0 11 pass / 0 fail / 1 skip"
+expect_eq "run 3 complete: its logs" "$(since "$n0" gate.end '[p["log"] for p in e["gate"]["platforms"]]')" "['/logs/mac-q3b.log', '/logs/linux-q3b.log']"
 
 # ── the close spares a lost job until it is collected or given up ───────
 # the runner is a recording ssh: the reaper's command for a pid is observed, never run

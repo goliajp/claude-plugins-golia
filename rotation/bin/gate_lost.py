@@ -2,11 +2,13 @@
 """The runner jobs of a gate run whose end was not obtained: adapter_run.sh calls this after the project's gate
 command exited 3 or more (did not finish: the ssh dropped, a sync failed, the end marker was not read).
 
-A run is the events appended while the command ran. When it wrote no gate.end, every gate remote.start of the run
-(remote.kind gate, or gate-<platform> for one platform of several) with no remote.end of the same log (or kind and
-sha) is lost: its job may still be running, or may have ended clean, and only its log can tell. One printed JSON
-object per such job is the `remote` of a remote.lost event. The host-less remote.start of kind gate a multi-platform
-gate records beside its platform rows is the local summary, not a runner job, and gets none.
+A run is the events appended while the command ran, from its last remote.start of kind gate on (a multi-platform
+gate records its summary row first; platform rows before it are not this run's). When it wrote no gate.end, every
+gate remote.start of the run (remote.kind gate, or gate-<platform> for one platform of several) with no remote.end
+of the same log (or kind and sha) is lost: its job may still be running, or may have ended clean, and only its log
+can tell. One printed JSON object per such job is the `remote` of a remote.lost event. The host-less remote.start of
+kind gate a multi-platform gate records before its platform rows is the local summary, not a runner job, and gets
+none.
 
 A platform the summary row lists (remote.platforms) with no remote.start in the run never registered its job: it
 gets no remote.lost (there is no remote.start to copy), and a line on stderr names it.
@@ -38,6 +40,11 @@ def lost(events, rc):
                     f"`gate --collect` refuses a sha that has a gate.end · a gate command whose end marker was not "
                     f"obtained writes no gate.end and exits 255 or its own code >= 3, then the job is collected "
                     f"(docs/configuration.md#a-lost-connection)")
+    # the run is the last summary row and the gate rows after it (the gate records its summary row first): rows
+    # recorded before it are an earlier attempt's, never this run's jobs
+    summaries = [i for i, e in enumerate(events) if e.get('kind') == 'remote.start'
+                 and isinstance(e.get('remote'), dict) and e['remote'].get('kind') == 'gate']
+    events = events[summaries[-1]:] if summaries else events
     starts = []
     for e in events:
         r = e.get('remote') if isinstance(e.get('remote'), dict) else {}
