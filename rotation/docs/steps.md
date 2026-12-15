@@ -122,12 +122,14 @@ Codex uses its thread as the session. For a Claude session, the kernel can addit
 managed launcher supplies the subagent identifier.
 For subagents, the Bash hook searches both the original text and an ANSI-C-decoded copy. For each search it
 lowercases the text and retains only ASCII letters, digits, periods, underscores, slashes, hyphens and whitespace.
-It allows narrowly defined read-only commands and ordinary step operations. Read-only commands may use globs, discard stderr to
-`/dev/null`, or follow a literal `cd <dir> &&` prefix. Use an editing tool for documentation that mentions rulings
-inside here-documents. A malformed hook payload exits 1 without a denial, which Claude Code treats as nonblocking.
-These checks guard against accidental invocation. A ruling verb supplied indirectly through a variable, positional
-arguments, `xargs`, or stdin falls outside this check, as do rulings in another script file and direct event-log
-writes. They require separate identity controls.
+It allows narrowly defined read-only commands and ordinary step operations. Read-only commands may use globs,
+discard stderr to `/dev/null`, or follow a literal `cd <dir> &&` prefix. Use an editing tool for documentation that
+mentions rulings inside here-documents. A malformed hook payload exits 1 without a denial, which Claude Code
+treats as nonblocking.
+These checks guard against accidental invocation. An indirect command name or noun, including a glob in either
+position, may escape recognition. A ruling verb supplied through a variable, positional arguments, `xargs` or
+stdin also falls outside this check. Rulings in another script and direct event-log writes require separate
+identity controls.
 
 Record debug findings with `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
 debug.report=`.

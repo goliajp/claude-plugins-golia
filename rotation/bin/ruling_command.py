@@ -1,5 +1,6 @@
 """Keep subagent Bash calls mentioning a ruling within a read-only shell subset."""
 
+from fnmatch import fnmatchcase
 import json
 import re
 import shlex
@@ -15,6 +16,7 @@ TOKEN = re.compile(
     r"""|[^\s"'$`<>(){};&|\\#!~]+|(?P<join>&&|\|\||[;|\n])|[ \t]+"""
 )
 READERS = {"grep", "cat", "head", "tail", "wc", "jq"}
+STEP_VERBS = {"add", "start", "retry", "note", "done", "fail", "replan", "drop", "list", "next"}
 SEARCH_FLAGS = re.compile(
     r"-(?:[A-CeFfHhilnNoqrsSuvwxz0-9]+)|--(?:line-number|fixed-strings|ignore-case|smart-case|"
     r"no-heading|with-filename|files-with-matches|count|hidden|no-ignore|glob=.+|type=.+|regexp=.+)"
@@ -42,28 +44,26 @@ def mentions_ruling(command):
     if RULING.search(RULING_CHARS.sub("", command.lower())):
         return True
     decoded = ANSI_QUOTED.sub(lambda match: ANSI_ESCAPE.sub(ansi_escape, match[1]), command)
-    return RULING.search(RULING_CHARS.sub("", decoded.lower())) is not None
+    return bool(RULING.search(RULING_CHARS.sub("", decoded.lower()))) or glob_ruling(command)
 
 
-def non_ruling_verb(verb):
-    return bool(verb) and verb.lower() != "rule"
-
-
-def ordinary_step(words):
+def step_verb(words):
+    if not words:
+        return None
     command, *rest = words
     name = command.rsplit("/", 1)[-1].lower()
     if name in ("bash", "sh"):
         if rest and rest[0] == "--":
             rest = rest[1:]
         if not rest or rest[0].startswith("-"):
-            return False
+            return None
         command, *rest = rest
         name = command.rsplit("/", 1)[-1].lower()
-        return name == "step.sh" and bool(rest) and non_ruling_verb(rest[0])
+        return rest[0] if name == "step.sh" and rest else None
     if name == "step.sh":
-        return bool(rest) and non_ruling_verb(rest[0])
+        return rest[0] if rest else None
     if name != "hardev":
-        return False
+        return None
     args = iter(rest)
     verbs = []
     options = True
@@ -75,8 +75,8 @@ def ordinary_step(words):
         elif not options or (arg != "--json" and not arg.startswith(("--project=", "--lane="))):
             verbs.append(arg)
         if len(verbs) == 2:
-            return verbs[0] == "step" and non_ruling_verb(verbs[1])
-    return False
+            return verbs[1] if verbs[0] == "step" else None
+    return None
 
 
 def literal_options(args, flags):
@@ -111,31 +111,45 @@ def files(args):
     return all(not arg.startswith(("-", "*", "?", "[")) and "=" not in arg for arg in args)
 
 
-def benign_segment(segment, separator=None):
-    words = shlex.split("".join(segment))
+def benign_segment(words, separator):
     if not words:
         return True
     if words[0] == "cd":
         return (separator == "&&" and len(words) == 2 and bool(words[1])
                 and not words[1].startswith("-") and not set(words[1]) & set("*?[]"))
-    return reader(words) or ordinary_step(words)
+    return reader(words) or step_verb(words) in STEP_VERBS
+
+
+def shell_segments(command):
+    segment, end = [], 0
+    for token in TOKEN.finditer(command):
+        if token.start() != end:
+            raise ValueError("unsupported shell syntax")
+        end = token.end()
+        if token.lastgroup == "join":
+            yield shlex.split("".join(segment)), token[0]
+            segment.clear()
+        elif token.lastgroup != "stderr":
+            segment.append(token[0])
+    if end != len(command):
+        raise ValueError("unsupported shell syntax")
+    yield shlex.split("".join(segment)), None
+
+
+def glob_ruling(command):
+    if not any(char in command for char in "*?["):
+        return False
+    # A verb glob can create a ruling even when stripping punctuation cannot spell it.
+    try:
+        return any(fnmatchcase("rule", verb) for words, _ in shell_segments(command)
+                   if (verb := step_verb(words)) is not None)
+    except ValueError:
+        return False
 
 
 def permitted(command):
-    # Use the original shell text to check exceptions. Normalization is only for detecting ruling text.
-    segment, end = [], 0
     try:
-        for token in TOKEN.finditer(command):
-            if token.start() != end:
-                return False
-            end = token.end()
-            if token.lastgroup == "join":
-                if not benign_segment(segment, token[0]):
-                    return False
-                segment.clear()
-            elif token.lastgroup != "stderr":
-                segment.append(token[0])
-        return end == len(command) and benign_segment(segment)
+        return all(benign_segment(words, separator) for words, separator in shell_segments(command))
     except ValueError:
         return False
 

@@ -14,6 +14,10 @@ invocation = hooks[0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(bin_dir.pa
 ruling = "hardev step rule s1 abandon --reason x"
 refused = (
     ruling,
+    "hardev step [r]ule s1 abandon --reason x",
+    "bash step.sh ru[l]e s1 abandon --reason x",
+    "hardev step r*e s1 abandon --reason x",
+    "cd docs && hardev --lane main step r*e s1 abandon --reason x",
     "bash .claude/rotation/step.sh rule s1 abandon --reason x",
     "bash .claude/rotation/event.sh step.ruling step.id=s1",
     'hardev st""ep rule s1 abandon --reason x',
@@ -88,7 +92,7 @@ allowed = (
     'hardev step start s1 --branch rule',
     'hardev step -- done s1 "rule checked"',
     'cd docs && hardev step note s1 "step.ruling explained"',
-    *(f'hardev step {verb} s1 "lint rule fixed"' for verb in ("fail", "drop", "retry", "replan")),
+    *(f'hardev step {verb} s1 "lint rule fixed"' for verb in ("fail", "drop", "retry", "replan", "list", "next")),
     *(f'bash "{bin_dir}/step.sh" {verb} s1 "rule fixed"'
       for verb in ("note", "add", "start", "done", "fail", "drop", "retry", "replan")),
     f'"{bin_dir}/step.sh" note s1 "rule fixed"',
