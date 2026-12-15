@@ -26,7 +26,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 |---|---|---|
 | `worker` | ordinary and hard implementation | worker |
 | `worker-mech` | mechanical changes: renames, formatting, per-list edits, tests of an existing shape | worker |
-| `worker-sonnet` | first attempt of a general or mech step in an enabled pilot with dispatch enforce mode; use the Opus worker for product rework | worker |
+| `worker-sonnet` | first attempt of a general or mech step registered in the current round, in enforce mode, with no review or product failure for that step id | worker |
 | `collector` | wrapping up remote jobs that have ended: collecting their results, the close segments' wrap-up, copying evidence, removing worktrees and remote copies | worker |
 | `debug` | a step that has failed twice: reproduction and root cause | worker |
 | `reviewer` | the diff of one commit or change | reviewer |

@@ -26,7 +26,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dispatch_holds import COMMITTING, SONNET_WORKER  # noqa: E402
-from dispatch_policy import product_retry, would_permit  # noqa: E402
+from dispatch_policy import in_force  # noqa: E402
 from step_lib import SIZE, TIERS, bound, class_rows, git, read_events, steps, table  # noqa: E402,F401
 from evidence_lib import (CHECK_REMOTES, check_of, covers, for_step, launch_of, review_events_for_arbiter,  # noqa: E402,F401
                           review_try_matches, same, window)
@@ -171,6 +171,16 @@ def ladder_down(st, tr, sig, b, rungs):
     return 'to-manager', 7, f"budgets spent: {reason}", {}
 
 
+def would_permit(events, st, tr, to_tier, kdir):
+    row = in_force(table(os.path.join(kdir, 'tiers.tsv')), to_tier) or {}
+    disp = [e['dispatch'] for e in events if e.get('kind') == 'agent.dispatch' and isinstance(e.get('dispatch'), dict)
+            and e['dispatch'].get('step') == st['id']]
+    sub = disp[-1].get('subagentType') if disp else None
+    if not sub or sub == f'rotation:{SONNET_WORKER}':
+        sub = 'rotation:worker'
+    return {'subagentType': sub, 'model': row.get('model'), 'effort': row.get('effort'), 'fromTier': tr.get('tier'), 'toTier': to_tier}
+
+
 def debug_problem(doc):
     v = doc.get('debug') if isinstance(doc.get('debug'), dict) else {}
     if not isinstance(v.get('step'), str) or not v['step'] or type(v.get('try')) is not int:
@@ -183,11 +193,10 @@ def debug_problem(doc):
 OBSERVE = ' (observe: recorded, no action asked)'
 
 
-def implements(d, suggestion):
-    """a dispatch that carries out the step (worker, worker-mech, debug), not a review or lookup about it"""
+def implements(d):
+    """a worker, worker-mech or debug dispatch, or an allowed worker-sonnet after a non-pass suggestion"""
     t = d.get('type') or str(d.get('subagentType') or '').split(':')[-1]
-    return (t in COMMITTING and (t != SONNET_WORKER or
-            (d.get('decision') == 'allow' and product_retry(suggestion)))) or t == 'debug'
+    return (t in COMMITTING and (t != SONNET_WORKER or d.get('decision') == 'allow')) or t == 'debug'
 
 
 def infer_tries(events, st, rungs):
@@ -195,20 +204,20 @@ def infer_tries(events, st, rungs):
     opens the next try as that suggestion (inferred)"""
     while st['tries']:
         tr = st['tries'][-1]
-        sug = [e['arbiter'] for e in events if e.get('kind') == 'arbiter.suggest' and isinstance(e.get('arbiter'), dict)
-               and e['arbiter'].get('step') == st['id'] and e['arbiter'].get('try') == tr['try']
-               and e['arbiter'].get('action') not in ('pass', 'to-manager')]
-        if not sug:
+        suggestions = [(index, e['arbiter']) for index, e in enumerate(events)
+                       if e.get('kind') == 'arbiter.suggest' and isinstance(e.get('arbiter'), dict)
+                       and e['arbiter'].get('step') == st['id'] and e['arbiter'].get('try') == tr['try']
+                       and e['arbiter'].get('action') not in ('pass', 'to-manager')]
+        if not suggestions:
             return
-        s_ts = max(e.get('ts') or 0 for e in events if e.get('kind') == 'arbiter.suggest'
-                   and (e.get('arbiter') or {}).get('key') == sug[-1].get('key'))
-        d = next((e for e in events if e.get('kind') == 'agent.dispatch' and (e.get('ts') or 0) > s_ts
-                  and (e.get('dispatch') or {}).get('step') == st['id'] and implements(e['dispatch'], sug[-1])), None)
+        index, suggestion = suggestions[-1]
+        d = next((e for e in events[index + 1:] if e.get('kind') == 'agent.dispatch'
+                  and (e.get('dispatch') or {}).get('step') == st['id'] and implements(e['dispatch'])), None)
         if d is None:
             return
-        act = sug[-1]['action']
+        act = suggestion['action']
         counts = (rungs.get(act) or {}).get('counts_attempt') == 'yes'
-        tier = ((d['dispatch'].get('expected') or {}).get('tier')) or sug[-1].get('toTier') or tr['tier']
+        tier = ((d['dispatch'].get('expected') or {}).get('tier')) or suggestion.get('toTier') or tr['tier']
         if tier == 'sonnet-medium':
             tier = 'main'
         moved = {k: tr[k] for k in ('done', 'fail') if tr.get(k) and tr[k]['ts'] > (d.get('ts') or 0)}

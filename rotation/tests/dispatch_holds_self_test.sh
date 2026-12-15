@@ -202,6 +202,30 @@ printf 'r-cur\n' > "$STATE/rotation.current"
 henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1
 expect_has "a trusted failure in a previous round blocks Sonnet" "$(reason "$(pre ts-earlier rotation:worker-sonnet 's1#1 retry')")" 'retry it through the Opus worker route'
 
+fresh earlier_product
+ev '{"kind":"arbiter.suggest","rotationId":"r-prev","arbiter":{"step":"s1","action":"retry-same"}}'
+ev '{"kind":"step.add","rotationId":"r-prev","step":{"id":"s2","class":"general","text":"repair"}}'
+ev '{"kind":"step.start","rotationId":"r-prev","step":{"id":"s2","base":"bbb222","tier":"main"}}'
+ev '{"kind":"step.fail","rotationId":"r-prev","step":{"id":"s2","try":1,"evidence":"product failure"}}'
+henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s2 --class general repair >/dev/null || exit 1
+expect_has "an earlier round product suggestion blocks Sonnet" "$(reason "$(pre ts-earlier-advice rotation:worker-sonnet 's1#1 retry')")" 'product rework'
+expect_has "an earlier round product failure without a suggestion blocks Sonnet" "$(reason "$(pre ts-earlier-fail rotation:worker-sonnet 's2#1 retry')")" 'product rework'
+
+fresh off_mode
+henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1
+printf 'ROTATION_DISPATCH_MODE=off\n' > "$CONF"
+expect_has "off still refuses Sonnet" "$(reason "$(pre ts-off rotation:worker-sonnet 's1#1 implement')")" 'requires ROTATION_DISPATCH_MODE=enforce'
+expect_eq "off records the Sonnet rejection" "$(last_dispatch "$STATE/events.jsonl" 'd["decision"]')" deny
+
+printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
+fresh append_error
+henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1
+before=$(count "$STATE/events.jsonl" agent.dispatch)
+out=$(ulimit -f 0; pre ts-unwritable rotation:worker-sonnet 's1#1 implement' 2>/dev/null)
+expect_has "a Sonnet dispatch fails closed when its event cannot be appended" "$(reason "$out")" 'could not be recorded'
+expect_eq "the unwritable log gained no dispatch" "$(count "$STATE/events.jsonl" agent.dispatch)" "$before"
+
 fresh policy_error
 before=$(count "$STATE/events.jsonl" agent.dispatch)
 ORIGINAL_KBIN=$KBIN
@@ -214,6 +238,11 @@ KBIN="$BROKEN/bin"
 out=$(pre ts-broken rotation:worker-sonnet 's1#1 implement')
 expect_has "a policy error denies Sonnet" "$(reason "$out")" 'requires a successful dispatch check'
 expect_eq "the failing policy did not admit a dispatch" "$(count "$STATE/events.jsonl" agent.dispatch)" "$before"
+printf '%s\n' 'printf "%s" "$UNSET_DISPATCH_FIXTURE"' > "$BROKEN/bin/lib.sh"
+out=$(pre ts-aborted rotation:worker-sonnet 's1#1 implement' 2>/dev/null); rc=$?
+expect_eq "a shell error returns a usable hook result" "$rc" 0
+expect_has "a shell error before policy evaluation denies Sonnet" "$(reason "$out")" 'requires a successful dispatch check'
+cp "$ORIGINAL_KBIN/lib.sh" "$BROKEN/bin/lib.sh"
 KBIN=$ORIGINAL_KBIN
 touch "$BROKEN/.rotation-release"
 printf 'type\nkernel_role\nworker\n' > "$BROKEN/roles.tsv"

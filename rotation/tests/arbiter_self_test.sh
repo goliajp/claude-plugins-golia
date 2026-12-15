@@ -206,8 +206,13 @@ fresh resume_sonnet; opening; done_try 1 bbb222
 out=$(arb --after gate --rc 124 --sha bbb222)
 expect_has "8 Sonnet recovery fixture starts with an environment rerun" "$out" "ARBITER rerun-same step=s3 try=1"
 evnow 100 '"kind":"agent.dispatch","dispatch":{"id":"sonnet-resume","decision":"allow","step":"s3","attempt":1,"subagentType":"rotation:worker-sonnet","type":"worker-sonnet","expected":{"tier":"sonnet-medium"}}'
+evnow 101 '"kind":"step.done","step":{"id":"s3","try":1,"evidence":"bbb222","sha":"bbb222"}'
 out=$(arb --after gate --rc 124 --sha bbb222)
-expect_has "8 a Sonnet recovery stays on the first attempt" "$out" "ARBITER rerun-same step=s3 try=1"
+expect_has "8 a Sonnet recovery opens try 2 without consuming an attempt" "$out" "ARBITER rerun-same step=s3 try=2 attempt=1"
+evnow 200 '"kind":"agent.dispatch","dispatch":{"id":"sonnet-resume-again","decision":"allow","step":"s3","attempt":1,"subagentType":"rotation:worker-sonnet","type":"worker-sonnet","expected":{"tier":"sonnet-medium"}}'
+evnow 201 '"kind":"step.done","step":{"id":"s3","try":1,"evidence":"bbb222","sha":"bbb222"}'
+out=$(arb --after gate --rc 124 --sha bbb222)
+expect_has "8 a third environment fault exhausts the Sonnet recovery budget" "$out" "ARBITER to-manager step=s3 try=3 attempt=1"
 
 # one failing gate over two steps with no verdict: nobody is blamed
 fresh unattr

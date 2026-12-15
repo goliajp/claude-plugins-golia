@@ -13,7 +13,7 @@
 #   observe (default)  record only
 #   enforce            also refuse general-purpose, and a model or effort that differs from the expectation; the
 #                      refusal lists the types to dispatch instead
-#   off                nothing
+#   off                skip ordinary dispatches; record and refuse worker-sonnet
 #
 # The lane: the one whose events register the caller's agent_id, else the lane of the payload's cwd, else the
 # first lane. Always exits 0; a refusal is the permissionDecision on stdout. A failure of the hook itself (no
@@ -35,9 +35,12 @@ deny_unchecked_sonnet() {
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"worker-sonnet requires a successful dispatch check in a supported kernel"}}'
   fi
 }
-. "$SCRIPT_DIR/hook_release.sh" <<<"$input"
+if "$sonnet"; then
+  trap 'rc=$?; if [ "$rc" -ne 0 ]; then deny_unchecked_sonnet; exit 0; fi' EXIT
+fi
+. "$SCRIPT_DIR/hook_release.sh" <<<"$input" || exit 1
 _ROTATION_MAIN_TREE=1
-. "$SCRIPT_DIR/lib.sh"
+. "$SCRIPT_DIR/lib.sh" || exit 1
 [ -d "$PROJECT_ROTATION_DIR" ] || { deny_unchecked_sonnet; exit 0; }
 
 if [ -z "$ROTATION_LANE" ] && [ -z "${ROTATION_STATE_DIR:-}" ] && [ -d "$CLAUDE_DIR/rotation-lanes" ]; then
@@ -66,7 +69,7 @@ if caller:
   fi
   if [ -n "$lane" ] && [ -d "$CLAUDE_DIR/rotation-lanes/$lane" ]; then
     printf '%s' "$input" | ROTATION_LANE=$lane bash "$0"
-    exit 0
+    exit "$?"
   fi
 fi
 

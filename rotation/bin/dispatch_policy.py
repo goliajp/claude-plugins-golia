@@ -4,7 +4,7 @@ import os
 
 from dispatch_holds import SONNET_WORKER, failed_reviews
 from evidence_lib import check_of, window
-from step_lib import steps, table
+from step_lib import steps
 
 SONNET_TYPE = f"rotation:{SONNET_WORKER}"
 
@@ -12,16 +12,6 @@ SONNET_TYPE = f"rotation:{SONNET_WORKER}"
 def in_force(tiers, tier, family="claude"):
     rows = [t for t in tiers if t["tier"] == tier and t["family"] == family and t["status"] in ("active", "canary")]
     return rows[-1] if rows else None
-
-
-def would_permit(events, st, tr, to_tier, kdir):
-    row = in_force(table(os.path.join(kdir, 'tiers.tsv')), to_tier) or {}
-    disp = [e['dispatch'] for e in events if e.get('kind') == 'agent.dispatch' and isinstance(e.get('dispatch'), dict)
-            and e['dispatch'].get('step') == st['id']]
-    sub = disp[-1].get('subagentType') if disp else None
-    if not sub or sub == f'rotation:{SONNET_WORKER}':
-        sub = 'rotation:worker'
-    return {'subagentType': sub, 'model': row.get('model'), 'effort': row.get('effort'), 'fromTier': tr.get('tier'), 'toTier': to_tier}
 
 
 def product_retry(suggestion):
@@ -33,17 +23,21 @@ def product_retry(suggestion):
     return action in ("retry-same", "escalate", "debug", "replan")
 
 
-def product_failed(events, rid, plan):
-    current = [e for e in events if e.get("rotationId") == rid]
-    if any(e.get("kind") == "arbiter.suggest" and e["arbiter"].get("step") == plan["id"]
-           and product_retry(e["arbiter"]) for e in current):
+def product_failed(events, step):
+    if any(e.get("kind") == "arbiter.suggest" and e["arbiter"].get("step") == step
+           and product_retry(e["arbiter"]) for e in events):
         return True
-    if not plan["tries"]:
-        return False
-    last = plan["tries"][-1]
-    check = check_of(current, last, os.getcwd())
-    return (bool(check and check["state"] == "fail")
-            or bool(last["fail"] and not any(e["kind"] == "quota.hit" for e in window(current, plan, last))))
+    for (rid, ident), plan in steps(events).items():
+        if ident != step:
+            continue
+        current = [e for e in events if e.get("rotationId") == rid]
+        for attempt in plan["tries"]:
+            check = check_of(current, attempt, os.getcwd())
+            if check and check["state"] == "fail":
+                return True
+            if attempt["fail"] and not any(e["kind"] == "quota.hit" for e in window(current, plan, attempt)):
+                return True
+    return False
 
 
 def review_failed(events, step):
@@ -63,7 +57,7 @@ def sonnet_hold(events, rid, step, attempt, mode, subagent_type):
             why = "worker-sonnet requires a step recorded as general or mech in this round"
         elif review_failed(events, step):
             why = f"step {step} failed review: retry it through the Opus worker route when dispatch holds clear"
-        elif product_failed(events, rid, plan):
+        elif product_failed(events, step):
             why = f"step {step} needs product rework: use the Opus worker route"
         elif attempt != 1 or (plan["tries"] and plan["tries"][-1]["attempt"] != 1):
             why = "worker-sonnet is limited to the first implementation attempt of the step"
