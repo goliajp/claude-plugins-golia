@@ -97,9 +97,10 @@ claude_stop missing-abnormal missing-id rotation:reviewer '[]' claude-sonnet-5-5
 # A manager who already ended gives trigger.sh its real no-stop evidence.
 run bash "$BIN/step.sh" add s-no-stop --class general test >/dev/null || exit 1
 run bash "$BIN/step.sh" start s-no-stop >/dev/null || exit 1
-claude_dispatch missing-stop rotation:reviewer s-no-stop
-start missing-stop-claim missing-stop claude reviewer s-no-stop
-out=$(verdict review.result review s-no-stop missing-stop-claim missing-stop fail 2>&1) || exit 1
+claude_dispatch missing-stop rotation:reviewer s-no-stop-unclaimed
+claude_dispatch declared-no-stop rotation:reviewer s-no-stop
+start missing-stop-claim declared-no-stop claude reviewer s-no-stop
+out=$(verdict review.result review s-no-stop missing-stop-claim declared-no-stop fail 2>&1) || exit 1
 ! grep -q '^ARBITER ' <<<"$out"
 eq 'the no-stop candidate verdict stays pending before reaping' "$?" 0
 claude_dispatch past-stop rotation:reviewer s-past-stop
@@ -130,9 +131,11 @@ rows = {row["dispatch"]: row for row in report["dispatches"]}
 assert rows["linked-abnormal"]["abnormal"] and rows["linked-abnormal"]["status"] == "linked"
 assert rows["missing-abnormal"]["abnormal"] and rows["missing-abnormal"]["status"] == "missing"
 no_stop = rows["missing-stop"]
-assert no_stop["state"] == "unresolved" and no_stop["abnormal"] and no_stop["status"] == "pending"
-assert no_stop["checks"][0]["reason"] == "no stop matched"
-assert no_stop["results"][0]["authority"] == "pending"
+assert no_stop["state"] == "unresolved" and no_stop["abnormal"] and no_stop["status"] == "pending", no_stop
+assert no_stop["checks"][0]["reason"] == "no stop matched", no_stop
+claimed = rows["declared-no-stop"]
+assert claimed["state"] == "running" and claimed["abnormal"] and claimed["status"] == "pending", claimed
+assert claimed["checks"][0]["reason"] == "no stop matched" and claimed["results"][0]["authority"] == "pending", claimed
 assert not any(row["kind"] == "arbiter.suggest" and row["arbiter"]["step"] == "s-no-stop" for row in events)
 current = json.load(open(sys.argv[2]))["results"]["reviewEvidence"]
 assert current["completed"] == current["properlyLinked"] == current["tracked"] == 0
