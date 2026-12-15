@@ -248,6 +248,31 @@ HENV_CWD="$REPO/subdir" henv bash "$KBIN/step.sh" replan s1 --plan "$PLAN_DIR/r2
 expect_has "replan records a project-relative input as an absolute path" "$(grep -F '"kind":"step.replan"' "$STATE/events.jsonl")" '"plan":".*/bundles/main/bundle-a/r2\.plan\.md#s1"'
 expect_eq "another plan number in the same bundle can reuse an id after a review failure" "$(pre ts-other-review rotation:worker-sonnet 's1#1 implement')" ""
 
+
+fresh confirmed_review
+henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN" implement >/dev/null || exit 1
+pre ts-review rotation:reviewer 's1#1 review' >/dev/null || exit 1
+henv bash "$KBIN/event.sh" agent.start agent.id=sonnet-review agent.name=sonnet-review \
+  agent.role=reviewer agent.review.family=claude agent.review.type=reviewer \
+  agent.review.dispatch=ts-review agent.review.step=s1 agent.review.attempt=int:1 >/dev/null || exit 1
+henv bash "$KBIN/event.sh" review.result review.sha=HEAD review.step=s1 review.try=int:1 \
+  review.verdict=fail review.points=int:1 review.reviewer=sonnet-review review.dispatch=ts-review >/dev/null || exit 1
+expect_eq "an unconfirmed review failure does not block Sonnet" "$(pre ts-pending rotation:worker-sonnet 's1#1 implement')" ""
+transcript="$TMP/agent-sonnet-review.jsonl"
+printf '%s\n' '{"type":"assistant","effort":"medium","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"fixture"}]}}' > "$transcript"
+printf '%s\n' '{"toolUseId":"ts-review"}' > "${transcript%.jsonl}.meta.json"
+printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"sonnet-review","agent_type":"rotation:reviewer","agent_transcript_path":"%s","background_tasks":[]}\n' \
+  "$transcript" | henv bash "$KBIN/subagent_stop_hook.sh" || exit 1
+expect_has "the confirmed failure blocks Sonnet in the current round" \
+  "$(reason "$(pre ts-confirmed rotation:worker-sonnet 's1#1 implement')")" 'retry it through the Opus worker route'
+printf 'r-next\n' > "$STATE/rotation.current"
+henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN" implement >/dev/null || exit 1
+expect_has "the confirmed failure follows the same plan across rounds" \
+  "$(reason "$(pre ts-confirmed-history rotation:worker-sonnet 's1#1 implement')")" 'retry it through the Opus worker route'
+henv bash "$KBIN/step.sh" replan s1 --plan "$PLAN_DIR/r2.plan.md" >/dev/null || exit 1
+expect_eq "the confirmed historical failure does not carry to a different plan" \
+  "$(pre ts-confirmed-other-plan rotation:worker-sonnet 's1#1 implement')" ""
+
 fresh earlier_product
 ev '{"kind":"step.add","rotationId":"r-prev","step":{"id":"s1","class":"general","plan":"main/bundle-a/r1.plan.aaaaaaaa.md"}}'
 ev '{"kind":"arbiter.suggest","rotationId":"r-prev","arbiter":{"step":"s1","action":"retry-same"}}'
