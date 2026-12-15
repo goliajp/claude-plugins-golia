@@ -204,8 +204,9 @@ round() {
   if [ "$recorded" -eq 1 ]; then
     expect_eq "$tag gate through adapter_run exits 0" "$rc" 0
     expect_has "$tag gate terminal line" "$out" '12 pass / 0 fail / 1 skip'
-    expect_has "$tag remote.start gate.end remote.end on record" "$(kinds "$EV")" 'remote.start gate.end remote.end$'
-    expect_has "$tag gate.end names the sha" "$(tail -2 "$EV" | head -1)" "\"sha\": ?\"$HEAD\""
+    expect_has "$tag remote.start gate.end remote.end gate.exit on record" "$(kinds "$EV")" 'remote.start gate.end remote.end gate.exit$'
+    expect_has "$tag gate.end names the sha" "$(tail -3 "$EV" | head -1)" "\"kind\": ?\"gate.end\".*\"sha\": ?\"$HEAD\""
+    expect_has "$tag gate.exit records the exit 0" "$(tail -1 "$EV")" "\"exit\": ?\{\"sha\": ?\"$HEAD\", ?\"rc\": ?0\}"
   else
     expect_eq "$tag gate without gate.end: adapter_run refuses the claim (64)" "$rc" 64
     expect_has "$tag adapter_run names what is missing" "$out" 'without its record: event gate.end'
