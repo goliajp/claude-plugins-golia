@@ -218,7 +218,7 @@ else
   if [ "${#missing[@]}" -gt 0 ]; then
     skip=$((skip + 1))
     echo "SKIP real alt ($("$ALT" --version 2>/dev/null)): waiting for alt to provide:"
-    printf '       alt -C <dir> %s\n' "${missing[@]}"
+    printf '       alt -C <dir> %s\n' ${missing[@]+"${missing[@]}"}
   else
     (cd "$AR" && for i in 2 3; do echo "$i" > "f$i"; "$ALT" add "f$i" >/dev/null 2>&1; "$ALT" commit -m "feat: change $i" >/dev/null 2>&1; done
      echo x > fx; "$ALT" add fx >/dev/null 2>&1; "$ALT" commit -m $'feat: by a worker\n\nAgent-Origin: w1' >/dev/null 2>&1

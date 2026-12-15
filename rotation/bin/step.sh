@@ -185,10 +185,10 @@ case "$CMD" in
     check_bound_plan
     [ -z "$BY" ] || KV+=("step.classifiedBy=$BY")
     if [ "${#CLAIMS[@]}" -gt 0 ]; then
-      KV+=("step.claim=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${CLAIMS[@]}")")
+      KV+=("step.claim=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' ${CLAIMS[@]+"${CLAIMS[@]}"})")
     fi
     [ -z "$FROM" ] || KV+=("step.from=$FROM")
-    rec step.add "step.id=$ID" "step.text=$TEXT" "${KV[@]}" ;;
+    rec step.add "step.id=$ID" "step.text=$TEXT" ${KV[@]+"${KV[@]}"} ;;
   start)
     need planned started
     kv_lines < <(where_kv)
@@ -256,7 +256,7 @@ case "$CMD" in
         KV+=("step.plan=$PLAN" "step.to=$to") ;;
       *) usage ;;
     esac
-    rec step.ruling "step.id=$ID" "step.action=$TEXT" "step.reason=$REASON" "${KV[@]}" ;;
+    rec step.ruling "step.id=$ID" "step.action=$TEXT" "step.reason=$REASON" ${KV[@]+"${KV[@]}"} ;;
   drop)
     [ -n "$TEXT" ] || { echo "step.sh: drop needs the reason" >&2; exit 2; }
     need planned started

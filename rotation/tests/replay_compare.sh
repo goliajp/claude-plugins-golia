@@ -199,7 +199,7 @@ recover_watch() {
 }
 
 ndiff=0; nunstable=0; i=0
-for proj in "${PROJECTS[@]}"; do
+for proj in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
   i=$((i + 1))
   proj=$(cd "$proj" 2>/dev/null && pwd) || { echo "replay_compare: no such directory: $proj" >&2; exit 2; }
   pname=$(basename "$proj")

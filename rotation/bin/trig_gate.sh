@@ -164,7 +164,7 @@ TRIG4_BLACKLIST=(
 )
 if [ -n "${ROTATION_BLACKLIST_EXTRA:-}" ]; then
   IFS=';' read -r -a extra_bl <<< "$ROTATION_BLACKLIST_EXTRA"
-  for p in "${extra_bl[@]}"; do
+  for p in ${extra_bl[@]+"${extra_bl[@]}"}; do
     [ -n "$p" ] && TRIG4_BLACKLIST+=("$p")
   done
 fi
@@ -455,7 +455,7 @@ check_trig4() {
     return
   fi
   local p
-  for p in "${TRIG4_BLACKLIST[@]}"; do
+  for p in ${TRIG4_BLACKLIST[@]+"${TRIG4_BLACKLIST[@]}"}; do
     if trig4_hit "$p" "$body"; then
       hits+=("$p")
     fi

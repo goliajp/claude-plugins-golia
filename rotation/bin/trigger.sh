@@ -130,7 +130,7 @@ closing_id=$(autorun_current_rotation_id)
 while IFS= read -r row; do
   [ -n "$row" ] || continue
   IFS=$'\t' read -r -a f <<<"$row"
-  autorun_record_event "${f[@]}"
+  autorun_record_event ${f[@]+"${f[@]}"}
 done <<UNVERIFIED
 $(python3 "$SCRIPT_DIR/dispatch_audit.py" unverified "$EVENTS_LOG" "$closing_id")
 UNVERIFIED

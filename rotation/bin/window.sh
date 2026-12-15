@@ -108,4 +108,4 @@ PY
 fi
 [ -z "$HOST" ] || fields+=("window.host=$HOST")
 [ -z "$REASON" ] || fields+=("window.reason=$REASON")
-"$SCRIPT_DIR/event.sh" "$KIND" "${fields[@]}"
+"$SCRIPT_DIR/event.sh" "$KIND" ${fields[@]+"${fields[@]}"}

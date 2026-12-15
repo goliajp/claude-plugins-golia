@@ -93,7 +93,7 @@ while IFS= read -r row; do
     DENY\ *) deny=${row#DENY } ;;
     NOTE\ *) notice=${row#NOTE } ;;
     *) IFS=$'\t' read -r -a f <<<"$row"
-       if ! autorun_record_event "${f[@]}" && [[ "$row" == *'"type":"worker-sonnet"'* ]]; then
+       if ! autorun_record_event ${f[@]+"${f[@]}"} && [[ "$row" == *'"type":"worker-sonnet"'* ]]; then
          deny="worker-sonnet dispatch could not be recorded"
        fi ;;
   esac

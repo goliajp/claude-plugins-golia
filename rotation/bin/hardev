@@ -208,7 +208,7 @@ if [ "${HARDEV_DRY_RUN:-}" = 1 ]; then
   fi
   printf 'hardev-dry-run: cwd=%s ROTATION_PROJECT_DIR=%s ROTATION_LANE=%s exec %s' \
     "$(pwd)" "${ROTATION_PROJECT_DIR:--}" "${ROTATION_LANE:--}" "$target"
-  [ "${#ARGS[@]}" -eq 0 ] || printf ' %q' "${ARGS[@]}"
+  [ "${#ARGS[@]}" -eq 0 ] || printf ' %q' ${ARGS[@]+"${ARGS[@]}"}
   printf '\n'
   exit 0
 fi
