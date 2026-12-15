@@ -24,8 +24,9 @@ unprovable is a refusal: exit <code>, one line on stderr starting `gate --collec
      another remote.start of the run with no remote.end of the run: 11
   12 a remote.end of the run, or a token-less one that touches it, not exactly ok
      with rc absent or 0; a remote.abandon of it                                     12
-  13 the launcher finished: gate.start's host is this machine and the run's
-     liveness lock <state>/gate-run/<token>.live is obtained (held to the end)      12
+  13 the run and every earlier launcher of the commit have released their liveness
+     locks on this machine (held to the end)                                       12
+     one wrapped launch receipt, and no receipt of a gate exit 0 through 2          11–13
   14 fetch the job's file (remote.runLog): ssh, or ROTATION_GATE_COLLECT_FETCH_CMD   7
      verify it: first line its ROTATION-RUN (token, kind), last line its
      ROTATION-END, no other marker line, no NUL, ends with a newline, a slice
@@ -46,13 +47,13 @@ import fcntl
 import hashlib
 import json
 import os
-import posixpath
 import re
 import subprocess
 import sys
 import time
 
-from gate_live import lock_holders
+from gate_jobs import gate_kind, log_path, open_jobs
+from gate_live import lock_holders, receipts
 from gate_log import RUN_LOG, Refuse, fetch, parse, verify
 
 HEX32 = re.compile(r'[0-9a-f]{32}$')
@@ -64,10 +65,6 @@ CONTRACT = 'docs/configuration.md#the-gate-collect-command'
 def obj(e, key):
     v = e.get(key)
     return v if isinstance(v, dict) else {}
-
-
-def gate_kind(k):
-    return isinstance(k, str) and (k == 'gate' or k.startswith('gate-'))
 
 
 def is_row(e):
@@ -91,10 +88,6 @@ def full(s):
 
 def run_token(s):
     return isinstance(s, str) and bool(HEX32.fullmatch(s))
-
-
-def norm(p):
-    return posixpath.normpath(p) if isinstance(p, str) and p else None
 
 
 def git_commits(vcs, proj, prefix):
@@ -198,10 +191,10 @@ def select(events, sha, ends_nl):
     token = start.get('run')
     if not run_token(token):
         raise Refuse(13, f"the last gate.start of {sha} ({start.get('at')}) carries no valid run token: not collectable ({CONTRACT})")
-    return pos, start, token
+    return pos, start, token, [e for _, e in starts[:-1]]
 
 
-def decide(events, sha, pos, start, token, host_here):
+def decide(events, sha, pos, token):
     evs = [(i, e) for i, e in events if e is not None]
     mine = [e for _, e in evs if e.get('run') == token]
 
@@ -219,10 +212,11 @@ def decide(events, sha, pos, start, token, host_here):
     exits = [e for e in mine if e.get('kind') == 'gate.exit']
     if len(exits) > 1:
         raise Refuse(11, f"run {token} has more than one gate.exit")
+    event_exit = None
     if exits:
-        rc = obj(exits[0], 'exit').get('rc')
-        if type(rc) is not int or not 3 <= rc <= 255:
-            raise Refuse(12, f"the gate command of run {token} ({sha}) exited {rc!r} ({exits[0].get('at')}): it finished or "
+        event_exit = obj(exits[0], 'exit').get('rc')
+        if type(event_exit) is not int or not 3 <= event_exit <= 255:
+            raise Refuse(12, f"the gate command of run {token} ({sha}) exited {event_exit!r} ({exits[0].get('at')}): it finished or "
                              f"did not record a usable exit; only a run that did not finish (exit 3 or more, or a launcher "
                              f"that died) is collected")
     # 8
@@ -259,15 +253,13 @@ def decide(events, sha, pos, start, token, host_here):
         raise Refuse(13, f"the job of run {token} ({r.get('log')} on {r.get('host')}) was not started through the kernel "
                          f"wrapper (remote.wrapped, remote.runLog; ROTATION_GATE_WRAP=1 in rotation.conf): its log does "
                          f"not prove the run ({CONTRACT})")
-    for e in mine:
+    pending = open_jobs(mine)
+    for e in pending:
         q = obj(e, 'remote')
-        if e.get('kind') == 'remote.start' and not gate_kind(q.get('kind')):
-            log = norm(q.get('log'))
-            if not log or not any(x.get('kind') == 'remote.end' and norm(obj(x, 'remote').get('log')) == log
-                                  for x in mine):
-                raise Refuse(11, f"run {token} started {q.get('kind')} ({q.get('log')}) and recorded no remote.end of it")
+        if not gate_kind(q.get('kind')):
+            raise Refuse(11, f"run {token} started {q.get('kind')} ({q.get('log')}) and recorded no remote.end of it")
     # 12
-    row_logs = {norm(r.get('log'))}
+    row_logs = {log_path(r.get('log'))}
     for i, e in evs:
         if e.get('kind') not in ('remote.end', 'remote.abandon'):
             continue
@@ -286,12 +278,7 @@ def decide(events, sha, pos, start, token, host_here):
         if q.get('status') != 'ok' or ('rc' in q and (type(rc) is not int or rc != 0)):
             raise Refuse(12, f"a remote.end of run {token} ({e.get('at')}, log {q.get('log')}) has status "
                              f"{q.get('status')!r} rc {rc!r}: its result is on record and is not replaced")
-    # 13: host here (the lock is taken by the caller)
-    st = obj(start, 'start')
-    if st.get('host') != host_here:
-        raise Refuse(12, f"the launcher of run {token} ran on {st.get('host')} (pid {st.get('pid')}, started "
-                         f"{st.get('pidStart')}); its end cannot be proven from here: collect on that machine")
-    return row
+    return row, any(e is row for e in pending), event_exit
 
 
 def other_job(evs, i, q, sha, token, row_logs):
@@ -302,20 +289,23 @@ def other_job(evs, i, q, sha, token, row_logs):
         return True
     if full(q.get('sha')) and q['sha'] != sha:
         return True
-    lg = norm(q.get('log'))
+    lg = log_path(q.get('log'))
     if lg and lg not in row_logs:
         for j, e in evs:
             if j >= i:
                 break
-            if e.get('kind') == 'remote.start' and e.get('run') != token and norm(obj(e, 'remote').get('log')) == lg:
+            if e.get('kind') == 'remote.start' and e.get('run') != token and log_path(obj(e, 'remote').get('log')) == lg:
                 return True
     return False
 
 
-def take_live(state, token, start):
+def take_live(state, token, start, host_here):
     path = os.path.join(state, 'gate-run', f'{token}.live')
     st = obj(start, 'start')
     who = f"pid {st.get('pid')}, started {st.get('pidStart')}"
+    if st.get('host') != host_here:
+        raise Refuse(12, f"the launcher of run {token} ran on {st.get('host')} ({who}); "
+                         f"its end cannot be proven from here: collect on that machine")
     try:
         fd = os.open(path, os.O_RDONLY)
     except OSError:
@@ -333,6 +323,29 @@ def take_live(state, token, start):
         raise Refuse(12, f"the liveness lock {path} of run {token} cannot be read ({e}): that its launcher ({who}) "
                          f"finished cannot be proven")
     return fd
+
+
+def verify_launch(state, start, prior, token, host_here, event_exit):
+    live_fd = take_live(state, token, start, host_here)
+    # keep every acquired descriptor open while collecting
+    for earlier in prior:
+        earlier_token = earlier.get('run')
+        if not run_token(earlier_token):
+            raise Refuse(11, f"an earlier gate.start of this commit ({earlier.get('at')}) has no valid run token")
+        take_live(state, earlier_token, earlier, host_here)
+    try:
+        launches, exit_rc = receipts(live_fd)
+    except (OSError, ValueError) as e:
+        raise Refuse(11, f"run {token}: cannot read its launcher receipts ({e})") from e
+    if exit_rc is not None and exit_rc < 3:
+        raise Refuse(12, f"the gate command of run {token} exited {exit_rc} (launcher receipt): "
+                         f"its result cannot be collected")
+    if event_exit is not None and event_exit != exit_rc:
+        raise Refuse(11, f"run {token}: gate.exit and the launcher receipt disagree")
+    if launches == 0:
+        raise Refuse(13, f"run {token} has no receipt for a wrapped launch ({CONTRACT})")
+    if launches != 1:
+        raise Refuse(11, f"run {token} made {launches} wrapped launch attempts; one job log cannot represent them")
 
 
 def sha256(b):
@@ -385,9 +398,9 @@ def collect(argv):
     lock = lock_collect(state)  # noqa: F841  held until exit
     data, events, ends_nl = snapshot(events_log)
     sha = resolve(events, want, vcs, proj)
-    pos, start, token = select(events, sha, ends_nl)
-    row = decide(events, sha, pos, start, token, host_here)
-    live = take_live(state, token, start)  # noqa: F841  held until exit
+    pos, start, token, prior = select(events, sha, ends_nl)
+    row, pending, event_exit = decide(events, sha, pos, token)
+    verify_launch(state, start, prior, token, host_here, event_exit)
     r = obj(row, 'remote')
     copy = fetch(state, sha, token, r, timeout)
     slice_bytes, end_rc, copy_sha = verify(copy, sha, token, r['kind'])
@@ -404,10 +417,7 @@ def collect(argv):
                          f"failed outside the counted tests); run the gate again")
     ctx = {'rid': rid, 'head': head, 'lane': lane, 'token': token}
     out = []
-    mine = [e for _, e in events if e is not None and e.get('run') == token]
-    ends = [obj(e, 'remote') for e in mine if e.get('kind') == 'remote.end']
-    if not any(norm(end['log']) == norm(r['log']) if end.get('log')
-               else (end.get('kind'), end.get('sha')) == (r['kind'], sha) for end in ends):
+    if pending:
         out.append(envelope('remote.end', ctx, {'remote': {'kind': r['kind'], 'sha': sha, 'log': r['log'], 'host': r['host'],
                                                           'status': 'ok' if f_ == 0 else 'fail', 'rc': end_rc, 'via': 'collect'}}))
     out.append(envelope('gate.end', ctx, {

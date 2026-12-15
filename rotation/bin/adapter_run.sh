@@ -128,7 +128,7 @@ if [ "$WHAT" = gate ]; then
   # an inherited descriptor 198 (a gate started inside a gate) is closed first: bash 3.2 leaves an inherited
   # descriptor in place on `exec 198>`
   exec 198>&-
-  mkdir -p "$STATE_DIR/gate-run" && exec 198> "$LIVE" \
+  mkdir -p "$STATE_DIR/gate-run" && ( set -C; : > "$LIVE" ) && exec 198>> "$LIVE" \
     || { echo "adapter_run: gate: cannot open the liveness lock $LIVE; the gate did not run" >&2; exit 2; }
   python3 "$SCRIPT_DIR/gate_live.py" take \
     || { echo "adapter_run: gate: the liveness lock $LIVE was not obtained; the gate did not run" >&2; exit 2; }
@@ -155,8 +155,13 @@ rc=${PIPESTATUS[0]}
 # the gate command's exit, on record for `gate --collect` with the resolved sha: a run that finished (0, 1, 2) is not
 # collected
 if [ "$WHAT" = gate ]; then
+  if ! python3 "$SCRIPT_DIR/gate_live.py" exit "$LIVE" "$rc"; then
+    echo "adapter_run: gate: could not retain exit $rc in the liveness file; collection is unavailable" >&2
+    rm -f "${LIVE:?}"
+  fi
   autorun_record_event gate.exit "exit=raw:$(python3 -c 'import json,sys; print(json.dumps({"sha": sys.argv[1], "rc": int(sys.argv[2])}))' \
-    "$ROTATION_GATE_SHA" "$rc")"
+    "$ROTATION_GATE_SHA" "$rc")" \
+    || echo "adapter_run: gate: could not append gate.exit (exit $rc)" >&2
 fi
 # the arbiter reads the run's events for the steps whose commit it covers; its line goes to stderr and it never
 # changes this script's exit code

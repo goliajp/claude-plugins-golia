@@ -80,20 +80,22 @@ if [ "${ROTATION_GATE_WRAP:-0}" = 1 ] \
   && [[ ${ROTATION_GATE_SHA:-} =~ ^[0-9a-f]{40}$ ]] \
   && [[ $KIND =~ ^gate(-[A-Za-z0-9._-]+)?$ ]]; then
   T=$ROTATION_GATE_RUN
+  LIVE="$STATE_DIR/gate-run/$T.live"
   why=""
-  if [ "$RSHA" != "$ROTATION_GATE_SHA" ]; then
-    why="remote.sha=$RSHA is not ROTATION_GATE_SHA=$ROTATION_GATE_SHA"
-  elif ! [[ $RLOG =~ ^(/|~/)[A-Za-z0-9._/+-]+$ ]]; then
-    why="remote.log=$RLOG is not an absolute or ~/ path of [A-Za-z0-9._/+-]"
-  elif ! python3 -c '
-import os, sys
-try:
-    a, b = os.fstat(198), os.stat(sys.argv[1])
-except OSError:
-    sys.exit(1)
-sys.exit(0 if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) else 1)' "$STATE_DIR/gate-run/$T.live" 2>/dev/null; then
-    why="outside the launcher tree (descriptor 198 is not the run's liveness lock)"
-  fi
+  python3 "$SCRIPT_DIR/gate_live.py" launch "$LIVE"
+  case $? in
+    0)
+      if [ "$RSHA" != "$ROTATION_GATE_SHA" ]; then
+        why="remote.sha=$RSHA is not ROTATION_GATE_SHA=$ROTATION_GATE_SHA"
+      elif ! [[ $RLOG =~ ^(/|~/)[A-Za-z0-9._/+-]+$ ]]; then
+        why="remote.log=$RLOG is not an absolute or ~/ path of [A-Za-z0-9._/+-]"
+      fi ;;
+    2) why="outside the launcher tree (descriptor 198 is not the run's liveness lock)" ;;
+    *)
+      rm -f "${LIVE:?}"
+      echo "remote_run: cannot record the launch attempt; the job was not started" >&2
+      exit 2 ;;
+  esac
   if [ -n "$why" ]; then
     echo "remote_run: gate job not collectable: $why" >&2
   else
