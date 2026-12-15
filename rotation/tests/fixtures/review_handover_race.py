@@ -190,6 +190,8 @@ def stale_receipt():
     head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
     call("step.sh", "done", "s-race", head)
     call("event.sh", "gate.end", f"gate.sha={head}", "gate.pass=int:1", "gate.fail=int:1", "gate.skip=int:0")
+    # Keep an independent failure after the confirmed review reopens completion.
+    call("event.sh", "step.fail", "step.id=s-race", "step.try=int:1", "step.evidence=failed gate")
     dispatch("shared-call")
     call("event.sh", "agent.start", "agent.name=primary", "agent.id=primary", "agent.role=reviewer",
          "agent.review.dispatch=shared-call", "agent.review.type=reviewer", "agent.review.family=claude",

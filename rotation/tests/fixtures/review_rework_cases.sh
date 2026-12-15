@@ -59,7 +59,7 @@ eq 'a design pass alone cannot clear the manager hold' "$(step_cmd done held HEA
 eq 'a foreign Codex thread cannot rule' "$(run env -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=foreign bash "$BIN/step.sh" rule held abandon --reason denied >/dev/null 2>&1; echo $?)" 2
 denied 'executor cannot drop a manager hold' 'requires a manager ruling' step_cmd drop held bypass
 denied 'executor cannot replan a manager hold' 'requires a manager ruling' event step.replan step.id=held step.from=old step.to=new step.plan=plan
-denied 'ruling needs a reason' 'needs a reason' step_cmd rule held abandon
+denied 'ruling needs a reason' 'needs step.reason=' step_cmd rule held abandon
 denied 'change-plan rejects the same plan version' 'requires a different plan version' step_cmd rule held change-plan --plan "$plan_file" --reason unchanged
 denied 'split rejects duplicate ids' 'distinct new step ids' step_cmd rule held split --into x,x --reason duplicate
 denied 'unknown ruling action is refused' 'ruling must be split' event step.ruling step.id=held step.action=other step.reason=test
@@ -114,3 +114,14 @@ denied 'design review does not take a commit' 'uses design.planVersion' event de
 for derived in step.redesign step.rejected step.carry; do
   denied "$derived is kernel-owned" 'recorded by review submission' event "$derived" step.id=late
 done
+
+for terminal in dropped failed; do
+  step_cmd add "terminal-$terminal" --class general verify >/dev/null || exit 1
+  step_cmd start "terminal-$terminal" >/dev/null || exit 1
+  rework_verdict "terminal-$terminal" "$terminal-first" review.result fail >/dev/null || exit 1
+  rework_verdict "terminal-$terminal" "$terminal-second" review.result fail >/dev/null || exit 1
+done
+step_cmd drop terminal-dropped finished >/dev/null || exit 1
+step_cmd fail terminal-failed --final finished >/dev/null || exit 1
+step_cmd list --json | python3 -c 'import json,sys; rows={row["id"]:row["state"] for row in json.load(sys.stdin)}; assert rows["terminal-dropped"] == "dropped" and rows["terminal-failed"] == "failed"'
+eq 'a redesign does not resurrect dropped or finally failed work' "$?" 0

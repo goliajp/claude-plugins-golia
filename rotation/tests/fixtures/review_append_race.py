@@ -22,7 +22,7 @@ shim.write_text('#!/usr/bin/env bash\n'
                 'case "$1" in */event_json.py) exec "$REVIEW_RACE_PYTHON" "$REVIEW_RACE_PROBE" "$@" ;; esac\n'
                 'exec "$REVIEW_RACE_PYTHON" "$@"\n')
 shim.chmod(0o755)
-probe.write_text('''
+probe.write_text(r'''
 import fcntl, os, sys
 from pathlib import Path
 

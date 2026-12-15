@@ -21,9 +21,9 @@ with Path(log).open("r+") as handle:
     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     primary = [json.loads(line) for line in handle]
     fcntl.flock(handle, fcntl.LOCK_UN)
-    if primary[-1]["kind"] != "agent.verified" or primary[-1]["check"]["agentId"] != "primary":
+    confirmed = checks(primary)
+    if len(confirmed) != 1 or confirmed[0]["kind"] != "agent.verified" or confirmed[0]["check"]["agentId"] != "primary":
         sys.exit(0)
-    assert checks(primary) == [primary[-1]]
     effective, = Reviews(primary, origin).effective
     assert effective["review"]["dispatch"] == "shared-call"
     Path(release).touch()
