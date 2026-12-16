@@ -101,6 +101,8 @@ class RoundState:
         returned = [bundle for bundle in self.bundles.values() if bundle.returned]
         if len(returned) == 1:
             bundle = returned[0]
+            if bundle.used(self.ends) >= bundle.rounds:
+                return f"DECIDE {bundle.id}"
             return f"BIND {bundle.id} r{bundle.next_number()} (returned {bundle.returned})"
         if returned:
             return "DECIDE " + " ".join(bundle.id for bundle in returned)

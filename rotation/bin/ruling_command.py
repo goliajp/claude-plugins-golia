@@ -7,6 +7,11 @@ import shlex
 import sys
 
 RULING = re.compile(r"step\.ruling|step\.sh[\s\S]*?\brule\b|hardev[\s\S]*?\bstep\b[\s\S]*?\brule\b|\bstep\s+rule\b")
+BUNDLE_DECISION = re.compile(
+    r"\bbundle\.(?:open|revise|park|close)\b|\bround\.(?:unbundled|attributed)\b|"
+    r"\bbundle(?:\.sh)?\s+(?:--\s+)?(?:open|revise|park|close|bind)\b|"
+    r"\bround(?:\.sh)?\s+(?:--\s+)?(?:bind|attribute)\b|\blane\s+(?:--\s+)?accept\b|\blane_accept\.sh\b"
+)
 ANSI_QUOTED = re.compile(r"\$'((?:\\.|[^'\\])*)'", re.S)
 ANSI_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.)", re.S)
 ANSI_CONTROL = dict(zip("abeEfnrtv", "\a\b\x1b\x1b\f\n\r\t\v"))
@@ -45,6 +50,12 @@ def mentions_ruling(command):
         return True
     decoded = ANSI_QUOTED.sub(lambda match: ANSI_ESCAPE.sub(ansi_escape, match[1]), command)
     return bool(RULING.search(RULING_CHARS.sub("", decoded.lower()))) or glob_ruling(command)
+
+
+def mentions_bundle_decision(command):
+    normalized = RULING_CHARS.sub("", command.lower())
+    decoded = ANSI_QUOTED.sub(lambda match: ANSI_ESCAPE.sub(ansi_escape, match[1]), command)
+    return bool(BUNDLE_DECISION.search(normalized) or BUNDLE_DECISION.search(RULING_CHARS.sub("", decoded.lower())))
 
 
 def step_verb(words):
@@ -170,7 +181,7 @@ if __name__ == "__main__":
         sys.exit(1)
     if call.get("agent_id"):
         command = re.sub(r"\\\r?\n", "", command)
-        if mentions_ruling(command) and not permitted(command):
+        if (mentions_ruling(command) or mentions_bundle_decision(command)) and not permitted(command):
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                               "permissionDecision": "deny",
-                              "permissionDecisionReason": "step rulings belong to the manager session"}}))
+                              "permissionDecisionReason": "step rulings and bundle decisions belong to the manager session"}}))

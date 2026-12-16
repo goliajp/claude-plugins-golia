@@ -13,6 +13,10 @@ assert len(hooks) == 1 and "if" not in hooks[0] and hooks[0]["timeout"] == 10
 invocation = hooks[0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(bin_dir.parent))
 ruling = "hardev step rule s1 abandon --reason x"
 refused = (
+    "hardev bundle revise b --basis more --rounds 9",
+    "hardev --project . round bind --none close-only reason",
+    "bash bin/bundle.sh revise b --basis more --rounds 9",
+    "hardev lane accept lane/biz/r-100-ffff --replaces lane/biz/r-99-aaaa --rid r-101-eeee",
     ruling,
     "hardev step [r]ule s1 abandon --reason x",
     "bash step.sh ru[l]e s1 abandon --reason x",

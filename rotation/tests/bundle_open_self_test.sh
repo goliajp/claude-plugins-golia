@@ -10,6 +10,8 @@ git commit -q --allow-empty -m fixture
 printf '.claude/\n*.log\n' >> .git/info/exclude
 bash "$BIN/init.sh" >/dev/null
 printf '\nROTATION_PLAN_MODE=bundles\nROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
+export CODEX_THREAD_ID=bundle-manager
+"$BIN/hardev" manager start >/dev/null
 mkdir -p .claude/bundles/main/{fix-tools,another}
 cat > .claude/bundles/main/fix-tools/bundle.md <<'PAGE'
 # Fix tools
@@ -33,7 +35,8 @@ import hashlib
 import json
 from pathlib import Path
 
-opened, accepted = map(json.loads, Path(".claude/rotation-state/events.jsonl").read_text().splitlines())
+rows = list(map(json.loads, Path(".claude/rotation-state/events.jsonl").read_text().splitlines()))
+opened, accepted = [row for row in rows if row["kind"].startswith("bundle.")]
 assert (opened["kind"], accepted["kind"]) == ("bundle.open", "bundle.accept")
 assert opened["id"] != accepted["id"]
 body = opened["bundle"]
@@ -69,7 +72,8 @@ import json
 from pathlib import Path
 
 state = Path(".claude/rotation-state")
-opened, accepted, plan, bound = map(json.loads, (state / "events.jsonl").read_text().splitlines())
+rows = list(map(json.loads, (state / "events.jsonl").read_text().splitlines()))
+opened, accepted, plan, bound = [row for row in rows if row["kind"].startswith(("bundle.", "rplan."))]
 assert (plan["kind"], bound["kind"]) == ("rplan.accept", "rplan.start")
 assert plan["rotationId"] == bound["rotationId"] == (state / "rotation.current").read_text().strip()
 assert plan["rplan"] == bound["rplan"]
@@ -123,7 +127,12 @@ git commit -q --allow-empty -m 'Move the close head'
 grep -q '^TRIG-13 PASS' trigger.log
 
 "$BIN/hardev" bundle revise fix-tools --basis 'Review found a new requirement' --rounds 1 >/dev/null
-grep -q '"kind":"bundle.revise"' .claude/rotation-state/events.jsonl
+"$BIN/hardev" bundle revise fix-tools --basis 'Review found a new requirement' --rounds 1 >/dev/null
+[ "$(grep -c '"kind":"bundle.revise"' .claude/rotation-state/events.jsonl)" -eq 1 ]
+rc=0
+CODEX_THREAD_ID=implementation "$BIN/hardev" bundle revise fix-tools --basis 'extra budget' --rounds 1 > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 2 ]
+grep -Fq 'current manager session' refusal.log
 
 : > .claude/rotation-state/events.jsonl
 : > .claude/rotation-state/rotation.current
@@ -158,6 +167,7 @@ rc=0
 "$BIN/hardev" watch --once --stale 86400 > watch.log 2>&1 || rc=$?
 [ "$rc" -eq 19 ]
 grep -q '^UNBOUND ' watch.log
+"$BIN/hardev" manager start >/dev/null
 "$BIN/hardev" bundle open fix-tools >/dev/null
 "$BIN/hardev" round bind fix-tools >/dev/null
 grep -E '"kind":"rplan.start".*"late":true' .claude/rotation-state/events.jsonl
@@ -169,6 +179,7 @@ cat > .claude/rotation-state/events.jsonl <<'LEGACY'
 {"kind":"rplan.start","rotationId":"r-200-aaaa","rplan":{"bundle":"legacy","n":1}}
 {"kind":"rotation.end","rotationId":"r-200-aaaa"}
 LEGACY
+"$BIN/hardev" manager start >/dev/null
 "$BIN/hardev" bundle close legacy --next split --legacy-basis 'Migration inventory' >/dev/null
 python3 - <<'PYTHON'
 import json

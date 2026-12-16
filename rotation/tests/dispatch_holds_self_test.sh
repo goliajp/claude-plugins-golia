@@ -245,7 +245,7 @@ review s2 2 fail || exit 1
 henv bash "$KBIN/step.sh" replan s2 --plan "$PLAN_DIR/r2.plan.md" >/dev/null || exit 1
 expect_has "a current-round failure still applies after a replan" "$(reason "$(pre ts-current-replan rotation:worker-sonnet 's2#1 retry')")" 'retry it through the Opus worker route'
 HENV_CWD="$REPO/subdir" henv bash "$KBIN/step.sh" replan s1 --plan "$PLAN_DIR/r2.plan.md#s1" >/dev/null || exit 1
-expect_has "replan stores a project-relative plan path" "$(grep -F '"kind":"step.replan"' "$STATE/events.jsonl")" '"plan":"[.]claude/bundles/main/bundle-a/r2\.plan\.md#s1"'
+expect_has "replan stores a project-relative plan path" "$(grep -F '"kind":"step.replan"' "$STATE/events.jsonl")" '"plan":"bundles/main/bundle-a/r2\.plan\.md#s1"'
 expect_eq "another plan number in the same bundle can reuse an id after a review failure" "$(pre ts-other-review rotation:worker-sonnet 's1#1 implement')" ""
 
 

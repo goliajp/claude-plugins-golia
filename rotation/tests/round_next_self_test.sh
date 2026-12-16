@@ -40,6 +40,8 @@ expect_refusal() {
 }
 log=.claude/rotation-state/events.jsonl
 marker=.claude/rotation-state/rotation.current
+export CODEX_THREAD_ID=round-manager
+"$BIN/hardev" manager start >/dev/null
 sed -i.bak '/round.attributed/d' "$log"
 "$BIN/hardev" round attribute r-101-bbbb tools --basis 'verified repair'
 "$BIN/hardev" round attribute r-101-bbbb tools --basis 'verified repair'
@@ -52,6 +54,7 @@ grep -q '"late":true' "$log"
 expect_refusal "$BIN/hardev" round bind --none merge 'already declared'
 : > "$log"
 : > "$marker"
+"$BIN/hardev" manager start >/dev/null
 expect_refusal "$BIN/hardev" round bind --none repair --for missing 'gate recovery'
 "$BIN/hardev" round bind --none close-only 'close out documentation'
 [ "$("$BIN/hardev" round next)" = 'UNBUNDLED close-only' ]
@@ -61,7 +64,8 @@ import json
 import sys
 from pathlib import Path
 
-row, = map(json.loads, Path(sys.argv[1]).read_text().splitlines())
+rows = map(json.loads, Path(sys.argv[1]).read_text().splitlines())
+row, = [event for event in rows if event["kind"] == "round.unbundled"]
 assert row["rotationId"] == Path(sys.argv[2]).read_text().strip()
 assert row["kind"] == "round.unbundled"
 assert row["round"] == {"kind": "close-only", "text": "close out documentation"}

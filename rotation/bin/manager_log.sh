@@ -56,6 +56,11 @@ case "$VERB" in
     case "$2" in quota|restart|wake) ;; *) usage ;; esac
     exec bash "$SCRIPT_DIR/event.sh" manager.resume "$session" "manager.agent=raw:$(agent_json "$1" "${3:-}")" "manager.reason=$2" ;;
   verify)
+    rid=""
+    if [ "${1:-}" = --rid ]; then
+      [ "$#" -ge 3 ] || usage
+      rid=$2; shift 2
+    fi
     [ "$#" -ge 1 ] || usage
     checks=$(python3 - "$@" <<'PY'
 import json, re, sys
@@ -72,7 +77,9 @@ print('fail' if failed else 'pass')
 print(json.dumps(failed))
 PY
     ) || exit 2
-    exec bash "$SCRIPT_DIR/event.sh" manager.verify "$session" \
+    round=()
+    [ -z "$rid" ] || round=("manager.rid=$rid")
+    exec bash "$SCRIPT_DIR/event.sh" manager.verify "$session" ${round[@]+"${round[@]}"} \
       "manager.checks=raw:$(printf '%s\n' "$checks" | sed -n 1p)" \
       "manager.result=$(printf '%s\n' "$checks" | sed -n 2p)" \
       "manager.failed=raw:$(printf '%s\n' "$checks" | sed -n 3p)" ;;

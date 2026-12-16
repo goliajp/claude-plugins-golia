@@ -98,7 +98,8 @@ The model and effort a dispatch passes override the definition's, so a dispatch 
 ### Dispatch records
 
 Use `hardev agent brief TYPE` to resolve a role file and the calling
-family's launch settings. Put the returned role file first in the task
+family's launch settings. Set `ROTATION_AGENT_FAMILY=claude|codex` when
+both session variables are present or neither is available. Put the returned role file first in the task
 prompt. Set `ROTATION_AGENT_TYPE` and, when applicable,
 `ROTATION_AGENT_BUNDLE` during registration so the bundle view can group
 agents by role and the family that actually ran.

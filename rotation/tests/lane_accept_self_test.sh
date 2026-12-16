@@ -51,7 +51,11 @@ rc=0
 CODEX_THREAD_ID="$manager" "$BIN/hardev" lane accept "$new" --replaces "$old" --rid "$closed" > refusal.log 2>&1 || rc=$?
 [ "$rc" -eq 3 ]
 grep -q 'nine passing checks' refusal.log
-CODEX_THREAD_ID="$manager" "$BIN/hardev" manager verify 1=pass 2=pass 3=pass 4=pass 5=pass 6=pass 7=pass 8=pass 9=pass >/dev/null
+CLAUDE_CODE_SESSION_ID=original "$BIN/hardev" manager start >/dev/null
+CLAUDE_CODE_SESSION_ID=original "$BIN/hardev" manager verify --rid "$closed" 1=pass 2=pass 3=pass 4=pass 5=pass 6=pass 7=pass 8=pass 9=pass >/dev/null
+CLAUDE_CODE_SESSION_ID=original "$BIN/hardev" manager stop >/dev/null
+printf '%s\n' r-105-ffff > .claude/rotation-state/rotation.current
+CODEX_THREAD_ID="$manager" "$BIN/hardev" manager start >/dev/null
 CODEX_THREAD_ID="$manager" "$BIN/hardev" lane accept "$new" --replaces "$old" --rid "$closed"
 CODEX_THREAD_ID="$manager" "$BIN/hardev" lane accept "$new" --replaces "$old" --rid "$closed"
 [ "$(grep -c '"kind":"lane.accepted"' .claude/rotation-state/events.jsonl)" -eq 1 ]
@@ -65,5 +69,6 @@ row = json.loads(Path(".claude/rotation-state/events.jsonl").read_text().splitli
 assert row["kind"] == "lane.accepted" and row["tag"] == sys.argv[2]
 assert row["acceptance"]["replaces"] == sys.argv[1] and row["acceptance"]["bundle"] == "tools"
 assert row["acceptance"]["managerSession"] == "codex:fixture-manager"
+assert row["acceptance"]["verifiedBy"] == "original"
 PYTHON
 echo 'lane_accept_self_test: returned replacement requires a formal receipt'

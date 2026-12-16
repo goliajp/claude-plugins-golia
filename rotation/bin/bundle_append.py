@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 
+from bundle_manager import record_manager
 from review_append import ancillary
 from round_context import state_for_log
 from step_lib import read_events
@@ -47,9 +48,11 @@ def checked_bundle(record, path):
     from review_append import current_round, observed_round
 
     verb = record["kind"]
+    events = read_events(path)
+    if verb != "bundle.reading" and (problem := record_manager(record, events)):
+        return refuse(problem)
     if verb == "bundle.open":
         return open_bundle(record, path)
-    events = read_events(path)
     state = state_for_log(path, events)
     body = record["bundle"]
     current = state.bundles.get(body["id"])
@@ -59,6 +62,10 @@ def checked_bundle(record, path):
     if (record.get("rotationId") or "") != active or observed_round(events, active) != active:
         return refuse("the round changed during the bundle operation")
     if verb == "bundle.revise":
+        prior = next((e for e in reversed(events) if (e.get("bundle") or {}).get("id") == current.id
+                      or (e.get("rplan") or {}).get("bundle") == current.id), {})
+        if prior.get("kind") == verb and prior.get("bundle") == body:
+            return [], 0
         other = [bundle.id for bundle in state.bundles.values() if bundle.id != current.id and (bundle.status == "open" or bundle.returned)]
         if other:
             return refuse(f"close or park {', '.join(other)} first")

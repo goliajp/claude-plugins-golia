@@ -6,6 +6,7 @@ import sys
 from os import environ
 
 from bundle_lib import all_events
+from dispatch_lib import manager_session
 from step_lib import read_events
 
 
@@ -73,15 +74,17 @@ def acceptance_problem(record, own):
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
         return "the replacement merge commit is absent from the verified merging head"
     verify = latest(own[own.index(done) + 1:], "manager.verify",
-                    lambda e: e.get("rotationId") == done.get("next")
-                    and e.get("managerSession") == receipt["managerSession"])
+                    lambda e: ((e.get("manager") or {}).get("rid") or (
+                        receipt["rid"] if e.get("rotationId") == done.get("next") else None
+                    )) == receipt["rid"] and e.get("managerSession"))
     report = latest(own, "report.saved", lambda e: (e.get("report") or {}).get("rid") == receipt["rid"])
     checks = (verify.get("manager") or {}).get("checks", {}) if verify else {}
-    if not receipt["managerSession"] or not report or any(checks.get(str(n)) != "pass" for n in range(1, 10)):
+    if (not receipt["managerSession"] or receipt["managerSession"] != manager_session(own)
+            or not report or any(checks.get(str(n)) != "pass" for n in range(1, 10))):
         return "the signing manager needs a saved report and nine passing checks"
     if not all(e.get("id") for e in (met, ready, original, returned, merge, report, verify)):
         return "the receipt's source events must have stable identifiers"
     receipt.update(bundle=bundle, met=met["id"], ready=ready["id"], replacesReady=original["id"], returned=returned["id"],
-                   merge=merge["id"], report=report["id"], verify=verify["id"],
+                   merge=merge["id"], report=report["id"], verify=verify["id"], verifiedBy=verify["managerSession"],
                    sourceRound=link[2], replacedRound=prior[2], head=done["head"])
     return None

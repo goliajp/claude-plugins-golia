@@ -9,23 +9,28 @@ type=$1
 tier=$(awk -F '\t' -v type="$type" '!/^#/ && NR > 1 && $1 == type && $1 != "type" {print $3; exit}' "$KDIR/roles.tsv")
 [ -n "$tier" ] || { echo "agent brief: unknown role type '$type'" >&2; exit 2; }
 
-if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
-  family=claude
-  subagent_type=$(bash "$SCRIPT_DIR/agent_type.sh" "$type") || exit "$?"
-elif [ -n "${CODEX_THREAD_ID:-}" ]; then
-  family=codex
-  subagent_type=
-else
-  echo 'agent brief: requires CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID' >&2
-  exit 2
+family=${ROTATION_AGENT_FAMILY:-}
+if [ -z "$family" ]; then
+  case "${CLAUDE_CODE_SESSION_ID:+claude}:${CODEX_THREAD_ID:+codex}" in
+    claude:) family=claude ;;
+    :codex) family=codex ;;
+    *) echo 'agent brief: set ROTATION_AGENT_FAMILY=claude or codex when the session family is absent or ambiguous' >&2; exit 2 ;;
+  esac
 fi
+case "$family" in
+  claude) subagent_type=$(bash "$SCRIPT_DIR/agent_type.sh" "$type") || exit "$?" ;;
+  codex) subagent_type= ;;
+  *) echo 'agent brief: ROTATION_AGENT_FAMILY must be claude or codex' >&2; exit 2 ;;
+esac
+role_prompt=$type
+[ "$type" != worker-sonnet ] || role_prompt=worker
 row=$(awk -F '\t' -v tier="$tier" -v family="$family" '
   $2 == tier && $3 == family && ($6 == "active" || $6 == "canary") {model = $4; effort = $5}
   END {if (model != "") print model "\t" effort}
 ' "$KDIR/tiers.tsv")
 [ -n "$row" ] || { echo "agent brief: no $family model for tier '$tier'" >&2; exit 2; }
 
-exec python3 - "$type" "$family" "$tier" "${row%%$'\t'*}" "${row#*$'\t'}" "$KDIR/roles/$type.md" "$subagent_type" <<'PY'
+exec python3 - "$type" "$family" "$tier" "${row%%$'\t'*}" "${row#*$'\t'}" "$KDIR/roles/$role_prompt.md" "$subagent_type" <<'PY'
 import json
 import sys
 

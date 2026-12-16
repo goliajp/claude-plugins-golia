@@ -34,6 +34,12 @@ PY
 rc=0
 "$BIN/hardev" agent brief designer > /dev/null 2>&1 || rc=$?
 [ "$rc" -eq 2 ]
+rc=0
+CLAUDE_CODE_SESSION_ID=manager CODEX_THREAD_ID=manager "$BIN/hardev" agent brief designer > /dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ]
+remote=$(CLAUDE_CODE_SESSION_ID=manager CODEX_THREAD_ID=manager ROTATION_AGENT_FAMILY=codex "$BIN/hardev" agent brief designer)
+[ "$remote" = "$(cat codex.json)" ]
+ROTATION_AGENT_FAMILY=claude "$BIN/hardev" agent brief worker-sonnet | grep -Fq "/roles/worker.md"
 CODEX_THREAD_ID=manager ROTATION_AGENT_TYPE=designer ROTATION_AGENT_BUNDLE=tools ROTATION_AGENT_ID=design-id \
   "$BIN/hardev" agent start design worker claude-fable-5-2 >/dev/null
 CLAUDE_CODE_SESSION_ID=manager ROTATION_AGENT_TYPE=reviewer-plan ROTATION_AGENT_BUNDLE=tools ROTATION_AGENT_ID=review-id \

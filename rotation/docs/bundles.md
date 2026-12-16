@@ -75,7 +75,11 @@ and accepted version, before self-close.
 A returned tag reopens the bundle's integration state. A replacement ready
 tag remains pending until the merging lane's manager runs
 `hardev lane accept NEW --replaces OLD --rid MERGING_ROUND` after saving the
-merging round's report and recording all nine passing checks. The receipt
+merging round's report and recording all nine passing checks with
+`hardev manager verify --rid MERGING_ROUND ...`. The current manager can
+sign using a prior manager's verification. An exhausted returned bundle
+also requires a budget revision or a close decision before another
+bundle round. An explicitly out-of-bundle merge or close can still proceed. The receipt
 records the ready, return, merge, report and verification event IDs.
 `lane.merge.end` remains the outcome of the Git operation.
 
@@ -90,3 +94,9 @@ Install the updated PATH launcher first. Then pin projects to the new
 kernel at their rotation boundaries. Publish the plugin update last, after
 the projects it serves use the new kernel. The skill fallback serves
 projects still on a kernel that predates `manager procedure`.
+
+Register the manager before changing a bundle or binding a round.
+The kernel records the manager session on each decision. The Claude Bash
+hook refuses ordinary subagent calls to these commands. Direct script
+execution can bypass the hook, so this is an operational guard while
+managed identity is being implemented.

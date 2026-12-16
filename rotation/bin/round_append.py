@@ -6,6 +6,7 @@ import secrets
 import sys
 from pathlib import Path
 
+from bundle_manager import record_manager
 from review_append import ancillary, current_round, observed_round
 from round_context import state_for_log
 from step_lib import read_events
@@ -32,6 +33,8 @@ def annotate(record, events, state):
 
 def checked_round(record, path):
     events = read_events(path)
+    if problem := record_manager(record, events):
+        return refuse(problem)
     state = state_for_log(path, events)
     active = current_round()
     if (record.get("rotationId") or "") != active or observed_round(events, active) != active:
