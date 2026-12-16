@@ -144,6 +144,7 @@ claude plugin uninstall rotation
 
 ## Changelog
 
+- **2.7.2** — Manager receipts remain available when old receipt cleanup fails. Observe watchdogs report each manager change once per run. SessionStart refreshes superseded plugin-cache pins and preserves source and release pins.
 - **2.7.1** — Bundle decisions in enforce mode require a registered manager and proof from the current session. Observe mode reports manager mismatches while the watchdog continues. SessionStart preserves usable source and release pins. Install the launcher first, pin projects at their round boundaries, and publish the plugin before enabling enforce.
 - **2.7.0** — Bundle v2 adds a shared manager procedure, explicit round binding, versioned readings, and receipts for returned lane work. The launcher follows each project's pinned kernel. Start with observe mode and follow the [bundle rollout order](docs/bundles.md).
 
