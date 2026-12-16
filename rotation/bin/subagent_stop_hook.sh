@@ -49,7 +49,7 @@ rm -f "${err:?}"
 while IFS= read -r row; do
   [ -n "$row" ] || continue
   IFS=$'\t' read -r -a f <<<"$row"
-  autorun_record_with_review_receipt "${f[@]}" && autorun_arbitrate_review
+  autorun_record_with_review_receipt ${f[@]+"${f[@]}"} && autorun_arbitrate_review
 done <<EOF
 $out
 EOF

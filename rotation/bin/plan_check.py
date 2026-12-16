@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 
-FIELDS = ('class', 'intent', 'change', 'claim', 'how', 'accept', 'expect', 'baseline', 'deps', 'return')
+FIELDS = ('class', 'intent', 'change', 'affected', 'claim', 'how', 'accept', 'expect', 'baseline', 'deps', 'return')
 # return is optional; a mech step's change may list files only and its how may be one list or command
 REQUIRED = ('class', 'intent', 'change', 'how', 'accept', 'expect', 'baseline', 'deps')
 OUTSIDE = re.compile(r'见\s*bundle|同上|同步骤|见步骤|see the bundle|same as above|as in step|see step', re.I)
@@ -91,14 +91,43 @@ def change_files(change):
     return out
 
 
-def check_step(sid, f, repo, base):
+def affected_problems(sid, affected, cls):
+    if not affected:
+        return [f'FAIL {sid} field affected is empty or missing'] if cls in ('general', 'hard') else []
+    header, *rows = affected.splitlines()
+    match = re.fullmatch(r'`[^`]+`\s+hits=(\d+)(?:\s+(?:—|--)\s+(\S.*))?', header)
+    if not match:
+        return [f'FAIL {sid} affected needs a command in backquotes followed by hits=<number>']
+    hits, reason = int(match.group(1)), match.group(2)
+    if hits == 0:
+        if (reason and not rows) or (not reason and len(rows) == 1
+                                    and re.fullmatch(r'-\s+none\s+(?:—|--)\s+\S.*', rows[0])):
+            return []
+        return [f'FAIL {sid} affected hits=0 needs a reason on the header or a single none entry']
+    if reason:
+        return [f'FAIL {sid} affected header reason is only for hits=0']
+    count = 0
+    for row in rows:
+        item = re.fullmatch(r'-\s+\S+(?:\s+x([1-9]\d*))?\s+(?:—|--)\s+(?:change|keep):\s+\S.*', row)
+        if not item:
+            return [f'FAIL {sid} affected entry needs a path and a change or keep decision with a reason']
+        count += int(item.group(1) or 1)
+    if count != hits:
+        return [f'FAIL {sid} affected lists {count} matches, expected hits={match.group(1)}']
+    return []
+
+
+def check_step(sid, f, repo, base, bundle_v2=False):
     out = []
     cls = f.get('class', '').split()[0] if f.get('class') else ''
-    for k in REQUIRED:
+    required = ('intent', 'claim', 'accept', 'expect', 'baseline') if bundle_v2 else REQUIRED
+    for k in required:
         if not f.get(k):
             out.append(f'FAIL {sid} field {k} is empty or missing')
     if cls and cls not in ('mech', 'general', 'hard'):
         out.append(f"FAIL {sid} class '{cls}' is not mech | general | hard")
+    if bundle_v2 or f.get('affected'):
+        out += affected_problems(sid, f.get('affected'), cls)
     files = change_files(f.get('change', ''))
     if f.get('change') and not files:
         out.append(f'FAIL {sid} change names no file (write each path in backquotes)')
@@ -114,7 +143,7 @@ def check_step(sid, f, repo, base):
         for path, _ in files:
             if not any(fnmatch.fnmatch(path, g) or path.startswith(g.rstrip('*').rstrip('/') + '/') for g in claims):
                 out.append(f'FAIL {sid} claim does not cover {path}')
-    elif cls != 'mech':
+    elif cls != 'mech' and not bundle_v2:
         out.append(f'FAIL {sid} field claim is empty or missing')
     max_files, max_crates = bounds(cls) if cls else (None, None)
     if max_files is not None and len(files) > max_files:
@@ -135,7 +164,7 @@ def check_step(sid, f, repo, base):
     return out
 
 
-def check(text, repo, base=None):
+def check(text, repo, base=None, bundle_v2=False):
     head, steps = parse(text)
     out = []
     base = base or head.get('base', '').strip('`')
@@ -151,7 +180,7 @@ def check(text, repo, base=None):
         if sid in seen:
             out.append(f'FAIL {sid} step id repeated')
         seen.add(sid)
-        out += check_step(sid, f, repo, base)
+        out += check_step(sid, f, repo, base, bundle_v2=bundle_v2)
     return out
 
 
@@ -161,15 +190,18 @@ def main(argv):
         return 2
     path, base, repo = argv[0], None, os.environ.get('ROTATION_REPO') or '.'
     rest = argv[1:]
+    bundle_v2 = False
     while rest:
-        if rest[0] == '--base' and len(rest) > 1:
+        if rest[0] == '--bundle-v2':
+            bundle_v2, rest = True, rest[1:]
+        elif rest[0] == '--base' and len(rest) > 1:
             base, rest = rest[1], rest[2:]
         elif rest[0] == '--repo' and len(rest) > 1:
             repo, rest = rest[1], rest[2:]
         else:
             print(__doc__.split('\n\n')[1], file=sys.stderr)
             return 2
-    out = check(open(path, encoding='utf-8').read(), repo, base)
+    out = check(open(path, encoding='utf-8').read(), repo, base, bundle_v2=bundle_v2)
     for line in out:
         print(line)
     return 1 if out else 0

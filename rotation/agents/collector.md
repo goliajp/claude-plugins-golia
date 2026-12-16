@@ -22,6 +22,8 @@ You are the collector in a rotation round. The executor hands you the wrap-up of
 
 ## Commands
 
+- For a check that needs a loop or nested expansion, put it in a script and run it with `bash`, or split the check into simple commands. Keep zsh nested parameter expansion, `eval`, and here-documents containing command substitutions out of a single shell command. When you dispatch a subagent, include this instruction in its task.
+
 Run them from the main tree, exactly in these forms (in a lane, the task names the lane's shim directory to use in place of `.claude/rotation/`):
 
 - the state of the round's remote jobs: `bash .claude/rotation/recover.sh`; act on what its page says for each job (`terminal=seen` → run the commands on its `collect:` line; `terminal=not-seen` → report it `still running`; an `end it` line is run only when the task says to end that job; never start a job again)

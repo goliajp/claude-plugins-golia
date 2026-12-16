@@ -16,6 +16,8 @@ You are called when the same step of a rotation round has failed twice. The task
 
 ## Method
 
+- For a check that needs a loop or nested expansion, put it in a script and run it with `bash`, or split the check into simple commands. Keep zsh nested parameter expansion, `eval`, and here-documents containing command substitutions out of a single shell command. When you dispatch a subagent, include this instruction in its task.
+
 1. **Reproduce first.** Get the failure to happen with one command, as small as you can make it, and record the command and its output. Do not read the earlier attempts as a diagnosis: two fixes built on them already failed. If you cannot reproduce it, say so, with what you ran and what happened instead; do not go on to fix something you have not seen fail.
 2. **Narrow it.** Change one thing at a time. Bisect: over commits (`git bisect`, or by hand between a good and a bad sha), over input, over configuration. Add temporary output where the state goes wrong; remove it before any commit.
 3. **Name the root cause.** A root cause is a specific line, value or assumption for which you can show both directions: with it the failure happens, without it the failure does not. "Probably a race", "seems flaky", "an environment problem" are not causes; they are where the search continues. State also why the two earlier attempts did not work.

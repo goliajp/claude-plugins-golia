@@ -100,7 +100,7 @@ def stop(ident, aid):
 
 def verdict(ident, aid):
     return ("review.result", "review.step=s-race", "review.try=int:1", f"review.reviewer={aid}",
-            f"review.dispatch={ident}", "review.verdict=fail", "review.points=int:1")
+            f"review.dispatch={ident}", "review.verdict=fail", "review.points=int:1", "review.sha=HEAD")
 
 
 def park(script, *args, key, position="before", payload=None, command="bash"):
@@ -160,6 +160,18 @@ def crossed_rounds():
     print(f"{scenario}: {origin} → {middle} → {observed}, current filled once with original rejection {raw[0]['id']}")
 
 
+def retry_close():
+    close(origin)
+    trigger, resume = park("trigger.sh", "hook", key="first-close", position="interrupt-close", command=scratch / "claude")
+    ended, = [e for e in rows() if e["kind"] == "rotation.end"]
+    assert ended["rotationId"] == origin and not intent.exists()
+    resume.touch()
+    take(trigger, 2)
+    call("trigger.sh", "hook", command=scratch / "claude")
+    assert intent.read_text().strip() == ended["next"]
+    assert [e for e in rows() if e["kind"] == "rotation.end"] == [ended]
+
+
 def trusted_collision():
     dispatch("confirmed-first")
     dispatch("belated-same-id")
@@ -190,6 +202,8 @@ def stale_receipt():
     head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
     call("step.sh", "done", "s-race", head)
     call("event.sh", "gate.end", f"gate.sha={head}", "gate.pass=int:1", "gate.fail=int:1", "gate.skip=int:0")
+    # Keep an independent failure after the confirmed review reopens completion.
+    call("event.sh", "step.fail", "step.id=s-race", "step.try=int:1", "step.evidence=failed gate")
     dispatch("shared-call")
     call("event.sh", "agent.start", "agent.name=primary", "agent.id=primary", "agent.role=reviewer",
          "agent.review.dispatch=shared-call", "agent.review.type=reviewer", "agent.review.family=claude",
@@ -251,6 +265,8 @@ if os.environ["RACE_POSITION"] == "before":
 elif "kind=rotation.end" in sys.argv:
     assert text.count("os.close(fd)") == 1
     text = text.replace("os.close(fd)", "os.close(fd)\\npark()")
+    if os.environ["RACE_POSITION"] == "interrupt-close":
+        text = text.replace("\\npark()", "\\npark()\\nraise SystemExit(42)")
 exec(compile(text, str(source), "exec"))
 ''')
 try:
@@ -258,6 +274,8 @@ try:
         trusted_collision()
     elif scenario == "receipt":
         stale_receipt()
+    elif scenario == "retry-close":
+        retry_close()
     else:
         crossed_rounds()
 finally:

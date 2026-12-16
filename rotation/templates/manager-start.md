@@ -1,5 +1,7 @@
 # manager mode (read when the operator says "manager mode, continue the autorun" to a fresh session)
 
+Run `hardev manager procedure` to read the procedure from the project's pinned kernel.
+
 Placeholders in `{{…}}` are the project's; replace every one before use.
 
 The manager session does four things: verify → compose the prompt → start one rotation executor → wait for its report (never ask it to check in; reply only to a `ROTATION-ASK` line, and end the turn without a reply on any other message from it); then verify again and start the next round. **No commits, no builds, no diff review, no workers of its own, no `trigger.sh self`** (`trigger.sh manual` only when the operator says so, verbatim). While a rotation runs the manager starts no Bash of its own.

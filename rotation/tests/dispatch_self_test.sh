@@ -169,7 +169,7 @@ stop a6
 expect_eq "meta left, transcript gone: unverified, transcript not found" "$(field "$EV" agent.unverified 'e["check"]["agentId"], e["check"]["reason"]')" "('a6', 'transcript not found')"
 # matched by the prompt when there is no .meta.json
 pre tu7 "prompt seven" rotation:research >/dev/null
-transcript a7 - "prompt seven" claude-opus-5-5 medium
+transcript a7 - "prompt seven" claude-sonnet-5-5 low
 stop a7
 expect_eq "no .meta.json: matched by the prompt" "$(field "$EV" agent.verified 'e["check"]["agentId"]')" "a7"
 expect_eq "checks so far: 2 verified, 2 deviation, 2 unverified" \

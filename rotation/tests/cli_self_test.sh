@@ -3,11 +3,17 @@
 # prints the exec line instead of running it), the three global options, the project root lookup, self,
 # and the shims `init.sh --shims hardev` writes.
 set -u
+# Exercise the launcher under test even when the surrounding project pins another release.
+# The pin self-test covers delegation with this override unset.
+export HARDEV_KERNEL=self
+unset HARDEV_HANDOFF_DEPTH
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"; BIN="$ROOT/bin"; H="$BIN/hardev"
 pass=0; fail=0
 ok() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "ok   $1"; else fail=$((fail+1)); echo "FAIL $1: got [$2] want [$3]"; fi; }
 has() { if printf '%s\n' "$2" | grep -qE -- "$3"; then pass=$((pass+1)); echo "ok   $1"; else fail=$((fail+1)); echo "FAIL $1: [$2] lacks /$3/"; fi; }
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# The anonymous project-root case needs a directory outside the caller's project, even if TMPDIR is inside it.
+T=$(mktemp -d /tmp/hardev-cli.XXXXXXXX) || exit 1
+trap 'rm -rf "${T:?}"' EXIT
 T=$(cd "$T" && pwd)
 mkdir -p "$T/none"
 dry() { (cd "${CWD:-$T/none}" && env -u ROTATION_PROJECT_DIR -u ROTATION_LANE HARDEV_DRY_RUN=1 "$H" "$@" 2>&1); }
@@ -29,6 +35,7 @@ lane enter plat --share .dev|$BIN/lane_enter.sh plat --share .dev
 lane close|$BIN/lane_close.sh
 lane merge lane/p/r-1|$BIN/lane_merge.sh lane/p/r-1
 lane merge --returned lane/p/r-1 why|$BIN/lane_merge.sh --returned lane/p/r-1 why
+lane accept lane/p/r-2 --replaces lane/p/r-1 --rid r-3|$BIN/lane_accept.sh lane/p/r-2 --replaces lane/p/r-1 --rid r-3
 lane return lane/p/r-1 why abc|$BIN/lane_merge.sh --returned lane/p/r-1 why abc
 window open bench --until +60|$BIN/window.sh open bench --until +60
 window extend bench --until +60|$BIN/window.sh extend bench --until +60
@@ -38,10 +45,12 @@ claim add crates/a --reason x|$BIN/claim.sh add crates/a --reason x
 claim drop crates/a|$BIN/claim.sh drop crates/a
 claim list|$BIN/claim.sh list
 event add foo k=v|$BIN/event.sh foo k=v
+agent brief designer|$BIN/agent_brief.sh designer
 agent codex-model fable|$BIN/codex_model.sh fable
 agent type --list|$BIN/agent_type.sh --list
 agent start w worker opus task|$BIN/agent_log.sh start w worker opus task
 agent end w worker opus|$BIN/agent_log.sh end w worker opus
+manager procedure executor|$BIN/manager_log.sh procedure executor
 manager start|$BIN/manager_log.sh start
 manager spawn a1 exec|$BIN/manager_log.sh spawn a1 exec
 manager resume a1 quota|$BIN/manager_log.sh resume a1 quota
@@ -84,15 +93,23 @@ step done s1 abc|$BIN/step.sh done s1 abc
 step fail s1 why --final|$BIN/step.sh fail s1 why --final
 step replan s1 --plan p.md|$BIN/step.sh replan s1 --plan p.md
 step drop s1 why|$BIN/step.sh drop s1 why
+step rule s1 abandon --reason why|$BIN/step.sh rule s1 abandon --reason why
 step list --all|$BIN/step.sh list --all
 step next|$BIN/step.sh next
 state rotation --write|$BIN/state.sh rotation --write
 state bundle b1|$BIN/state.sh bundle b1
 state plan|$BIN/state.sh plan
+bundle -- rplan check b1 1|$BIN/bundle.sh rplan check b1 1
 bundle open b1 goal|$BIN/bundle.sh open b1 goal
 bundle accept b1|$BIN/bundle.sh accept b1
 bundle revise b1 --basis w t|$BIN/bundle.sh revise b1 --basis w t
+bundle check b1|$BIN/bundle.sh check b1
+bundle park b1 --basis why|$BIN/bundle.sh park b1 --basis why
 bundle close b1 met r|$BIN/bundle.sh close b1 met r
+round bind --none merge trunks|$BIN/round.sh bind --none merge trunks
+round attribute r-1 b1 --basis repair|$BIN/round.sh attribute r-1 b1 --basis repair
+round prompt|$BIN/round.sh prompt
+round next|$BIN/round.sh next
 rplan check b1 1|$BIN/bundle.sh rplan check b1 1
 rplan accept b1 1 --pre|$BIN/bundle.sh rplan accept b1 1 --pre
 rplan start b1 1|$BIN/bundle.sh rplan start b1 1
@@ -101,7 +118,7 @@ plan revise --basis w t|$BIN/bundle.sh plan revise --basis w t
 account switch to 3|$BIN/bundle.sh account switch to 3
 arbiter --step s1|$BIN/arbiter.sh --step s1
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "80"
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "91"
 
 ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
 ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
@@ -111,6 +128,8 @@ ok "Codex designer type" "$("$H" agent codex-model designer)" '{"model":"gpt-6.3
 ok "Codex collector type" "$("$H" agent codex-model collector)" '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
 "$H" agent codex-model unknown >/dev/null 2>&1
 ok "unknown model role refused" "$?" 2
+"$H" agent codex-model worker-sonnet >/dev/null 2>&1
+ok "the Sonnet worker has no Codex mapping" "$?" 2
 
 # ── 2. global options ───────────────────────────────────────────────────
 out=$(dry lane close --lane plat)
@@ -191,10 +210,10 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "80"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "91"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
-ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge lanereturn "
+ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge laneaccept lanereturn "
 ok "5 help NOUN" "$("$H" help close | grep -c '^  close ')" "4"
 
 # ── 6. self ─────────────────────────────────────────────────────────────
@@ -272,8 +291,11 @@ lane_merge.sh|--returned t why|lane_merge.sh --returned t why
 window.sh|status bench|window.sh status bench
 claim.sh|list|claim.sh list
 agent_type.sh|--list|agent_type.sh --list
+bundle.sh|rplan check b 1|bundle.sh rplan check b 1
+round.sh|next|round.sh next
+state.sh|bundle --json|state.sh bundle --json
 EOF
-ok "8 every shim has a case above" "$(cd "$S/.claude/rotation" && printf '%s\n' *.sh | grep -c .)" "27"
+ok "8 every shim has a case above" "$(cd "$S/.claude/rotation" && printf '%s\n' *.sh | grep -c .)" "30"
 (cd "$S/.claude" && bash "$S/.claude/rotation/event.sh" cli.note note.kind=shim >/dev/null 2>&1)
 ok "8 a real call through a hardev shim writes the project's event" "$(grep -c '"shim"' "$S/.claude/rotation-state/events.jsonl" 2>/dev/null)" "1"
 (cd "$S" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$BIN/init.sh" --lane plat --shims hardev >/dev/null 2>&1)
@@ -290,7 +312,7 @@ ok "8 … only project.sh" "$(cd "$N/.claude/rotation" && printf '%s\n' *.sh)" "
 L="$T/legacy"; mkdir -p "$L"; git -C "$L" init -q && git -C "$L" commit -q --allow-empty -m init
 out=$(cd "$L" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$BIN/init.sh" 2>&1)
 has "8 default stays legacy: the shim execs the kernel script" "$(cat "$L/.claude/rotation/event.sh")" '^exec "\$\(cat "\$d/kernel.path"\)/bin/event.sh" "\$@"$'
-has "8 … and init's line is unchanged" "$out" "^init: 26 shims in .*/legacy/.claude/rotation$"
+has "8 … and init's line is unchanged" "$out" "^init: 29 shims in .*/legacy/.claude/rotation$"
 out=$(cd "$L" && bash "$BIN/init.sh" --shims bogus 2>&1); rc=$?
 ok "8 --shims bogus: exit 2" "$rc" "2"
 

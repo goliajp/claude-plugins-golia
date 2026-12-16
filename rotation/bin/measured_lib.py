@@ -71,6 +71,10 @@ def judge(events, rid, lane, root):
     if hashlib.sha256(text.encode('utf-8')).hexdigest() != sha:
         return None, f"the frozen copy {acc[-1].get('file')} no longer has the accepted sha256 {sha[:8]}"
     ids = re.findall(r'^## step (\S+)', text, re.M)
+    if starts[-1].get('bundleProtocol') == 2:
+        extra = [obj(e, 'step').get('id') for e in events if e.get('kind') == 'step.add'
+                 and e.get('rotationId') == rid and (e.get('lane') or 'main') == lane]
+        ids = list(dict.fromkeys(ids + [name for name in extra if name]))
     steps = step_lib.steps(events, rid)
     done = []
     for i in ids:

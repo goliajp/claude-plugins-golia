@@ -138,6 +138,14 @@ else
   echo "lane_close: 2 hook: none (ROTATION_LANE_CLOSE_HOOK unset)"
 fi
 
+if [ "${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-}" = bundles/enforce ]; then
+  full_head=$(autorun_git_head full)
+  if ! python3 "$SCRIPT_DIR/round_view.py" close-check "$EVENTS_LOG" "$rid" "$full_head" >/dev/null; then
+    bound=$(python3 "$SCRIPT_DIR/round_view.py" bound-bundle "$EVENTS_LOG" "$rid" "$PROJECT_DIR") || exit 1
+    [ -z "$bound" ] || bash "$SCRIPT_DIR/bundle.sh" check "$bound" || exit 1
+  fi
+fi
+
 echo "lane_close: 3 trigger.sh self"
 # TRIG-12 reads the lane's own commits from the ref merged in step 1
 ROTATION_LANE_MERGE_FROM="$base" bash "$SCRIPT_DIR/trigger.sh" self

@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-REPO="$TMP/repo"; EV="$TMP/events.jsonl"; ROT="$TMP/rotations.jsonl"
+REPO="$TMP/src/api"; EV="$TMP/events.jsonl"; ROT="$TMP/rotations.jsonl"
 pass=0; fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL $1"; [ -z "${2:-}" ] || printf '     %s\n' "$2"; }
@@ -139,17 +139,44 @@ expect_has "52 lane: the step's base is the lane's head" "$(last step.start)" "\
 # a round bound to round plans: every step names a plan file under a bound bundle
 printf '{"at":"x","ts":%s,"kind":"trigger.result","rotationId":"r-four","head":"x"}\n' "$(date +%s)" >> "$EV"
 printf '{"rotationId":"r-four","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$(date +%s)" "$(g rev-parse --short HEAD)" >> "$ROT"
-mkdir -p "$TMP/bundles/biz/bx" "$TMP/bundles/biz/by"
-printf '## step b1\nchange it\n' > "$TMP/bundles/biz/bx/r1.plan.md"; cp "$TMP/bundles/biz/bx/r1.plan.md" "$TMP/bundles/biz/by/r1.plan.md"
+mkdir -p "$REPO/.claude/bundles/main/api" "$REPO/.claude/bundles/main/web"
+printf '## step b1\nchange it\n' > "$REPO/.claude/bundles/main/api/r1.plan.md"
+cp "$REPO/.claude/bundles/main/api/r1.plan.md" "$REPO/.claude/bundles/main/web/r1.plan.md"
 step add f1 --class mech free step before any rplan.start >/dev/null 2>&1; expect_eq "53 unbound round: --plan is optional" "$?" 0
-printf '{"at":"x","ts":%s,"kind":"rplan.start","rotationId":"r-four","head":"x","rplan":{"bundle":"bx","n":1}}\n' "$(date +%s)" >> "$EV"
+printf '{"at":"x","ts":%s,"kind":"rplan.start","rotationId":"r-four","head":"x","rplan":{"bundle":"api","n":1}}\n' "$(date +%s)" >> "$EV"
 out=$(step add b1 --class mech change it 2>&1); rc=$?
 expect_eq "54 bound round: add without --plan is refused" "$rc" 2
-expect_has "55 the refusal names the bound bundle" "$out" "this round is bound to bx"
-out=$(step add b1 --class mech --plan "$TMP/bundles/biz/by/r1.plan.md#b1" change it 2>&1); rc=$?
-expect_eq "56 bound round: a plan under another bundle is refused" "$rc" 2
-step add b1 --class mech --plan "$TMP/bundles/biz/bx/r1.plan.md#b1" change it >/dev/null 2>&1
+expect_has "55 the refusal names the bound bundle" "$out" "this round is bound to api"
+out=$(step add b1 --class mech --plan ".claude/bundles/main/web/r1.plan.md#b1" change it 2>&1); rc=$?
+expect_eq "56 bound round: the project root named api does not authorize the web bundle" "$rc" 2
+step add b1 --class mech --plan ".claude/bundles/main/api/r1.plan.md#b1" change it >/dev/null 2>&1
 expect_eq "57 bound round: a plan under the bound bundle is recorded" "$?" 0
+
+printf '## step b1\nrevise it\n' > "$REPO/.claude/bundles/main/web/r2.plan.md"
+cp "$REPO/.claude/bundles/main/web/r2.plan.md" "$REPO/.claude/bundles/main/api/r2.plan.md"
+out=$(step replan b1 --plan ".claude/bundles/main/web/r2.plan.md#b1" 2>&1); rc=$?
+expect_eq "58 bound round: a replan cannot move the step to another bundle" "$rc" 2
+expect_has "59 the replan refusal names the bound bundle" "$out" "not under a bundle this round is bound to (api)"
+expect_eq "60 the rejected replan wrote no event for the step" "$(last step.replan | grep -Fc '"id":"b1"')" 0
+out=$(step replan b1 --plan ".claude/bundles/main/api/r2.plan.md#b1" 2>&1); rc=$?
+expect_eq "61 bound round: a replan in the bound bundle is recorded" "$rc" 0
+expect_has "62 the accepted replan records the new plan" "$(last step.replan)" '/api/r2.plan.md#b1'
+
+# A linked lane resolves its plan relative to the worktree, but the bundle lives in the main tree.
+lane_tree="$TMP/lane"
+(cd "$REPO" && bash "$BIN/init.sh" >/dev/null && bash "$BIN/init.sh" --lane plan >/dev/null) || exit 1
+g worktree add -q -b lane/plan "$lane_tree" || exit 1
+lane_state="$REPO/.claude/rotation-state/lanes/plan"
+mkdir -p "$REPO/.claude/bundles/plan/alpha" || exit 1
+printf '## step p1\nchange it\n' > "$REPO/.claude/bundles/plan/alpha/r1.plan.md"
+printf 'r-200-aaaa\n' > "$lane_state/rotation.current"
+printf '%s\n' '{"kind":"rplan.start","rotationId":"r-200-aaaa","rplan":{"bundle":"alpha","n":1}}' > "$lane_state/events.jsonl"
+(cd "$lane_tree" && bash "$BIN/lane_enter.sh" plan >/dev/null) || exit 1
+out=$(cd "$lane_tree" && ROTATION_LANE=plan bash "$BIN/step.sh" add p1 --class mech \
+  --plan .claude/bundles/plan/alpha/r1.plan.md#p1 'change it' 2>&1); rc=$?
+expect_eq "63 bound lane worktree: the shared plan is admitted" "$rc" 0
+expect_has "64 bound lane worktree: plan stays relative to the lane root" \
+  "$(tail -n 1 "$lane_state/events.jsonl")" '"plan":"../src/api/.claude/bundles/plan/alpha/r1.plan.md#p1"'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

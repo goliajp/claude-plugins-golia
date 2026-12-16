@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """Holds on a new dispatch of the round beyond its type, model and effort, read from the round's events.
 
-  committers  a committing worker (kernel type worker or worker-mech) while ROTATION_MAX_COMMITTERS (default 3; 0 =
+  committers  a committing worker (kernel type worker, worker-mech or worker-sonnet) while ROTATION_MAX_COMMITTERS (default 3; 0 =
               no cap) committing workers of the round are still running. A dispatch runs from its allowed
               agent.dispatch until an agent.end names it, or a check event answers it and the agent of that check
               is not registered or has an agent.end after its registration (a worker paused on its own task runs on).
-  redesign    a committing worker for a step (the description's `<step>#<attempt>`) whose review failed twice in the
-              round (review.result verdict=fail) since the last design.review verdict=pass of that step: the step is
-              back in design, and only a passing review of its revised design lets a worker at it again.
+  redesign    two effective review failures return a step to design. Only a pass that releases a hold starts a
+              new failure batch. The second redesign needs a manager ruling.
 
 The dispatch hook records the holds in agent.dispatch (`held`) in every mode and refuses the call in enforce mode.
 """
 import os
 
 from review_accounting import Reviews
+from rework_lib import calculate
 
-COMMITTING = ("worker", "worker-mech")
+SONNET_WORKER = "worker-sonnet"
+COMMITTING = ("worker", "worker-mech", SONNET_WORKER)
 CHECK_KINDS = ("agent.verified", "agent.deviation", "agent.unverified")
-REVIEW_FAILS = 2
 
 
 def max_committers():
@@ -59,25 +59,6 @@ def running_committers(events, rid):
             and not done(d["id"])]
 
 
-def failed_reviews(events, rid, step):
-    return redesign_failures(Reviews(events, rid).effective, step)
-
-
-def redesign_failures(effective, step):
-    """the ids of the step's effective failed reviews since its last effective design pass"""
-    fails = []
-    for e in effective:
-        if e.get("kind") == "review.result":
-            r = e.get("review") if isinstance(e.get("review"), dict) else {}
-            if r.get("step") == step and r.get("verdict") == "fail":
-                fails.append(e.get("id") or f"ts{e.get('ts')}")
-        elif e.get("kind") == "design.review":
-            d = e.get("design") if isinstance(e.get("design"), dict) else {}
-            if d.get("step") == step and d.get("verdict") == "pass":
-                fails = []
-    return fails
-
-
 def holds(events, rid, ty, step=None):
     """the holds on a new dispatch of kernel type `ty` in round `rid`, each {"hold": <name>, "why": <text>, …}"""
     out = []
@@ -90,8 +71,16 @@ def holds(events, rid, ty, step=None):
                         "why": f"{len(run)} committing workers of this round are running (ROTATION_MAX_COMMITTERS={cap}): "
                                f"{names}; dispatch this one when one of them has ended"})
     if ty in COMMITTING and step:
-        fails = failed_reviews(events, rid, step)
-        if len(fails) >= REVIEW_FAILS:
+        state = calculate(Reviews(events, rid), step)
+        fails = state.failures
+        if state.status == "manager-hold":
+            out.append({"hold": "manager-hold", "step": step, "reviews": fails,
+                        "why": f"step {step} reached redesign {state.count}; the manager must rule"})
+        elif state.status == "closed":
+            out.append({"hold": "closed", "step": step, "why": f"step {step} was closed by a manager ruling"})
+        elif state.status == "design-required":
+            out.append({"hold": "redesign", "step": step, "why": f"step {step} requires design review after a manager ruling"})
+        elif state.status == "redesign":
             out.append({"hold": "redesign", "step": step, "reviews": fails,
                         "why": f"step {step} failed review {len(fails)} times in this round and is back to design: no worker "
                                f"for it until its revised design passes review (`event.sh design.review design.step={step} "

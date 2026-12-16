@@ -22,7 +22,7 @@ shim.write_text('#!/usr/bin/env bash\n'
                 'case "$1" in */event_json.py) exec "$REVIEW_RACE_PYTHON" "$REVIEW_RACE_PROBE" "$@" ;; esac\n'
                 'exec "$REVIEW_RACE_PYTHON" "$@"\n')
 shim.chmod(0o755)
-probe.write_text('''
+probe.write_text(r'''
 import fcntl, os, sys
 from pathlib import Path
 
@@ -48,6 +48,8 @@ text = source.read_text()
 line = "fcntl.flock(fd, fcntl.LOCK_EX)"
 assert text.count(line) == 1
 replacement = "removed_lock(fd)" if os.environ.get("REVIEW_RACE_WITHOUT_LOCK") == "1" else "actual_lock(fd)"
+if marker.endswith("/second-failure"):
+    replacement += "\nwhile not Path(marker + '.release').exists(): __import__('time').sleep(0.01)"
 exec(compile(text.replace(line, replacement), str(source), "exec"))
 ''')
 names = ("first", "second") if scenario == "duplicate" else ("handover",)
@@ -76,7 +78,7 @@ def probed(marker, *args, payload=None):
 
 def result(marker):
     return probed(marker, str(bin_dir / "event.sh"), "review.result", f"review.dispatch={generation}", f"review.step={step}",
-                  "review.try=int:1", f"review.reviewer={actor}", "review.verdict=fail", "review.points=int:1")
+                  "review.try=int:1", f"review.reviewer={actor}", "review.verdict=fail", "review.points=int:1", "review.sha=HEAD")
 
 
 def observe_blocked(process, marker):
@@ -87,6 +89,65 @@ def observe_blocked(process, marker):
     assert trying.exists(), f"{scenario}: review writer never reached event_json flock"
     assert blocked.exists() and not acquired.exists() and process.poll() is None, (
         f"{scenario}: review writer did not block while the parent held the append lock")
+
+
+def checked_event(*args):
+    process = event(*args)
+    output = process.communicate(timeout=30)
+    assert process.returncode == 0, output
+
+
+def second_failure_before_done():
+    checked_event("step.add", f"step.id={step}", "step.class=general", "step.text=race")
+    checked_event("step.start", f"step.id={step}")
+    first = generation + "-first"
+    for ident in (first, generation):
+        checked_event("agent.start", f"agent.name={ident}", f"agent.id={ident}", "agent.role=reviewer",
+                      "agent.review.family=codex", "agent.review.type=reviewer", f"agent.review.dispatch={ident}",
+                      f"agent.review.step={step}", "agent.review.attempt=int:1")
+    checked_event("review.result", f"review.step={step}", f"review.dispatch={first}", f"review.reviewer={first}",
+                  "review.verdict=fail", "review.sha=HEAD", "review.points=int:1")
+    marker = wrapper / "second-failure"
+    second = probed(marker, str(bin_dir / "event.sh"), "review.result",
+                    f"review.step={step}", f"review.dispatch={generation}", f"review.reviewer={generation}",
+                    "review.verdict=fail", "review.sha=HEAD", "review.points=int:1")
+    completion = None
+    try:
+        until = time.monotonic() + 15
+        while not Path(f"{marker}.acquired").exists() and second.poll() is None and time.monotonic() < until:
+            time.sleep(0.02)
+        assert Path(f"{marker}.acquired").exists(), "second failure never acquired the append lock"
+        done_marker = wrapper / "done"
+        completion = probed(done_marker, str(bin_dir / "step.sh"), "done", step, "HEAD")
+        observe_blocked(completion, done_marker)
+    finally:
+        Path(f"{marker}.release").touch()
+        second_output = second.communicate(timeout=30)
+        done_output = completion.communicate(timeout=30) if completion else None
+    assert second.returncode == 0, second_output
+    assert completion.returncode == 2 and "held for redesign" in done_output[1], done_output
+    rows = [e for e in map(json.loads, event_log.read_text().splitlines()) if e.get("step", {}).get("id") == step]
+    assert [(e["kind"]) for e in rows[-2:]] == ["step.redesign", "step.rejected"], rows
+
+
+if scenario == "rework":
+    second_failure_before_done()
+    raise SystemExit
+
+
+if scenario == "step-round":
+    marker = wrapper / "step"
+    try:
+        with event_log.open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            process = probed(marker, str(bin_dir / "event.sh"), "step.add", f"step.id={step}", "step.text=race")
+            observe_blocked(process, marker)
+            (state / "rotation.current").write_text("r-handover\n")
+        result = process.communicate(timeout=30)
+        assert process.returncode == 2 and "rotation closed or changed" in result[1], result
+    finally:
+        (state / "rotation.current").write_text(original + "\n")
+    raise SystemExit
 
 
 if scenario == "hook":

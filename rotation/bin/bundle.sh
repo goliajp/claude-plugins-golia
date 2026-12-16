@@ -29,6 +29,12 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 # the head the lane is judged at: its own branch in a lane, not the main tree's HEAD
 ROTATION_HEAD=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse "$(autorun_git_head)" 2>/dev/null) || ROTATION_HEAD=HEAD
+if [ "${1:-}" = check ]; then
+  ROTATION_BUNDLE_WORKTREES=$(rotation_vcs_trees -C "$PROJECT_DIR") || exit "$?"
+  export ROTATION_BUNDLE_WORKTREES ROTATION_BUNDLE_PROJECT="$PROJECT_DIR"
+  if [ -n "$ROTATION_LANE" ]; then export ROTATION_BUNDLE_BRANCH="${ROTATION_BASE_BRANCH:-}"; fi
+fi
 ROTATION_HEAD="$ROTATION_HEAD" ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" \
   ROTATION_EVENT_SH="$SCRIPT_DIR/event.sh" ROTATION_WINDOW_LOGS="$(autorun_window_logs)" \
+  ROTATION_BUNDLE_VCS="$ROTATION_VCS_BIN" ROTATION_BUNDLE_CHECK_CMD="${ROTATION_BUNDLE_CHECK_CMD:-}" \
   ROTATION_REPO="${ROTATION_REPO:-$PROJECT_DIR}" exec python3 "$SCRIPT_DIR/bundle_lib.py" "$@"

@@ -75,8 +75,10 @@ def freeze(path):
 
 def record(kind, **fields):
     args = [f'{k}={v}' for k, v in fields.items() if v is not None]
-    r = subprocess.run(['bash', os.environ['ROTATION_EVENT_SH'], kind] + args, capture_output=True, text=True,
-                       env={**os.environ, 'ROTATION_BUNDLE_WRITER': '1'})
+    env = {**os.environ, 'ROTATION_BUNDLE_WRITER': '1'}
+    if fields.get("bundleProtocol") == "int:2":
+        env["AUTORUN_EVENT_HEAD_MODE"] = "full"
+    r = subprocess.run(['bash', os.environ['ROTATION_EVENT_SH'], kind] + args, capture_output=True, text=True, env=env)
     sys.stderr.write(r.stderr)
     if r.returncode:
         raise SystemExit(r.returncode)
@@ -179,14 +181,14 @@ def accepts(events, b, n):
             and str((e.get('rplan') or {}).get('n')) == str(n)]
 
 
-def cmd_rplan(args, events):
+def cmd_rplan(args, events, bundle_v2=False):
     if len(args) < 3 or not args[2].isdigit():
         die('usage: bundle.sh rplan accept|start|revise|check <bundle> <n> …')
     verb, b, n, rest = args[0], args[1], args[2], args[3:]
     plan = os.path.join(bundle_dir(b), f'r{n}.plan.md')
     if verb == 'check':
-        base = rest[1] if rest[:1] == ['--base'] and len(rest) > 1 else None
-        out = plan_check.check(open(plan, encoding='utf-8').read(), os.environ.get('ROTATION_REPO') or '.', base)
+        base = rest[1] if rest[:1] == ['--base'] and len(rest) > 1 else os.environ.get('ROTATION_HEAD') if bundle_v2 else None
+        out = plan_check.check(open(plan, encoding='utf-8').read(), os.environ.get('ROTATION_REPO') or '.', base, bundle_v2=bundle_v2)
         print('\n'.join(out) if out else f'PLAN-CHECK PASS {rel(plan)}')
         raise SystemExit(1 if out else 0)
     if verb in ('accept', 'start'):
@@ -231,15 +233,81 @@ def cmd_rplan(args, events):
         die(f"unknown rplan verb '{verb}'")
 
 
+def open_v2(args):
+    from bundle_page import frozen_page
+
+    if len(args) != 1:
+        die("usage: hardev bundle open BUNDLE")
+    bundle = args[0]
+    try:
+        frozen = frozen_page(os.path.join(bundle_dir(bundle), "bundle.md"))
+    except (OSError, ValueError) as exc:
+        die(str(exc), 1)
+    payload = {**frozen, "id": bundle, "lane": LANE, "text": frozen["goal"], "file": rel(frozen["file"])}
+    del payload["goal"]
+    record("bundle.open", bundle="raw:" + json.dumps(payload, ensure_ascii=False), bundleProtocol="int:2")
+
+
+def bind_v2(args, events):
+    from pathlib import Path
+
+    from bundle_page import freeze_bytes
+    from round_state import RoundState
+
+    if len(args) not in (1, 3) or (len(args) == 3 and args[1] != "--n"):
+        die("usage: hardev round bind BUNDLE [--n N]")
+    bundle = args[0]
+    directory = Path(bundle_dir(bundle))
+    state = RoundState(e for e in events if e["_lane"] == LANE)
+    state.apply_returns(events, LANE)
+    current = state.bundles.get(bundle)
+    if not current or (current.status != "open" and not current.returned) or not current.version:
+        die(f"{bundle} is not an open accepted bundle in this lane")
+    number = current.next_number()
+    if len(args) == 3 and args[2] != str(number):
+        die(f"the next plan for {bundle} is r{number}")
+    page = directory / f"r{number}.plan.md"
+    head = os.environ["ROTATION_HEAD"]
+    try:
+        data = page.read_bytes()
+        problems = plan_check.check(data.decode("utf-8"), os.environ["ROTATION_REPO"], head, bundle_v2=True)
+        if problems:
+            die("\n".join(problems), 1)
+        digest, frozen = freeze_bytes(page, data)
+    except (OSError, ValueError) as exc:
+        die(str(exc), 1)
+    plan = dict(bundle=bundle, n=number, sha256=digest, version=digest[:8], file=rel(frozen),
+                stage="final", head=head, bundleVersion=current.version)
+    record("rplan.start", rplan="raw:" + json.dumps(plan, ensure_ascii=False), bundleProtocol="int:2")
+
+
 def main(argv):
     if not argv:
         die('usage: bundle.sh open|accept|revise|close <bundle> … | rplan … | plan revise … | account switch …')
     events = all_events()
     verb, rest = argv[0], argv[1:]
-    if verb in ('open', 'accept', 'revise', 'close'):
+    v2 = os.environ.get("ROTATION_PLAN_MODE") == "bundles" and os.environ.get("ROTATION_BUNDLE_MODE") in ("observe", "enforce")
+    if v2 and verb == "open":
+        open_v2(rest)
+    elif v2 and verb in ("check", "close", "revise", "park"):
+        from bundle_actions import dispatch
+        from round_state import RoundState
+
+        if not rest:
+            die(f"bundle {verb} requires a bundle id")
+        state = RoundState(e for e in events if e["_lane"] == LANE)
+        current = state.bundles.get(rest[0])
+        if not current:
+            die(f"{rest[0]} is not a bundle in this lane")
+        dispatch(verb, rest, bundle_dir(rest[0]), current, os.environ["ROTATION_HEAD"], rel, record)
+    elif v2 and verb == "bind":
+        bind_v2(rest, events)
+    elif v2 and (verb in ("accept", "plan") or (verb == "rplan" and rest[:1] != ["check"])):
+        die("use hardev bundle open, hardev round bind, or hardev step for changes within a bundle round")
+    elif verb in ('open', 'accept', 'revise', 'close'):
         cmd_bundle(verb, rest, events)
     elif verb == 'rplan':
-        cmd_rplan(rest, events)
+        cmd_rplan(rest, events, bundle_v2=v2)
     elif verb == 'plan' and rest[:1] == ['revise']:
         basis, text = take_basis(rest[1:])
         path = os.path.join(ROOT, 'plan.md')

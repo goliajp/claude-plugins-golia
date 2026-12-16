@@ -192,8 +192,27 @@ out=$(arb); expect_has "7e a step without a class passes with the flag no-class,
 # observe: a dispatch for the step after a retry-same with no step.try opens try 2 (inferred)
 log2 infer
 arb >/dev/null
+evnow 99 '"kind":"agent.dispatch","dispatch":{"id":"denied-sonnet","decision":"deny","step":"s3","attempt":2,"subagentType":"rotation:worker-sonnet","type":"worker-sonnet"}'
+out=$(arb); expect_has "8 Sonnet denial does not advance the attempt" "$out" "ARBITER retry-same step=s3 try=1"
 evnow 100 '"kind":"agent.dispatch","dispatch":{"id":"d2","step":"s3","attempt":2,"subagentType":"rotation:worker","expected":{"tier":"main"}}'
 out=$(arb); expect_has "8 a dispatch after the suggestion is the next try, inferred" "$out" "ARBITER wait step=s3 try=2 reason=step not done"
+
+fresh infer_sonnet; opening; reviewer rv1; done_try 1 bbb222; gate bbb222 1
+out=$(arb); expect_has "8 Sonnet fixture starts with a product retry" "$out" "ARBITER retry-same step=s3 try=1"
+evnow 100 '"kind":"agent.dispatch","dispatch":{"id":"sonnet-rework","decision":"allow","step":"s3","attempt":1,"subagentType":"rotation:worker-sonnet","type":"worker-sonnet","expected":{"tier":"main"}}'
+out=$(arb); expect_has "8 an allowed legacy Sonnet rework dispatch advances the attempt" "$out" "ARBITER wait step=s3 try=2 reason=step not done"
+
+fresh resume_sonnet; opening; done_try 1 bbb222
+out=$(arb --after gate --rc 124 --sha bbb222)
+expect_has "8 Sonnet recovery fixture starts with an environment rerun" "$out" "ARBITER rerun-same step=s3 try=1"
+evnow 100 '"kind":"agent.dispatch","dispatch":{"id":"sonnet-resume","decision":"allow","step":"s3","attempt":1,"subagentType":"rotation:worker-sonnet","type":"worker-sonnet","expected":{"tier":"sonnet-medium"}}'
+evnow 101 '"kind":"step.done","step":{"id":"s3","try":1,"evidence":"bbb222","sha":"bbb222"}'
+out=$(arb --after gate --rc 124 --sha bbb222)
+expect_has "8 a Sonnet recovery opens try 2 without consuming an attempt" "$out" "ARBITER rerun-same step=s3 try=2 attempt=1"
+evnow 200 '"kind":"agent.dispatch","dispatch":{"id":"sonnet-resume-again","decision":"allow","step":"s3","attempt":1,"subagentType":"rotation:worker-sonnet","type":"worker-sonnet","expected":{"tier":"sonnet-medium"}}'
+evnow 201 '"kind":"step.done","step":{"id":"s3","try":1,"evidence":"bbb222","sha":"bbb222"}'
+out=$(arb --after gate --rc 124 --sha bbb222)
+expect_has "8 a third environment fault exhausts the Sonnet recovery budget" "$out" "ARBITER to-manager step=s3 try=3 attempt=1"
 
 # one failing gate over two steps with no verdict: nobody is blamed
 fresh unattr
@@ -217,7 +236,13 @@ out=$(CONF=$(conf ROTATION_ARBITER_MODE=off) arb); expect_eq "11 ROTATION_ARBITE
 
 # event.sh holds review.result and debug.result to their fields and their writer
 fresh evsh; opening; done_try 1 bbb222
-e() { envs bash "$BIN/event.sh" "$@" 2>&1; }
+e() {
+  if [ "$1" = review.result ]; then
+    envs bash "$BIN/event.sh" "$@" review.sha=HEAD 2>&1
+  else
+    envs bash "$BIN/event.sh" "$@" 2>&1
+  fi
+}
 out=$(e review.result review.step=s3 review.try=int:1 review.verdict=pass review.points=int:0 review.reviewer=rvx); rc=$?
 expect_eq "12a a review with no reviewer dispatched or registered is refused" "$rc" 2
 expect_has "12b … saying why" "$out" "no matching reviewer registration"

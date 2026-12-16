@@ -29,8 +29,20 @@ if not dest:
     raise SystemExit
 rc = 0
 review_receipt = None
+close_next = None
+registered = None
 fd = os.open(dest, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
+mode = os.environ.get("ROTATION_BUNDLE_MODE")
+if os.environ.get("ROTATION_PLAN_MODE") == "bundles" and mode in ("observe", "enforce"):
+    if out["kind"] in ("agent.start", "rotation.start", "step.add"):
+        sys.dont_write_bytecode = True
+        from round_append import admission_problem
+
+        if problem := admission_problem(out, dest):
+            print(f"BUNDLE {'REFUSED' if mode == 'enforce' else 'OBSERVE'}: {problem}", file=sys.stderr)
+            if mode == "enforce":
+                sys.exit(5)
 records = [out]
 if origin := out.pop("reviewHookRound", None):
     sys.dont_write_bytecode = True
@@ -44,10 +56,61 @@ elif "ROTATION_REVIEW_ROUND" in os.environ and (out["kind"] in ("review.result",
     from review_append import checked_records
 
     records, rc, review_receipt = checked_records(out, dest, os.environ["ROTATION_REVIEW_ROUND"])
+elif "ROTATION_REVIEW_ROUND" in os.environ and out["kind"] in (
+        "step.add", "step.done", "step.drop", "step.replan", "step.ruling"):
+    sys.dont_write_bytecode = True
+    from rework_append import checked_step
+
+    records, rc = checked_step(out, dest, os.environ["ROTATION_REVIEW_ROUND"])
+elif out["kind"] == "agent.start" and mode in ("observe", "enforce") and os.environ.get("AUTORUN_BUNDLE_ACTIVATION") == "1":
+    sys.dont_write_bytecode = True
+    from round_append import executor_start
+
+    records, rc = executor_start(out, dest)
+    if rc == 0:
+        registered = out["rotationId"]
+elif out["kind"].startswith("bundle.") and out.get("bundleProtocol") == 2:
+    sys.dont_write_bytecode = True
+    from bundle_append import checked_bundle
+
+    records, rc = checked_bundle(out, dest)
+elif (out["kind"] in ("round.unbundled", "round.attributed")
+      or (out["kind"] == "rplan.start" and out.get("bundleProtocol") == 2)):
+    sys.dont_write_bytecode = True
+    from round_append import checked_round
+
+    records, rc = checked_round(out, dest)
+elif out["kind"] == "lane.accepted":
+    sys.dont_write_bytecode = True
+    from lane_receipt import checked_lane_acceptance
+
+    records, rc = checked_lane_acceptance(out, dest)
+elif out["kind"] == "rotation.end":
+    sys.dont_write_bytecode = True
+    from rework_append import close_with_carry
+
+    if os.environ.get("ROTATION_PLAN_MODE") == "bundles" and mode == "enforce" and out.get("trigger") == "self":
+        from bundle_append import close_evidence, same_lane_head
+        from review_append import round_end
+        from step_lib import read_events
+
+        rid = out.get("rotationId")
+        if not round_end(read_events(dest), rid).get("next"):
+            ok, detail = close_evidence(dest, rid, out["head"])
+            if ok and not same_lane_head(out):
+                ok, detail = False, "the lane head changed during close"
+            if not ok:
+                print(f"TRIG-13 FAIL {detail}", file=sys.stderr)
+                sys.exit(5)
+    records, close_next = close_with_carry(out, dest)
 data = "".join(map(encode, records)).encode()
 while data:
     data = data[os.write(fd, data):]
 os.close(fd)
+if registered is not None:
+    print(registered)
 if review_receipt is not None and os.environ.get("ROTATION_CAPTURE_REVIEW_RECEIPT") == "1":
     print(json.dumps(review_receipt))
+if close_next is not None and os.environ.get("ROTATION_CAPTURE_CLOSE_NEXT") == "1":
+    print(close_next)
 sys.exit(rc)
