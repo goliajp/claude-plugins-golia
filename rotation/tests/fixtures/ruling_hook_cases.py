@@ -14,6 +14,10 @@ invocation = hooks[0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(bin_dir.pa
 ruling = "hardev step rule s1 abandon --reason x"
 refused = (
     "hardev bundle revise b --basis more --rounds 9",
+    'V=revise; hardev bundle "$V" b --rounds 9',
+    "hardev --project . manager verify --rid r-100-aaaa 1=pass",
+    "bash bin/manager_log.sh verify --rid r-100-aaaa 1=pass",
+    "hardev event add manager.verify manager.rid=r-100-aaaa",
     "hardev --project . round bind --none close-only reason",
     "bash bin/bundle.sh revise b --basis more --rounds 9",
     "hardev lane accept lane/biz/r-100-ffff --replaces lane/biz/r-99-aaaa --rid r-101-eeee",
@@ -80,6 +84,11 @@ refused = (
     "less -ostep.ruling events.jsonl",
 )
 allowed = (
+    "git commit -m 'fix: bundle close keeps the reading'",
+    "cargo test bundle close",
+    "echo 'next: hardev bundle open b' >> handoff",
+    "hardev bundle check b",
+
     "git grep 'step.ruling'",
     "git log --oneline -- step.ruling",
     "git show HEAD:step.ruling",

@@ -7,11 +7,15 @@ import shlex
 import sys
 
 RULING = re.compile(r"step\.ruling|step\.sh[\s\S]*?\brule\b|hardev[\s\S]*?\bstep\b[\s\S]*?\brule\b|\bstep\s+rule\b")
-BUNDLE_DECISION = re.compile(
-    r"\bbundle\.(?:open|revise|park|close)\b|\bround\.(?:unbundled|attributed)\b|"
-    r"\bbundle(?:\.sh)?\s+(?:--\s+)?(?:open|revise|park|close|bind)\b|"
-    r"\bround(?:\.sh)?\s+(?:--\s+)?(?:bind|attribute)\b|\blane\s+(?:--\s+)?accept\b|\blane_accept\.sh\b"
-)
+BUNDLE_VERBS = {
+    "bundle": {"open", "revise", "park", "close", "bind"},
+    "round": {"bind", "attribute"},
+    "lane": {"accept"},
+    "manager": {"verify"},
+}
+BUNDLE_EVENTS = {"bundle.open", "bundle.revise", "bundle.park", "bundle.close",
+                 "round.unbundled", "round.attributed", "lane.accepted", "manager.verify"}
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 ANSI_QUOTED = re.compile(r"\$'((?:\\.|[^'\\])*)'", re.S)
 ANSI_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.)", re.S)
 ANSI_CONTROL = dict(zip("abeEfnrtv", "\a\b\x1b\x1b\f\n\r\t\v"))
@@ -52,10 +56,50 @@ def mentions_ruling(command):
     return bool(RULING.search(RULING_CHARS.sub("", decoded.lower()))) or glob_ruling(command)
 
 
+def command_words(words):
+    parsed = []
+    words = iter(words)
+    for word in words:
+        if word in ("--project", "--lane"):
+            next(words, None)
+        elif word not in ("--json", "--") and not word.startswith(("--project=", "--lane=")):
+            parsed.append(word)
+    return parsed
+
+
+def bundle_segment(words):
+    while words and ASSIGNMENT.match(words[0]):
+        words = words[1:]
+    if not words:
+        return False
+    name, *args = words
+    name = name.rsplit("/", 1)[-1].lower()
+    if name in ("bash", "sh", "exec", "command"):
+        return bundle_segment(args[1:] if args[:1] == ["--"] else args)
+    if name == "lane_accept.sh":
+        return True
+    scripts = {"bundle.sh": "bundle", "round.sh": "round", "manager_log.sh": "manager",
+               "event.sh": "event"}
+    if name in scripts:
+        args = [scripts[name], *args]
+    elif name == "hardev":
+        args = command_words(args)
+    else:
+        return False
+    if len(args) < 2:
+        return False
+    noun, verb, *rest = args
+    if noun == "event":
+        kind = rest[0] if verb == "add" and rest else verb
+        return kind in BUNDLE_EVENTS or kind.startswith("$")
+    return noun in BUNDLE_VERBS and (verb in BUNDLE_VERBS[noun] or verb.startswith("$"))
+
+
 def mentions_bundle_decision(command):
-    normalized = RULING_CHARS.sub("", command.lower())
-    decoded = ANSI_QUOTED.sub(lambda match: ANSI_ESCAPE.sub(ansi_escape, match[1]), command)
-    return bool(BUNDLE_DECISION.search(normalized) or BUNDLE_DECISION.search(RULING_CHARS.sub("", decoded.lower())))
+    try:
+        return any(bundle_segment(words) for words, _ in shell_segments(command, bundle=True))
+    except ValueError:
+        return False
 
 
 def step_verb(words):
@@ -131,9 +175,14 @@ def benign_segment(words, separator):
     return reader(words) or step_verb(words) in STEP_VERBS
 
 
-def shell_segments(command):
+BUNDLE_TOKEN = re.compile(
+    r"""(?P<stderr>(?<![^\s;&|])2>[ \t]*/dev/null(?=$|[\s;&|]))|'[^']*'|"(?:[^"\\`]|\\["\\])*" """
+    r"""|[^\s"'`<>(){};&|\\#!~]+|(?P<join>&&|\|\||[;|\n])|[ \t]+|[12]?>>?""", re.VERBOSE
+)
+
+def shell_segments(command, bundle=False):
     segment, end = [], 0
-    for token in TOKEN.finditer(command):
+    for token in (BUNDLE_TOKEN if bundle else TOKEN).finditer(command):
         if token.start() != end:
             raise ValueError("unsupported shell syntax")
         end = token.end()
@@ -181,7 +230,7 @@ if __name__ == "__main__":
         sys.exit(1)
     if call.get("agent_id"):
         command = re.sub(r"\\\r?\n", "", command)
-        if (mentions_ruling(command) or mentions_bundle_decision(command)) and not permitted(command):
+        if mentions_bundle_decision(command) or (mentions_ruling(command) and not permitted(command)):
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                               "permissionDecision": "deny",
                               "permissionDecisionReason": "step rulings and bundle decisions belong to the manager session"}}))
