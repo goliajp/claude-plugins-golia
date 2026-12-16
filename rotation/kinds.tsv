@@ -78,6 +78,8 @@ manager.resume	manager	yes	-	the executor continued: counts as its activity
 manager.verify	manager	no	-	manager_log.sh
 manager.stop	manager	no	-	manager_log.sh
 plan.revise	manager	no	plan.text plan.basis	bundle.sh plan revise: the project plan changed
+round.unbundled	manager	no	round.kind round.text	hardev round bind --none
+round.attributed	manager	no	round.rid round.bundle round.basis	historical attribution, separate from admission
 bundle.open	manager	no	bundle.id bundle.text	bundle.sh open
 bundle.accept	manager	no	bundle.id bundle.sha256 bundle.rounds	bundle.sh accept: the bundle page frozen by its sha256, with the rounds it plans
 bundle.revise	manager	no	bundle.id bundle.text bundle.basis	bundle.sh revise

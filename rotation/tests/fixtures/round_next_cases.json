@@ -44,6 +44,7 @@
     "rid": "r-101-bbbb",
     "action": "UNBOUND",
     "events": [
+      {"kind":"bundle.accept","bundle":{"id":"tools","sha256":"version-one","rounds":1}},
       {"kind":"rotation.start","rotationId":"r-101-bbbb"},
       {"kind":"round.attributed","rotationId":"r-101-bbbb","round":{"rid":"r-101-bbbb","bundle":"tools","basis":"verified repair"}}
     ]

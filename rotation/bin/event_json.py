@@ -51,6 +51,11 @@ elif "ROTATION_REVIEW_ROUND" in os.environ and out["kind"] in (
     from rework_append import checked_step
 
     records, rc = checked_step(out, dest, os.environ["ROTATION_REVIEW_ROUND"])
+elif out["kind"] in ("round.unbundled", "round.attributed"):
+    sys.dont_write_bytecode = True
+    from round_append import checked_round
+
+    records, rc = checked_round(out, dest)
 elif out["kind"] == "rotation.end":
     sys.dont_write_bytecode = True
     from rework_append import close_with_carry
