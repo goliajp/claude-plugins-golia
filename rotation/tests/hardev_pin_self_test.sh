@@ -128,6 +128,10 @@ case "$out" in *'exec '*'/init.sh --force') ;; *) printf 'FAIL init recovery: %s
 
 printf '%s\n%s\n' "$pinned" ignored > "$project/.claude/rotation/kernel.path"
 verify "an invalid inherited depth starts again on handoff" "$pinned" "$(HARDEV_HANDOFF_DEPTH=invalid "$BIN/hardev" --project ../project self path)"
+rc=0
+out=$(HARDEV_HANDOFF_DEPTH=99 "$BIN/hardev" --project ../project self path 2>&1) || rc=$?
+verify "a numeric inherited depth over the limit exits 2" 2 "$rc"
+case "$out" in *'kernel handoff loop'*) ;; *) printf 'FAIL handoff depth diagnostic: %s\n' "$out"; exit 1 ;; esac
 verify "only the first pin line is used" "$pinned" "$("$BIN/hardev" --project ../project self path)"
 refuse_pin() {
   local rc=0 output

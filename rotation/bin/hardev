@@ -133,8 +133,8 @@ if [ "$handoff" -eq 1 ]; then
       depth=${HARDEV_HANDOFF_DEPTH:-0}
       case "$depth" in
         [0-7]) ;;
-        8|9) die "kernel handoff loop (limit: eight transfers)" ;;
-        *) depth=0 ;;
+        *[!0-9]*) depth=0 ;;
+        *) die "kernel handoff loop (limit: eight transfers)" ;;
       esac
       HARDEV_HANDOFF_DEPTH=$((depth + 1)) exec "$pinned_hardev" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
     fi
