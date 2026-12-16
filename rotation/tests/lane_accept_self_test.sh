@@ -84,6 +84,7 @@ assert row["acceptance"]["verifiedBy"] == "original"
 PYTHON
 echo 'lane_accept_self_test: returned replacement requires a formal receipt'
 
+printf 'ROTATION_PLAN_MODE=bundles\nROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation-lanes/biz/rotation.conf
 # A newer return still needs a decision, even if the bundle closed unmet earlier.
 python3 - "$new" <<'PYTHON'
 import json
