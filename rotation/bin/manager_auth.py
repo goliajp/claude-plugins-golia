@@ -10,6 +10,7 @@ from step_lib import read_events
 from transcript_lib import find_transcript
 
 TAKEOVER_REASON = "<why you are taking over>"
+REASON_WRAPPERS = {"'": "'", '"': '"', "<": ">"}
 
 DECISIONS = {
     "bundle.open", "bundle.accept", "bundle.revise", "bundle.park", "bundle.close",
@@ -17,6 +18,15 @@ DECISIONS = {
     "round.unbundled", "round.attributed", "step.ruling", "lane.accepted",
     "manager.start", "manager.verify", "manager.spawn", "manager.resume", "manager.stop",
 }
+
+
+def valid_takeover(reason):
+    if not isinstance(reason, str):
+        return False
+    value = " ".join(reason.casefold().split())
+    while len(value) >= 2 and REASON_WRAPPERS.get(value[0]) == value[-1]:
+        value = value[1:-1].strip()
+    return value not in ("", "reason", TAKEOVER_REASON[1:-1])
 
 
 def caller_session(strict=False):
@@ -108,8 +118,7 @@ def authorization(record, events):
     if kind == "manager.start":
         manager = record.setdefault("manager", {})
         takeover = manager.get("takeover")
-        if takeover is not None and (not isinstance(takeover, str)
-                                     or takeover.strip() in ("", "reason", TAKEOVER_REASON)):
+        if takeover is not None and not valid_takeover(takeover):
             return "a takeover needs a reason", None
         if active and active != session and not takeover:
             return (f"{active} has managed this lane since {current.get('at') or current.get('ts')}; "

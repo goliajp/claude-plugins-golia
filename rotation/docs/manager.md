@@ -54,9 +54,13 @@ In enforce mode, run `hardev manager check` after registration. Claude
 managers issue each decision as one direct `hardev` Bash call. Pass the
 project and lane with `--project` and `--lane`, and put reasons with
 special characters in single quotes. A new manager replacing an active
-session uses `hardev manager start --takeover '<why you are taking over>'`. If a Claude
-manager cannot obtain a receipt, reload the current plugin in a new
-session and check again.
+session uses `hardev manager start --takeover '<why you are taking over>'`.
+Claude's hooks retire the receipt when the Bash tool call completes, succeeds
+or fails. If the command never starts, its unused receipt expires after two
+minutes. When a native subagent requests the same direct command, its hook
+revokes the outstanding receipt. If that interrupts the manager's call, rerun
+it after the subagent's call has finished. After a plugin update, use a new
+session so these hooks are loaded before enabling enforce.
 
 Follow the last line of `hardev recover` after handling any remote
 collection, live executor, dirty tree, or foreign commits. Run

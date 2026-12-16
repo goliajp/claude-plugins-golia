@@ -11,7 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
-TTL = 600
+TTL = 120
 BARE_META = set(";&|<>(){}$\\*?[~#!`\n\r")
 DOUBLE_META = set("$\\!`")
 
@@ -46,15 +46,21 @@ def permit_path(session, key):
 
 
 def read_permit(path):
+    record = read_record(path)
+    if (isinstance(record.get("at"), (float, int)) and 0 <= time.time() - record["at"] < TTL
+            and isinstance(record.get("toolUseId"), str) and record["toolUseId"]):
+        return {"kind": "claude-permit", "toolUseId": record["toolUseId"]}
+    return None
+
+
+def read_record(path):
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-        if (isinstance(record, dict) and isinstance(record.get("at"), (float, int))
-                and 0 <= time.time() - record["at"] <= TTL
-                and isinstance(record.get("toolUseId"), str) and record["toolUseId"]):
-            return {"kind": "claude-permit", "toolUseId": record["toolUseId"]}
+        if isinstance(record, dict):
+            return record
     except (OSError, ValueError):
         pass
-    return None
+    return {}
 
 
 def claim(session, key, consume=False):
@@ -115,19 +121,36 @@ def write_permit(path, tool_use):
         temp.replace(path)
 
 
+def retire(path, tool_use):
+    with (path.parent.parent / ".issue.lock").open() as guard:
+        # an older completion must not unlink a newer receipt for the same command
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        if read_record(path).get("toolUseId") == tool_use:
+            path.unlink(missing_ok=True)
+
+
 def hook(payload):
-    if (not isinstance(payload, dict) or payload.get("hook_event_name") != "PreToolUse"
-            or payload.get("tool_name") != "Bash" or "agent_id" in payload):
+    if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
+        return
+    event = payload.get("hook_event_name")
+    if event not in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
         return
     args = payload.get("tool_input")
     command = args.get("command") if isinstance(args, dict) else None
     cwd, session, tool_use = (payload.get(key) for key in ("cwd", "session_id", "tool_use_id"))
     if not all(isinstance(value, str) and value and "\0" not in value
-               for value in (command, cwd, session, tool_use)) or not os.path.isabs(cwd):
+               for value in (command, cwd, session)) or not os.path.isabs(cwd):
         return
-    if argv := literal_argv(command):
-        if path := permit_path(session, digest(argv[1:], cwd)):
+    argv = literal_argv(command)
+    if not argv or (path := permit_path(session, digest(argv[1:], cwd))) is None:
+        return
+    if event == "PreToolUse" and "agent_id" in payload:
+        path.unlink(missing_ok=True)
+    elif isinstance(tool_use, str) and tool_use and "\0" not in tool_use:
+        if event == "PreToolUse":
             issue(path, tool_use)
+        else:
+            retire(path, tool_use)
 
 
 if __name__ == "__main__":

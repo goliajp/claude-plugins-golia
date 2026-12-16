@@ -10,16 +10,18 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 input=$(cat)
 
-newer_cache_pin() {
+refresh_cache_pin() {
   case "$1:$2" in */plugins/cache/*/rotation/*:*/plugins/cache/*/rotation/*) ;; *) return 1 ;; esac
-  python3 - "$1" "$2" <<'PY'
+  python3 - "$1" "$2" "$3" <<'PY'
 import re
 import sys
 
 pattern = r"/plugins/cache/([^/]+)/rotation/([0-9]+)\.([0-9]+)\.([0-9]+)$"
-old, new = (re.search(pattern, path.rstrip("/")) for path in sys.argv[1:])
-same = old and new and old[1] == new[1]
-sys.exit(0 if same and tuple(map(int, old.groups()[1:])) < tuple(map(int, new.groups()[1:])) else 1)
+old, new = (re.search(pattern, path.rstrip("/")) for path in sys.argv[1:3])
+if not old or not new or old[1] != new[1]:
+    sys.exit(1)
+old_version, new_version = (tuple(map(int, pin.groups()[1:])) for pin in (old, new))
+sys.exit(0 if old_version < new_version or (sys.argv[3] == "missing" and old_version == new_version) else 1)
 PY
 }
 
@@ -30,8 +32,13 @@ if [ -d "$PROJECT_ROTATION_DIR" ]; then
   case "$_kdir" in *[[:space:]]) _kdir="" ;; /*) ;; *) _kdir="" ;; esac
   _plugin_root=${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}
   _refresh=0
-  [ -x "$_kdir/bin/hardev" ] || _refresh=1
-  if newer_cache_pin "$_kdir" "$_plugin_root"; then _refresh=1; fi
+  if [[ "$_kdir" =~ /plugins/cache/[^/]+/rotation/[0-9]+\.[0-9]+\.[0-9]+/*$ ]]; then
+    _pin_state=usable
+    [ -x "$_kdir/bin/hardev" ] || _pin_state=missing
+    if refresh_cache_pin "$_kdir" "$_plugin_root" "$_pin_state"; then _refresh=1; fi
+  elif [ ! -x "$_kdir/bin/hardev" ]; then
+    _refresh=1
+  fi
   if [ -z "$_kdir" ] || { [ "$_refresh" -eq 1 ] && [ ! -f "$_kdir/.rotation-release" ]; }; then
     printf '%s\n' "$_plugin_root" > "$_kp.tmp.$$" && mv -f "$_kp.tmp.$$" "$_kp"
   fi
