@@ -9,6 +9,8 @@ from manager_permit import claim
 from step_lib import read_events
 from transcript_lib import find_transcript
 
+TAKEOVER_REASON = "<why you are taking over>"
+
 DECISIONS = {
     "bundle.open", "bundle.accept", "bundle.revise", "bundle.park", "bundle.close",
     "rplan.accept", "rplan.start", "rplan.revise", "plan.revise",
@@ -87,10 +89,13 @@ def authorization(record, events):
     kind = record["kind"]
     lane = environ.get("ROTATION_LANE")
     start = f"hardev --lane {lane} manager start" if lane else "hardev manager start"
+    takeover_command = f"{start} --takeover '{TAKEOVER_REASON}'"
     if kind not in environ.get("HARDEV_MANAGER_EVENTS", "").split():
         return f"use the corresponding hardev command directly (register with {start})", None
     if environ.get("ROTATION_AGENT_ID"):
         return "a call carrying ROTATION_AGENT_ID cannot act as manager", None
+    if environ.get("CLAUDE_CODE_AGENT_ID"):
+        return "a call carrying CLAUDE_CODE_AGENT_ID cannot act as manager", None
     session = caller_session(strict=True)
     if not session:
         return ("a Claude or Codex session is required; set ROTATION_AGENT_FAMILY if both session IDs are present", None)
@@ -103,11 +108,12 @@ def authorization(record, events):
     if kind == "manager.start":
         manager = record.setdefault("manager", {})
         takeover = manager.get("takeover")
-        if takeover is not None and (not isinstance(takeover, str) or not takeover.strip()):
+        if takeover is not None and (not isinstance(takeover, str)
+                                     or takeover.strip() in ("", "reason", TAKEOVER_REASON)):
             return "a takeover needs a reason", None
         if active and active != session and not takeover:
             return (f"{active} has managed this lane since {current.get('at') or current.get('ts')}; "
-                    f"use {start} --takeover 'reason'", None)
+                    f"use {takeover_command}", None)
         if codex:
             manager["threadKind"] = thread_kind(ident)
             if manager["threadKind"] == "child":
@@ -118,7 +124,7 @@ def authorization(record, events):
             manager.update(replaces=current.get("id"), reason=takeover)
     elif not active or active != session:
         since = f" since {current.get('at') or current.get('ts')}" if active else ""
-        action = f"{start} --takeover 'reason'" if active else start
+        action = takeover_command if active else start
         return (f"requires the current manager session ({active or 'unregistered'}{since}); use {action}", None)
     proof = {"kind": "codex-thread"} if codex else claim(session, environ.get("HARDEV_MANAGER_DIGEST"))
     if not proof:

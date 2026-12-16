@@ -54,7 +54,7 @@ In enforce mode, run `hardev manager check` after registration. Claude
 managers issue each decision as one direct `hardev` Bash call. Pass the
 project and lane with `--project` and `--lane`, and put reasons with
 special characters in single quotes. A new manager replacing an active
-session uses `hardev manager start --takeover 'reason'`. If a Claude
+session uses `hardev manager start --takeover '<why you are taking over>'`. If a Claude
 manager cannot obtain a receipt, reload the current plugin in a new
 session and check again.
 
