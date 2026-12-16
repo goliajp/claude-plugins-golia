@@ -122,9 +122,9 @@ import os
 import sys
 
 file, project, config = sys.argv[1:]
-config = os.path.realpath(config)
-if os.path.commonpath((file, config)) == config:
-    print(os.path.join(".claude", os.path.relpath(file, config)))
+bundles = os.path.realpath(os.path.join(config, "bundles"))
+if os.path.commonpath((file, bundles)) == bundles:
+    print(os.path.join(".claude", "bundles", os.path.relpath(file, bundles)))
 else:
     print(os.path.relpath(file, os.path.realpath(project)))
 PYREL
