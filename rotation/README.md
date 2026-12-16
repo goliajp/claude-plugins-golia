@@ -52,7 +52,7 @@ In a session whose working directory is inside the project's git or alt reposito
 
 | Path | What |
 |---|---|
-| `.claude/rotation/kernel.path` | the selected kernel root. SessionStart initializes a missing or unusable path and updates plugin-cache pins only for newer versions of the same marketplace plugin. To change a source pin, invoke the desired kernel's `bin/hardev init --force`. Release pins also survive initialization; manage them with the [release commands](#update). |
+| `.claude/rotation/kernel.path` | the selected kernel root. SessionStart initializes an unset pin. It updates a working versioned cache pin only to a newer release from the same marketplace, and repairs a missing versioned cache pin only to the same version or higher from that marketplace. To change a source pin, invoke the desired kernel's `bin/hardev init --force`. Release pins also survive initialization; manage them with the [release commands](#update). |
 | `.claude/rotation/<script>` | two-line shims for every kernel entry point (`trigger.sh`, `doctor.sh`, `recover.sh`, `watchdog.sh`, `agent_log.sh`, `event.sh`, `close_plan.sh`, …): `exec "$(cat kernel.path)/bin/<script>" "$@"`. Documents and adapter scripts keep calling `.claude/rotation/<script>`; `lib.sh` is a one-line source shim |
 | `.claude/rotation/project.sh` | from `templates/project.sh.example`, written once, never overwritten: directories and the adapter commands |
 | `.claude/rotation/rotation.conf` | from `templates/rotation.conf.example`, written once: thresholds, axes, stamp list, switches |
@@ -144,6 +144,7 @@ claude plugin uninstall rotation
 
 ## Changelog
 
+- **2.7.4** — Claude's Bash completion hooks retire unused manager receipts by tool call ID. A matching direct subagent call revokes its receipt, and the fallback expiry is two minutes. SessionStart preserves the marketplace and version floor of missing cache pins. Takeover reason validation rejects quoted and case-varied placeholders.
 - **2.7.3** — Manager receipt redemption rejects calls carrying a subagent identity. Receipt cleanup continues after a failed directory, and cache pins advance only to newer releases of the same plugin. Takeovers require a written reason.
 - **2.7.2** — Manager receipts remain available when old receipt cleanup fails. Observe watchdogs report each manager change once per run. SessionStart refreshes superseded plugin-cache pins and preserves source and release pins.
 - **2.7.1** — Bundle decisions in enforce mode require a registered manager and proof from the current session. Observe mode reports manager mismatches while the watchdog continues. SessionStart preserves usable source and release pins. Install the launcher first, pin projects at their round boundaries, and publish the plugin before enabling enforce.

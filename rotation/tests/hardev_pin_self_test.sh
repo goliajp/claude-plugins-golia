@@ -194,6 +194,16 @@ for other_root in "$same_cache" "$old_cache" "$other_market" "$(dirname "$BIN")"
   CLAUDE_PLUGIN_ROOT="$other_root" "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
   verify "SessionStart keeps a usable pin against $other_root" "$new_cache" "$(cat "$project/.claude/rotation/kernel.path")"
 done
+missing_newer="$scratch/old-profile/plugins/cache/fixture/rotation/2.7.11"
+missing_same="$scratch/missing-profile/plugins/cache/fixture/rotation/2.7.10"
+for other_root in "$new_cache" "$other_market" "$(dirname "$BIN")"; do
+  printf '%s\n' "$missing_newer" > "$project/.claude/rotation/kernel.path"
+  CLAUDE_PLUGIN_ROOT="$other_root" "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
+  verify "SessionStart keeps a missing pin against $other_root" "$missing_newer" "$(cat "$project/.claude/rotation/kernel.path")"
+done
+printf '%s\n' "$missing_same" > "$project/.claude/rotation/kernel.path"
+CLAUDE_PLUGIN_ROOT="$new_cache" "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
+verify "SessionStart repairs a missing pin at the same version" "$new_cache" "$(cat "$project/.claude/rotation/kernel.path")"
 mkdir -p "$project/local-release"
 : > "$project/local-release/.rotation-release"
 printf '%s\n' local-release > "$project/.claude/rotation/kernel.path"

@@ -57,9 +57,10 @@ class Fixture:
     def call(self, *args, **kwargs):
         return self.run("hardev", *args, **kwargs)
 
-    def hook(self, args, *, raw=None, cwd=None, session=CLAUDE, subagent=False, use_id="tool-test"):
+    def hook(self, args, *, raw=None, cwd=None, session=CLAUDE, subagent=False, use_id="tool-test",
+             event="PreToolUse"):
         invocation = raw if raw is not None else shlex.join(("hardev", *args))
-        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+        payload = {"hook_event_name": event, "tool_name": "Bash",
                    "tool_input": {"command": invocation}, "session_id": session,
                    "cwd": str(cwd or self.repo), "tool_use_id": use_id}
         if subagent:
@@ -113,7 +114,7 @@ def permits(f):
     f.hook(check)
     expired = f.receipt(check)
     stale = json.loads(expired.read_text())
-    expired.write_text(json.dumps(dict(stale, at=stale["at"] - 601)))
+    expired.write_text(json.dumps(dict(stale, at=stale["at"] - 121)))
     f.call(*check, rc=2, identity=f.claude)
     f.hook(check)
     f.call(*check, rc=2, identity={"CLAUDE_CODE_SESSION_ID": "other"})
@@ -132,13 +133,37 @@ def permits(f):
     assert f.log.read_bytes() == snapshot
 
 
+def receipt_lifecycle(f):
+    decision = ("manager", "verify", "1=pass")
+    control = ("status",)
+    snapshot = f.log.read_bytes()
+    f.hook(decision, use_id="manager-pending")
+    f.hook(control, use_id="manager-control")
+    f.hook(decision, subagent=True, use_id=None)
+    assert not f.receipt(decision).exists() and f.receipt(control).is_file()
+    assert "no permit" in f.call(*decision, identity=f.claude, rc=2).stderr
+    assert f.log.read_bytes() == snapshot
+    f.hook(decision, use_id="manager-older")
+    f.hook(decision, use_id="manager-newer")
+    f.hook(decision, event="PostToolUseFailure", use_id="manager-older")
+    assert f.receipt(decision).is_file()
+    f.call(*decision, identity=f.claude)
+    assert f.row()["managerProof"]["toolUseId"] == "manager-newer"
+    for event in ("PostToolUse", "PostToolUseFailure"):
+        f.hook(control, use_id=event)
+        f.hook(control, event=event, use_id=event, session="other", cwd=f.root)
+        assert f.receipt(control).is_file()
+        f.hook(control, event=event, use_id=event, cwd=f.root)
+        assert not f.receipt(control).exists()
+
+
 def cleanup_receipts(f):
     argv = ("status",)
     f.hook(argv, session="ended")
     f.hook(argv, session="live")
     root = f.receipt(argv).parent.parent
     ended = root / "ended"
-    old = time.time() - 601
+    old = time.time() - 121
     os.utime(next(ended.iterdir()), (old, old))
     os.utime(ended, (old, old))
     f.hook(argv)
@@ -218,7 +243,8 @@ def takeover(f):
     old_manager = f.call("manager", "verify", "1=pass", rc=2, identity=f.claude)
     assert f"since {row['at']}" in old_manager.stderr and f"--takeover '{TAKEOVER_REASON}'" in old_manager.stderr
     snapshot = f.log.read_bytes()
-    for reason in ("", "reason", TAKEOVER_REASON):
+    for reason in ("", "reason", "Reason", "'<REASON>'", '"reason"', TAKEOVER_REASON,
+                   "< Why  You Are Taking Over >"):
         assert "needs a reason" in f.call("manager", "start", "--takeover", reason, rc=2, identity=f.claude).stderr
     assert f.log.read_bytes() == snapshot
     ambiguous = {**f.claude, **f.codex}
@@ -305,6 +331,6 @@ def concurrent_takeovers(f):
 
 with tempfile.TemporaryDirectory(prefix="hardev-manager-", dir="/tmp") as temp:
     fixture = Fixture(Path(temp))
-    for group in (permits, cleanup_receipts, decisions, takeover, compatibility, concurrent_takeovers):
+    for group in (permits, receipt_lifecycle, cleanup_receipts, decisions, takeover, compatibility, concurrent_takeovers):
         group(fixture)
         print(f"manager identity: {group.__name__} passed")
