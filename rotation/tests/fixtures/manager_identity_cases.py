@@ -222,8 +222,29 @@ def compatibility(f):
     assert f.row()["manager"]["threadKind"] == "unknown" and f.row()["manager"]["warning"]
 
 
+def concurrent_takeovers(f):
+    start = ("manager", "start", "--takeover")
+    identities = ("concurrent-one", "concurrent-two")
+    previous = f.row()["id"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda name: f.call(*start, name, identity={"CODEX_THREAD_ID": name}), identities))
+    assert all("thread kind is unknown" in result.stderr for result in results)
+    first, second = [json.loads(line) for line in f.log.read_text().splitlines()[-2:]]
+    assert first["manager"]["replaces"] == previous
+    assert second["manager"]["replaces"] == first["id"]
+    assert {first["manager"]["reason"], second["manager"]["reason"]} == set(identities)
+    old = {"CODEX_THREAD_ID": first["manager"]["reason"]}
+    active = {"CODEX_THREAD_ID": second["manager"]["reason"]}
+    f.call("manager", "check", rc=2, identity=old)
+    f.call("manager", "stop", identity=active)
+    assert f.row()["kind"] == "manager.stop" and f.row()["managerStart"] == second["id"]
+    f.call("manager", "check", rc=2, identity=active)
+    f.call("manager", "start", identity=old)
+    assert (f.row()["managerSession"], f.row()["kind"]) == ("codex:" + old["CODEX_THREAD_ID"], "manager.start")
+
+
 with tempfile.TemporaryDirectory(prefix="hardev-manager-", dir="/tmp") as temp:
     fixture = Fixture(Path(temp))
-    for group in (permits, decisions, takeover, compatibility):
+    for group in (permits, decisions, takeover, compatibility, concurrent_takeovers):
         group(fixture)
         print(f"manager identity: {group.__name__} passed")
