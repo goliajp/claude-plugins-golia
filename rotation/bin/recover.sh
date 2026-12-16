@@ -68,12 +68,13 @@ export ROTATION_REPO="${ROTATION_REPO:-$PROJECT_DIR}"
 export ROTATION_EVENTS_LOG="$EVENTS_LOG"
 export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
 export ROTATION_ROTATIONS_LOG="$ROTATIONS_LOG"
+export ROTATION_RECOVER_MARKER="$(autorun_current_rotation_id)"
 export ROTATION_MANAGER_ACTIVE="${ROTATION_MANAGER_ACTIVE:-$MANAGER_ACTIVE_FILE}"
 export ROTATION_AGENT_ORIGIN_PATTERN="$AGENT_ORIGIN_PATTERN"
 # the round's own roadmap first (step.sh): what is done, what was running and where it stood. The last line of
 # this page stays recover_lib's instruction.
 case " $* " in *" --json "*) ;; *) bash "$SCRIPT_DIR/step.sh" list 2>/dev/null; n=$(bash "$SCRIPT_DIR/step.sh" next 2>/dev/null) && printf 'next step: %s\n\n' "$n" ;; esac
 if [[ ${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-} =~ ^bundles/(observe|enforce)$ ]]; then
-  exec python3 "$SCRIPT_DIR/bundle_recover.py" "$(autorun_current_rotation_id)" "$@"
+  exec python3 "$SCRIPT_DIR/bundle_recover.py" "$ROTATION_RECOVER_MARKER" "$@"
 fi
 exec python3 "$SCRIPT_DIR/recover_lib.py" recover "$@"

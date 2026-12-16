@@ -115,3 +115,12 @@ def manager_change(events, session):
         return (f"MANAGER-CHANGED session={current['managerSession']} at {current.get('at')} "
                 "· restart the watchdog from the current manager")
     return None
+
+
+def pending_round_marker(events, marker):
+    if marker:
+        from review_append import round_end
+
+        if next_round := round_end(events, marker).get("next"):
+            return {"from": marker, "to": next_round}
+    return None

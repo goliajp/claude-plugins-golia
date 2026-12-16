@@ -117,7 +117,18 @@ print(os.path.join(directory, name))
 PYPLAN
   ) || exit 2
   out=$(python3 "$SCRIPT_DIR/step_lib.py" planver "$file" "$sec") || exit 2
-  relative=$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], os.path.realpath(sys.argv[2])))' "$file" "$PROJECT_DIR") || exit 2
+  relative=$(python3 - "$file" "$PROJECT_DIR" "$CLAUDE_DIR" <<'PYREL'
+import os
+import sys
+
+file, project, config = sys.argv[1:]
+config = os.path.realpath(config)
+if os.path.commonpath((file, config)) == config:
+    print(os.path.join(".claude", os.path.relpath(file, config)))
+else:
+    print(os.path.relpath(file, os.path.realpath(project)))
+PYREL
+  ) || exit 2
   printf '%s\n' "step.plan=$relative$suffix" "step.planVersion=${out%% *}" "step.planScope=${out#* }"
 }
 # the branch, worktree and base of a try: given, else the working directory's when it is a linked worktree

@@ -127,6 +127,7 @@ case "$out" in *'exec '*'/init.sh --force') ;; *) printf 'FAIL init recovery: %s
 
 
 printf '%s\n%s\n' "$pinned" ignored > "$project/.claude/rotation/kernel.path"
+verify "an invalid inherited depth starts again on handoff" "$pinned" "$(HARDEV_HANDOFF_DEPTH=invalid "$BIN/hardev" --project ../project self path)"
 verify "only the first pin line is used" "$pinned" "$("$BIN/hardev" --project ../project self path)"
 refuse_pin() {
   local rc=0 output

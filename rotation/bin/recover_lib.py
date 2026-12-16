@@ -87,7 +87,7 @@ import dispatch_audit  # noqa: E402
 import kinds_lib  # noqa: E402
 from collect_lib import collect_commands, gate_collect_line, gate_collectable  # noqa: E402
 from manager_auth import caller_session  # noqa: E402
-from watch_lib import idle_lane, launcher_state, live_processes, manager_change, worker_remote  # noqa: E402,F401
+from watch_lib import idle_lane, launcher_state, live_processes, manager_change, pending_round_marker, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -911,6 +911,8 @@ def build_scene(probe):
     if unv:
         scene['unverifiedDispatches'] = [{k: d.get(k) for k in ('id', 'toolUseId', 'subagentType', 'step', 'attempt', 'ts')}
                                          | {'caller': (d.get('caller') or {}).get('agentId') or 'manager'} for d in unv]
+    if marker := pending_round_marker(events, os.environ.get('ROTATION_RECOVER_MARKER')):
+        scene['pendingRoundMarker'] = marker
     scene['action'] = decide(scene)
     return scene
 
@@ -925,6 +927,8 @@ def print_scene(s):
     p(f"== rotation recover · {os.path.basename(os.path.realpath(s['repo']))} · {s['now']} ==")
     p(f"head: {s['head']}  (branch {s['branch']})")
     r = s['round']
+    if marker := s.get('pendingRoundMarker'):
+        p(f"round marker: advance {marker['from']} to {marker['to']} before restarting the round")
     c = r['commits']
     p(f"round: {r['rotationId'] or '—'} opened {r['at'] or '—'} prevHead={r['prevHead'] or '—'} · commits "
       + (f"{c['all']} (main {c['main']} · agent {c['agent']})" if c else '— (range unknown)'))

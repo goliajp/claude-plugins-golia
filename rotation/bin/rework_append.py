@@ -108,7 +108,13 @@ def checked_step(record, path, rid):
     kind = record["kind"]
     step = record["step"]
     state = calculate(ledger, step["id"])
-    if rid != current_round() or (rid and round_end(events, rid)):
+    active = current_round()
+    closed = round_end(events, rid) if rid else {}
+    if (kind == "step.add" and rid == active and closed.get("next")
+            and os.environ.get("ROTATION_BUNDLE_MODE") != "enforce"):
+        print(f"step add: advance the round marker from {rid} to {closed['next']}; run hardev recover",
+              file=sys.stderr)
+    elif rid != active or closed:
         return reject(record, state, "the step's rotation closed or changed")
     if kind == "step.ruling":
         return ruled_records(record, events, ledger, state)
