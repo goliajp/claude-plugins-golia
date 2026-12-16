@@ -5,7 +5,8 @@ ROOT="$(dirname "$BIN")"
 scratch=$(mktemp -d)
 trap 'rm -rf "${scratch:?}"' EXIT
 unset ROTATION_PROJECT_DIR CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID
-cd "$scratch"
+mkdir "$scratch/project"
+cd "$scratch/project"
 git init -q
 bash "$BIN/init.sh" >/dev/null
 
@@ -58,4 +59,14 @@ assert deviation["kind"] == "agent.deviation" and deviation["check"]["agentId"] 
 assert deviation["check"]["source"] == "registration"
 assert deviation["check"]["actual"]["model"] == "gpt-6.2-sol"
 PYTHON
+git commit -q --allow-empty -m 'Fixture for the lane worktree'
+git worktree add -q --detach "$scratch/lane"
+old="$scratch/old kernel"
+for skill in rotation rotation-manager; do
+  mkdir -p "$old/skills/$skill"
+  printf '%s\n' "legacy $skill" > "$old/skills/$skill/SKILL.md"
+  fallback=$(sed -n '/^```sh$/,/^```$/p' "$ROOT/skills/$skill/SKILL.md" | sed '1d;$d')
+  printf '%s\n' "$old" > .claude/rotation/kernel.path
+  [ "$(cd "$scratch/lane" && bash -c "$fallback")" = "legacy $skill" ]
+done
 echo 'procedure_self_test: pinned procedure and family briefs passed'
