@@ -123,6 +123,22 @@ git commit -q --allow-empty -m 'Move the close head'
 "$BIN/hardev" bundle check fix-tools >/dev/null
 [ "$(grep -c '"kind":"bundle.close"' .claude/rotation-state/events.jsonl)" -eq 1 ]
 [ "$(grep -c '"kind":"bundle.reading"' .claude/rotation-state/events.jsonl)" -eq 2 ]
+"$BIN/hardev" state bundle fix-tools --json > state-bundle.log
+"$BIN/hardev" state plan --json > state-plan.log
+python3 - <<'PYSTATE'
+import json
+from pathlib import Path
+
+bundle = json.loads(Path("state-bundle.log").read_text())
+plan = json.loads(Path("state-plan.log").read_text())
+rows = list(map(json.loads, Path(".claude/rotation-state/events.jsonl").read_text().splitlines()))
+events = [row for row in rows if row["kind"] == "bundle.reading"]
+for reading, event in zip(bundle["readings"], events):
+    assert all(reading[key] == event[key] for key in ("id", "head", "rotationId"))
+assert len(bundle["readings"]) == len(events) == 2
+assert bundle["reading"] == plan["bundles"][0]["reading"] == "same=2 of 2"
+PYSTATE
+
 "$BIN/hardev" trigger gate > trigger.log 2>&1 || true
 grep -q '^TRIG-13 PASS' trigger.log
 rc=0
@@ -242,3 +258,12 @@ git commit -q --allow-empty -m 'Advance the integration head'
 "$BIN/hardev" bundle close another --next drop >/dev/null
 grep -E '"kind":"bundle.close".*"result":"unmet"' .claude/rotation-state/events.jsonl
 echo 'bundle_open_self_test: decision allows a maintenance round and an unmet receipt at the new head'
+
+printf 'ROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
+printf 'r-400-bbbb\n' > .claude/rotation-state/rotation.current
+"$BIN/hardev" event add rotation.end trigger=self next=r-401-cccc >/dev/null
+ROTATION_AGENT_ID=stale-marker-executor "$BIN/hardev" agent start recovery rotation opus > stale-marker.log 2>&1
+grep -q '^BUNDLE OBSERVE: the round changed' stale-marker.log
+[ "$(cat .claude/rotation-state/rotation.current)" = r-400-bbbb ]
+grep -E '"kind":"agent.start".*"id":"stale-marker-executor"' .claude/rotation-state/events.jsonl
+echo 'bundle_open_self_test: observe admits registration before the round marker advances'
