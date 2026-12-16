@@ -107,7 +107,7 @@ mkdir -p "$DEST" "$STATE"
 # the entry points a project calls by name; hooks and this script need no shim
 SHIMS="trigger.sh trig_gate.sh check.sh close_plan.sh close_verdict_fill.sh carry_stamp.sh recover.sh watchdog.sh
 event.sh agent_log.sh manager_log.sh report_save.sh adapter_run.sh remote_run.sh doctor.sh stats.sh log.sh kill_stray_shells.sh
-onboard_check.sh lanes.sh lane_close.sh lane_merge.sh window.sh claim.sh agent_type.sh"
+onboard_check.sh lanes.sh lane_close.sh lane_merge.sh window.sh claim.sh agent_type.sh bundle.sh state.sh"
 
 if [ -z "$LANE" ] && [ -f "$(head -1 "$DEST/kernel.path" 2>/dev/null)/.rotation-release" ]; then
   echo "init: kernel.path → $(head -1 "$DEST/kernel.path") kept (a release)"

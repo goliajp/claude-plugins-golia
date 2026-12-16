@@ -10,6 +10,7 @@
 # WAKE no longer fire for the event the resume answered).
 #
 # usage:
+#   manager_log.sh procedure [executor]                     print the pinned procedure
 #   manager_log.sh start                                    manager.start
 #   manager_log.sh spawn  <agentId> [<name>]                manager.spawn   manager.agent={id,name}
 #   manager_log.sh resume <agentId> <quota|restart|wake> [<name>]
@@ -24,12 +25,19 @@ session_id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:+codex:$CODEX_THREAD_ID}}
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 usage() {
-  echo "usage: manager_log.sh start | spawn <agentId> [<name>] | resume <agentId> <quota|restart|wake> [<name>] | verify <n>=pass|fail ... | stop [<reason>]" >&2
+  echo "usage: manager_log.sh procedure [executor] | start | spawn <agentId> [<name>] | resume <agentId> <quota|restart|wake> [<name>] | verify <n>=pass|fail ... | stop [<reason>]" >&2
   exit 2
 }
 [ "$#" -ge 1 ] || usage
 VERB=$1
 shift
+if [ "$VERB" = procedure ]; then
+  case "$#/${1:-}" in
+    0/) exec cat "$SCRIPT_DIR/../docs/manager.md" ;;
+    1/executor) exec cat "$SCRIPT_DIR/../docs/executor.md" ;;
+    *) usage ;;
+  esac
+fi
 
 session="managerSession=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "$session_id")"
 agent_json() {
