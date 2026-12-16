@@ -71,4 +71,7 @@ export ROTATION_AGENT_ORIGIN_PATTERN="$AGENT_ORIGIN_PATTERN"
 # the round's own roadmap first (step.sh): what is done, what was running and where it stood. The last line of
 # this page stays recover_lib's instruction.
 case " $* " in *" --json "*) ;; *) bash "$SCRIPT_DIR/step.sh" list 2>/dev/null; n=$(bash "$SCRIPT_DIR/step.sh" next 2>/dev/null) && printf 'next step: %s\n\n' "$n" ;; esac
+if [[ ${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-} =~ ^bundles/(observe|enforce)$ ]]; then
+  exec python3 "$SCRIPT_DIR/bundle_recover.py" "$(autorun_current_rotation_id)" "$@"
+fi
 exec python3 "$SCRIPT_DIR/recover_lib.py" recover "$@"

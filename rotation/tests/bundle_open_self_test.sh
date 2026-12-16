@@ -7,6 +7,7 @@ unset ROTATION_PROJECT_DIR ROTATION_LANE
 cd "$scratch"
 git init -q
 git commit -q --allow-empty -m fixture
+printf '.claude/\n*.log\n' >> .git/info/exclude
 bash "$BIN/init.sh" >/dev/null
 printf '\nROTATION_PLAN_MODE=bundles\nROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
 mkdir -p .claude/bundles/main/{fix-tools,another}
@@ -118,3 +119,21 @@ printf 'ROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
 "$BIN/hardev" step add observed 'check nonblocking admission' > observation.log 2>&1
 grep -Fq 'BUNDLE OBSERVE' observation.log
 echo 'bundle_open_self_test: observe, enforce and same-round handoff passed'
+
+: > .claude/rotation-state/events.jsonl
+: > .claude/rotation-state/rotation.current
+[ "$("$BIN/hardev" recover --no-probe | tail -n 1)" = OPEN ]
+ROTATION_AGENT_ID=exec-observed "$BIN/hardev" agent start observed rotation opus > observation.log 2>&1
+grep -Fq 'BUNDLE OBSERVE' observation.log
+"$BIN/hardev" trigger gate > trigger.log 2>&1 || true
+grep -Fq 'TRIG-13 OBSERVE' trigger.log
+"$BIN/hardev" watch --once --stale 86400 > watch.log 2>&1
+grep -Fq 'BUNDLE OBSERVE UNBOUND' watch.log
+printf 'ROTATION_BUNDLE_MODE=enforce\n' >> .claude/rotation/rotation.conf
+"$BIN/hardev" trigger gate > trigger.log 2>&1 || true
+grep -Fq 'TRIG-13 FAIL' trigger.log
+rc=0
+"$BIN/hardev" watch --once --stale 86400 > watch.log 2>&1 || rc=$?
+[ "$rc" -eq 19 ]
+grep -q '^UNBOUND ' watch.log
+echo 'bundle_open_self_test: recovery, watchdog and trigger modes passed'

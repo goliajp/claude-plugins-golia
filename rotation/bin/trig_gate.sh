@@ -1051,10 +1051,13 @@ check_trig6
 check_trig7
 check_trig8
 check_trig9
-check_trig10
-check_trig11
-check_trig12
-
+check_trig10; check_trig11; check_trig12
+if [[ ${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-} =~ ^bundles/(observe|enforce)$ ]]; then
+  reading=$(python3 "$SCRIPT_DIR/round_view.py" close-check "$EVENTS_LOG" "$(autorun_current_rotation_id)" "$(autorun_git_head full)")
+  if [ "$?" -eq 0 ]; then emit TRIG-13 PASS "$reading"
+  elif [ "$ROTATION_BUNDLE_MODE" = observe ]; then emit TRIG-13 OBSERVE "$reading"
+  else emit TRIG-13 FAIL "$reading"; failed+=(TRIG-13); fi
+fi
 if [ "${#failed[@]}" -gt 0 ]; then
   echo "TRIG-FAILED: ${failed[*]}" >&2
   exit 1

@@ -24,11 +24,12 @@ def open_bundle(record, path):
     return [record, ancillary(record, "bundle.accept", "bundle", accepted)], 0
 
 
-def current_reading(events, bundle, version, head):
+def current_reading(events, bundle, version, head, rid=None):
     for row in reversed(events):
         body = row.get("bundle") or {}
         if (row["kind"] == "bundle.reading" and body.get("id") == bundle
-                and body.get("sha256") == version and row.get("head") == head):
+                and body.get("sha256") == version and row.get("head") == head
+                and (rid is None or row.get("rotationId") == rid)):
             return body
     return None
 

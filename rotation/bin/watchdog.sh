@@ -84,7 +84,9 @@
 #           floor for all; on a hit it prints `== lane <name> ==` and the line for every lane that hit, and exits
 #           with the highest of their codes. With --once every lane's line is printed under its header
 #
-# exit: 10–18 as above · 0 only with --once · 1 the check itself failed · 2 usage
+#   UNBOUND       (exit 19)  a running bundle-mode round has no binding or declaration
+#
+# exit: 10–19 as above · 0 only with --once · 1 the check itself failed · 2 usage
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -160,6 +162,17 @@ while :; do
     autorun_record_event close.overdue "close=raw:${line#*$'\n'}"
     line=${line%%$'\n'*}
   fi
+  case "$rc:${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-}" in
+    0:bundles/*|10:bundles/*|11:bundles/*)
+      if [[ ${ROTATION_BUNDLE_MODE:-} =~ ^(observe|enforce)$ ]] && [ "$(bash "$SCRIPT_DIR/round.sh" next)" = UNBOUND ]; then
+        if [ "$ROTATION_BUNDLE_MODE" = enforce ]; then
+          printf '%s\n' 'UNBOUND running round needs a bundle decision; run hardev round next'
+          exit 19
+        elif [ "$ONCE" -eq 1 ]; then
+          line="$line · BUNDLE OBSERVE UNBOUND"
+        fi
+      fi ;;
+  esac
   if [ "$rc" -ne 0 ] || [ "$ONCE" -eq 1 ]; then
     printf '%s\n' "$line"
     exit "$rc"
