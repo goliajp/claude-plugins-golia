@@ -87,7 +87,7 @@ import dispatch_audit  # noqa: E402
 import kinds_lib  # noqa: E402
 from collect_lib import collect_commands, gate_collect_line, gate_collectable  # noqa: E402
 from manager_auth import caller_session  # noqa: E402
-from watch_lib import idle_lane, launcher_state, live_processes, manager_change, pending_round_marker, worker_remote  # noqa: E402,F401
+from watch_lib import idle_lane, launcher_state, live_processes, manager_change, pending_round_marker, print_scene_header, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -924,14 +924,7 @@ def ago(ts, now):
 def print_scene(s):
     now = clock()
     p = print
-    p(f"== rotation recover · {os.path.basename(os.path.realpath(s['repo']))} · {s['now']} ==")
-    p(f"head: {s['head']}  (branch {s['branch']})")
-    r = s['round']
-    if marker := s.get('pendingRoundMarker'):
-        p(f"round marker: advance {marker['from']} to {marker['to']} before restarting the round")
-    c = r['commits']
-    p(f"round: {r['rotationId'] or '—'} opened {r['at'] or '—'} prevHead={r['prevHead'] or '—'} · commits "
-      + (f"{c['all']} (main {c['main']} · agent {c['agent']})" if c else '— (range unknown)'))
+    print_scene_header(s)
     p(f"dirty files in the main tree: {len(s['dirty'])}")
     for d in s['dirty'][:40]:
         p(f"  {d['status']} {d['path']}  mtime={iso(d['mtime']) or '—'}")

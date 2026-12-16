@@ -14,6 +14,22 @@ bash "$BIN/init.sh" >/dev/null
 "$BIN/hardev" manager procedure executor | cmp - "$ROOT/docs/executor.md"
 bash .claude/rotation/manager_log.sh procedure | cmp - "$ROOT/docs/manager.md"
 
+check_codex_model() {
+  local role=$1 want=$2
+  [ "$("$BIN/hardev" agent codex-model "$role")" = "$want" ]
+}
+check_codex_model fable '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
+check_codex_model opus '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
+check_codex_model lean '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
+check_codex_model executor '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
+check_codex_model designer '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
+check_codex_model collector '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
+for role in unknown worker-sonnet; do
+  rc=0
+  "$BIN/hardev" agent codex-model "$role" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ]
+done
+
 printf '\nROTATION_AGENT_TYPE_DESIGNER=local-designer\n' >> .claude/rotation/rotation.conf
 CLAUDE_CODE_SESSION_ID=manager "$BIN/hardev" agent brief designer > claude.json
 CODEX_THREAD_ID=manager "$BIN/hardev" agent brief designer > codex.json

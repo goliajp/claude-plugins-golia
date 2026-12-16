@@ -124,3 +124,14 @@ def pending_round_marker(events, marker):
         if next_round := round_end(events, marker).get("next"):
             return {"from": marker, "to": next_round}
     return None
+
+
+def print_scene_header(s):
+    print(f"== rotation recover · {os.path.basename(os.path.realpath(s['repo']))} · {s['now']} ==")
+    print(f"head: {s['head']}  (branch {s['branch']})")
+    r = s['round']
+    if marker := s.get('pendingRoundMarker'):
+        print(f"round marker: advance {marker['from']} to {marker['to']} before restarting the round")
+    c = r['commits']
+    print(f"round: {r['rotationId'] or '—'} opened {r['at'] or '—'} prevHead={r['prevHead'] or '—'} · commits "
+      + (f"{c['all']} (main {c['main']} · agent {c['agent']})" if c else '— (range unknown)'))

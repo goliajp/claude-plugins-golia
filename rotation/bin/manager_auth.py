@@ -41,6 +41,20 @@ def current_manager(events):
     return {}
 
 
+def manager_session(events):
+    """the session the lane's manager runs in: the last manager.start / manager.spawn, unless a manager.stop followed"""
+    if os.environ.get("ROTATION_BUNDLE_MODE") == "enforce":
+        return current_manager(events).get("managerSession")
+    session = None
+    for e in events:
+        k = e.get("kind")
+        if k in ("manager.start", "manager.spawn"):
+            session = e.get("managerSession")
+        elif k == "manager.stop":
+            session = None
+    return session
+
+
 def thread_kind(thread):
     try:
         path = find_transcript(thread, f"codex:{thread}")
@@ -62,8 +76,6 @@ def thread_kind(thread):
 
 
 def legacy_record_manager(record, events):
-    from dispatch_lib import manager_session
-
     session = caller_session()
     if not session or session != manager_session(events) or environ.get("CLAUDE_CODE_AGENT_ID"):
         return "bundle decisions require the current manager session; register it with hardev manager start"
