@@ -10,6 +10,7 @@
 # WAKE no longer fire for the event the resume answered).
 #
 # usage:
+#   manager_log.sh procedure [executor]                     print the pinned procedure
 #   manager_log.sh start                                    manager.start
 #   manager_log.sh spawn  <agentId> [<name>]                manager.spawn   manager.agent={id,name}
 #   manager_log.sh resume <agentId> <quota|restart|wake> [<name>]
@@ -24,12 +25,19 @@ session_id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:+codex:$CODEX_THREAD_ID}}
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 usage() {
-  echo "usage: manager_log.sh start | spawn <agentId> [<name>] | resume <agentId> <quota|restart|wake> [<name>] | verify <n>=pass|fail ... | stop [<reason>]" >&2
+  echo "usage: manager_log.sh procedure [executor] | start | spawn <agentId> [<name>] | resume <agentId> <quota|restart|wake> [<name>] | verify <n>=pass|fail ... | stop [<reason>]" >&2
   exit 2
 }
 [ "$#" -ge 1 ] || usage
 VERB=$1
 shift
+if [ "$VERB" = procedure ]; then
+  case "$#/${1:-}" in
+    0/) exec cat "$SCRIPT_DIR/../docs/manager.md" ;;
+    1/executor) exec cat "$SCRIPT_DIR/../docs/executor.md" ;;
+    *) usage ;;
+  esac
+fi
 
 session="managerSession=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "$session_id")"
 agent_json() {
@@ -48,6 +56,11 @@ case "$VERB" in
     case "$2" in quota|restart|wake) ;; *) usage ;; esac
     exec bash "$SCRIPT_DIR/event.sh" manager.resume "$session" "manager.agent=raw:$(agent_json "$1" "${3:-}")" "manager.reason=$2" ;;
   verify)
+    rid=""
+    if [ "${1:-}" = --rid ]; then
+      [ "$#" -ge 3 ] || usage
+      rid=$2; shift 2
+    fi
     [ "$#" -ge 1 ] || usage
     checks=$(python3 - "$@" <<'PY'
 import json, re, sys
@@ -64,7 +77,9 @@ print('fail' if failed else 'pass')
 print(json.dumps(failed))
 PY
     ) || exit 2
-    exec bash "$SCRIPT_DIR/event.sh" manager.verify "$session" \
+    round=()
+    [ -z "$rid" ] || round=("manager.rid=$rid")
+    exec bash "$SCRIPT_DIR/event.sh" manager.verify "$session" ${round[@]+"${round[@]}"} \
       "manager.checks=raw:$(printf '%s\n' "$checks" | sed -n 1p)" \
       "manager.result=$(printf '%s\n' "$checks" | sed -n 2p)" \
       "manager.failed=raw:$(printf '%s\n' "$checks" | sed -n 3p)" ;;

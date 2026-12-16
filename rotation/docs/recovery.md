@@ -52,6 +52,7 @@ An agent's transcript is `<config>/projects/<project>/<session>/subagents/agent-
 | first word | exit | condition |
 |---|---|---|
 | `MULTI-EXECUTOR` | 15 | more than one rotation executor of this round registered as running (a re-registration under the same name supersedes, it does not count twice; an executor the trigger reopened ends on its `ROTATION-OPEN` report or when another executor is started, see [An executor the trigger reopened](#an-executor-the-trigger-reopened)) |
+| `UNBOUND` | 19 | an active bundle-mode round has no binding or declaration; resolve it before dispatch in enforce mode |
 | `DEVIATION` | 17 | the `agent.deviation` events of this round not reported yet (the watchdog records `deviation.reported` with their dispatch ids when it prints the line, so the next watchdog, or `--once`, does not repeat them): an agent ran on another model or effort than its dispatch expected, or was dispatched as `general-purpose` ([roles.md](roles.md#dispatch-records)). Read only with `ROTATION_DISPATCH_MODE=enforce`; in `observe` (the default) the deviation is recorded and the watchdog says nothing |
 | `QUOTA` | 12 | the last `quota.hit`'s reset time has passed and neither an executor event nor a `manager.resume` followed |
 | `WINDOW-OVERDUE` | 16 | a window this lane opened (`window.sh open`) is still open `--wake` seconds after its `until`, with no extend or close since. A window opened in another lane's log is that lane's to report |

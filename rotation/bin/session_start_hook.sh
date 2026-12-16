@@ -19,6 +19,7 @@ input=$(cat)
 if [ -d "$PROJECT_ROTATION_DIR" ]; then
   _kp="$PROJECT_ROTATION_DIR/kernel.path"
   _kdir=$(head -1 "$_kp" 2>/dev/null)
+  case "$_kdir" in *[[:space:]]) _kdir="" ;; /*) ;; *) _kdir="" ;; esac
   if [ -z "$_kdir" ] || [ ! -f "$_kdir/.rotation-release" ]; then
     printf '%s\n' "${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}" > "$_kp.tmp.$$" && mv -f "$_kp.tmp.$$" "$_kp"
   fi

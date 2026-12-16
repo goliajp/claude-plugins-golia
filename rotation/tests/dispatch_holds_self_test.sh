@@ -18,7 +18,13 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 KBIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 TMP=$(mktemp -d)
-trap 'rm -rf "${TMP:?}"' EXIT
+FROZEN_LOG=""
+cleanup() {
+  [ -z "$FROZEN_LOG" ] || chflags nouchg "$FROZEN_LOG" || return
+  rm -rf "${TMP:?}"
+}
+trap cleanup EXIT
+TMP=$(cd "$TMP" && pwd -P)
 pass=0
 fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
@@ -44,7 +50,7 @@ printf '.claude/\n' > "$REPO/.gitignore"
 echo a > "$REPO/a.txt"; g add -A; g commit -q -m "feat: first"
 CONF="$TMP/rotation.conf"
 STATE=""
-henv() { ( cd "$REPO" && env -u CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID=s1 ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$CONF" ROTATION_PROJECT_SH=/dev/null "$@" ); }
+henv() { ( cd "${HENV_CWD:-$REPO}" && env -u CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID=s1 ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$CONF" ROTATION_PROJECT_SH=/dev/null "$@" ); }
 # fresh <name>: a new state directory for round r-cur with the manager session s1 open
 fresh() {
   STATE="$TMP/$1"; mkdir -p "$STATE"
@@ -57,10 +63,10 @@ ev() { printf '%s\n' "$1" >> "$STATE/events.jsonl"; }
 pre() {
   python3 -c '
 import json, sys
-tid, st, desc = sys.argv[1:4]
-print(json.dumps({"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": tid,
-                  "tool_input": {"subagent_type": st, "description": desc, "prompt": "p " + tid}, "cwd": sys.argv[4]}))' \
-    "$1" "$2" "$3" "$REPO" | henv bash "$KBIN/dispatch_hook.sh"
+tid, st, desc, cwd, session = sys.argv[1:6]
+print(json.dumps({"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": tid,
+                  "tool_input": {"subagent_type": st, "description": desc, "prompt": "p " + tid}, "cwd": cwd}))' \
+    "$1" "$2" "$3" "${HENV_CWD:-$REPO}" "${4:-s1}" | henv bash "$KBIN/dispatch_hook.sh"
 }
 reason() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["permissionDecisionReason"] if t.strip() else "")'; }
 
@@ -112,7 +118,9 @@ registered_review() {
   local step=$1 try=$2 verdict=$3 type=$4 kind=$5 prefix=$6
   local id="$type-$step-$try-$verdict"
   henv bash "$KBIN/event.sh" agent.start "agent.id=$id" "agent.name=$id" agent.role=reviewer     agent.review.family=codex "agent.review.type=$type" "agent.review.dispatch=$id" "agent.review.step=$step"     "agent.review.attempt=int:$try" >/dev/null || return
-  henv bash "$KBIN/event.sh" "$kind" "$prefix.step=$step" "$prefix.try=int:$try" "$prefix.verdict=$verdict"     "$prefix.points=int:1" "$prefix.reviewer=$id" "$prefix.dispatch=$id" >/dev/null
+  local evidence=()
+  if [ "$kind" = review.result ]; then evidence=(review.sha=HEAD); fi
+  henv bash "$KBIN/event.sh" "$kind" ${evidence[@]+"${evidence[@]}"} "$prefix.step=$step" "$prefix.try=int:$try" "$prefix.verdict=$verdict"     "$prefix.points=int:1" "$prefix.reviewer=$id" "$prefix.dispatch=$id" >/dev/null
 }
 review() { registered_review "$@" reviewer review.result review; }
 design() { registered_review "$@" reviewer-plan design.review design; }
@@ -128,7 +136,7 @@ review s7 4 fail
 expect_eq "fixture: event.sh recorded the four reviews (and the two of the earlier round)" "$(count "$STATE/events.jsonl" review.result)" 6
 expect_eq "a third failed review records no second step.redesign" "$(count "$STATE/events.jsonl" step.redesign)" 1
 r=$(reason "$(pre tw2 rotation:worker 's7#5 again')")
-expect_has "a worker for the step is refused" "$r" "step s7 failed review 3 times in this round.*design\.review"
+expect_has "a worker for the step is refused" "$r" "step s7 failed review 2 times in this round.*design\.review"
 r=$(reason "$(pre tw3 rotation:worker-mech 's7#5 again')")
 expect_has "worker-mech for the step is refused" "$r" "step s7"
 expect_eq "another step's worker is allowed" "$(pre tw4 rotation:worker 's8#1 other')" ""
@@ -140,6 +148,197 @@ out=$(henv bash "$KBIN/event.sh" design.review design.step=s7 design.verdict=may
 expect_eq "design.review refuses a verdict other than pass or fail" "$rc" 2
 design s7 5 pass >/dev/null 2>&1
 expect_eq "a passing design review releases the step" "$(pre tw8 rotation:worker 's7#5 after redesign')" ""
+
+
+# the Sonnet implementation type uses the accepted step class and shares the existing holds
+printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=1\n' > "$CONF"
+fresh sonnet
+PLAN_DIR="bundles/main/bundle-a"
+mkdir -p "$REPO/$PLAN_DIR" "$REPO/subdir"
+PLAN="$PLAN_DIR/r1.plan.md"
+printf '# Plan one\n' > "$REPO/$PLAN"
+printf '# Plan two\n' > "$REPO/$PLAN_DIR/r2.plan.md"
+henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN" implement >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s2 --class mech --plan "$PLAN" rename >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s3 --class hard redesign >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s4 classify >/dev/null 2>&1 || exit 1
+expect_has "Sonnet refuses a hard step" "$(reason "$(pre ts3 rotation:worker-sonnet 's3#1 design')")" "general or mech"
+expect_has "Sonnet refuses an unclassified step" "$(reason "$(pre ts4 rotation:worker-sonnet 's4#1 classify')")" "general or mech"
+expect_has "Sonnet requires a step in the active plan" "$(reason "$(pre ts5 rotation:worker-sonnet 's5#1 unknown')")" "general or mech"
+henv bash "$KBIN/step.sh" add s6 --class general implement >/dev/null || exit 1
+expect_has "Sonnet refuses a general step without a plan" "$(reason "$(pre ts-no-plan rotation:worker-sonnet 's6#1 implement')")" "worker-sonnet requires a step with a known plan"
+expect_eq "Opus can implement a general step without a plan" "$(pre tw-no-plan rotation:worker 's6#1 implement')" ""
+ev '{"kind":"agent.end","rotationId":"r-cur","dispatch":{"id":"tw-no-plan"}}'
+expect_has "a clean general step cannot start with Sonnet at attempt two" "$(reason "$(pre ts-attempt rotation:worker-sonnet 's1#2 implement')")" "first implementation attempt"
+expect_has "Sonnet cannot start from outside the registered round" "$(reason "$(pre ts-outside rotation:worker-sonnet 's1#1 implement' other-session)")" "registered round"
+printf 'ROTATION_AGENT_TYPE_WORKER_SONNET=project-sonnet\n' >> "$CONF"
+expect_has "a project alias cannot stand in for the shipped Sonnet definition" "$(reason "$(pre ts-custom project-sonnet 's1#1 implement')")" "shipped rotation:worker-sonnet definition"
+expect_eq "Claude Sonnet may implement general" "$(pre ts1 rotation:worker-sonnet 's1#1 implement')" ""
+expect_eq "Sonnet has the medium Claude tier"   "$(last_dispatch "$STATE/events.jsonl" 'd["expected"]["model"], d["expected"]["effort"], d["expected"]["tier"]')"   "('claude-sonnet-5-5', 'medium', 'sonnet-medium')"
+expect_has "a Sonnet worker occupies the shared cap" "$(reason "$(pre tw1 rotation:worker 's2#1 rename')")" "ROTATION_MAX_COMMITTERS=1"
+expect_has "a Sonnet launch observes that same cap" "$(reason "$(pre ts2 rotation:worker-sonnet 's2#1 rename')")" "ROTATION_MAX_COMMITTERS=1"
+ev '{"kind":"agent.unverified","ts":1,"rotationId":"r-cur","check":{"dispatch":"ts1","agentId":"missing-result"}}'
+expect_eq "missing evidence does not turn the same attempt into a failed review" "$(pre ts-resume rotation:worker-sonnet 's1#1 resume')" ""
+ev '{"kind":"agent.end","ts":2,"rotationId":"r-cur","dispatch":{"id":"ts-resume"}}'
+expect_eq "Claude Sonnet may implement mech" "$(pre ts2b rotation:worker-sonnet 's2#1 rename')" ""
+ev '{"kind":"agent.end","ts":2,"rotationId":"r-cur","dispatch":{"id":"ts2b"}}'
+ev '{"kind":"agent.start","ts":1,"rotationId":"r-cur","agent":{"name":"rv1","id":"r1","role":"reviewer"}}'
+review s1 1 fail || exit 1
+expect_has "a real failed review refuses Sonnet for the same step" "$(reason "$(pre ts-retry rotation:worker-sonnet 's1#2 retry')")" "retry it through the Opus worker route"
+expect_has "resubmitting attempt 1 after the failed review cannot reuse Sonnet" "$(reason "$(pre ts-reuse rotation:worker-sonnet 's1#1 retry')")" "retry it through the Opus worker route"
+expect_eq "the same retry can use the normal worker" "$(pre tw-opus rotation:worker 's1#2 retry')" ""
+expect_eq "the normal retry still expects Opus medium"   "$(last_dispatch "$STATE/events.jsonl" 'd["expected"]["model"], d["expected"]["effort"]')" "('claude-opus-5-5', 'medium')"
+ev '{"kind":"agent.end","ts":2,"rotationId":"r-cur","dispatch":{"id":"tw-opus"}}'
+review s1 2 fail || exit 1
+expect_has "Sonnet is also held by redesign" "$(reason "$(pre ts-hold rotation:worker-sonnet 's1#3 after two fails')")" 'back to design'
+design s1 3 pass >/dev/null || exit 1
+expect_has "redesign does not restart the Sonnet assignment" "$(reason "$(pre ts-replan rotation:worker-sonnet 's1#1 after redesign')")" 'retry it through the Opus worker route'
+expect_eq "redesign releases the original retry route" "$(pre tw-replan rotation:worker 's1#3 after redesign')" ""
+ev '{"kind":"agent.end","ts":2,"rotationId":"r-cur","dispatch":{"id":"tw-replan"}}'
+
+out=$(henv bash "$KBIN/event.sh" agent.dispatch dispatch.id=external-s2 dispatch.type=worker-sonnet 2>&1); rc=$?
+expect_eq "the manual entry cannot write Sonnet dispatch evidence" "$rc" 2
+expect_has "the manual entry points to kernel-owned evidence" "$out" 'recorded only by the kernel'
+printf 'ROTATION_DISPATCH_MODE=observe\n' > "$CONF"
+expect_has "the explicit Sonnet type requires enforce" "$(reason "$(pre ts-observe rotation:worker-sonnet 's2#1 observe')")" 'ROTATION_DISPATCH_MODE=enforce'
+
+printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=0\n' > "$CONF"
+fresh product_retry
+henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN" implement >/dev/null || exit 1
+ev '{"kind":"step.start","rotationId":"r-cur","step":{"id":"s1","base":"bbb222","tier":"main"}}'
+ev '{"kind":"arbiter.suggest","rotationId":"r-cur","arbiter":{"step":"s1","action":"rerun-same","cause":"env"}}'
+expect_eq "an environment rerun preserves eligibility" "$(pre ts-env rotation:worker-sonnet 's1#1 resume')" ""
+ev '{"kind":"arbiter.suggest","rotationId":"r-cur","arbiter":{"step":"s1","action":"retry-same"}}'
+expect_has "a product retry suggestion blocks another Sonnet attempt" "$(reason "$(pre ts-again rotation:worker-sonnet 's1#1 fix')")" 'product rework'
+expect_eq "the product retry can use Opus" "$(pre tw-again rotation:worker 's1#2 fix')" ""
+henv bash "$KBIN/step.sh" add s2 --class general --plan "$PLAN" repair >/dev/null || exit 1
+ev '{"kind":"step.start","rotationId":"r-cur","step":{"id":"s2","base":"bbb222","tier":"main"}}'
+ev '{"kind":"step.fail","rotationId":"r-cur","step":{"id":"s2","try":1,"evidence":"product failure"}}'
+expect_has "a product failure is enough before the arbiter runs" "$(reason "$(pre ts-product rotation:worker-sonnet 's2#1 fix')")" 'product rework'
+
+fresh earlier_review
+printf 'r-prev\n' > "$STATE/rotation.current"
+case_plan="$PLAN_DIR/R1.plan.md"
+if [ -f "$REPO/$case_plan" ]; then
+  echo "plan alias: native case-insensitive lookup"
+else
+  ln -s r1.plan.md "$REPO/$case_plan"
+  echo "plan alias: symlink on a case-sensitive volume"
+fi
+HENV_CWD="$REPO/subdir" henv bash "$KBIN/step.sh" add s1 --class general --plan "$case_plan#s1" implement >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s2 --class general implement >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s3 --class general --plan "$PLAN" implement >/dev/null || exit 1
+review s1 1 fail || exit 1
+review s2 1 fail || exit 1
+review s3 1 fail || exit 1
+henv bash "$KBIN/step.sh" replan s3 --plan "$PLAN_DIR/r2.plan.md" >/dev/null || exit 1
+printf '# Revised plan one\n' > "$REPO/$PLAN"
+printf 'r-cur\n' > "$STATE/rotation.current"
+henv bash "$KBIN/step.sh" add s1 --class general --plan "$REPO/$PLAN#s1" implement >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s2 --class general --plan "$PLAN" implement >/dev/null || exit 1
+henv bash "$KBIN/step.sh" add s3 --class general --plan "$PLAN" implement >/dev/null || exit 1
+expect_eq "mixed-case relative and canonical absolute inputs record the same plan path" "$(grep -Fc "\"plan\":\"$PLAN#s1\"" "$STATE/events.jsonl")" 2
+expect_has "a prior review on the mixed-case alias blocks Sonnet under the canonical plan" "$(reason "$(HENV_CWD="$REPO/subdir" pre ts-earlier rotation:worker-sonnet 's1#1 retry')")" 'retry it through the Opus worker route'
+expect_eq "a historical review without a plan does not block a known plan" "$(pre ts-old-no-plan rotation:worker-sonnet 's2#1 implement')" ""
+expect_has "a historical failure follows the original plan after that round replans" "$(reason "$(pre ts-return-plan rotation:worker-sonnet 's3#1 retry')")" 'retry it through the Opus worker route'
+review s2 2 fail || exit 1
+henv bash "$KBIN/step.sh" replan s2 --plan "$PLAN_DIR/r2.plan.md" >/dev/null || exit 1
+expect_has "a current-round failure still applies after a replan" "$(reason "$(pre ts-current-replan rotation:worker-sonnet 's2#1 retry')")" 'retry it through the Opus worker route'
+HENV_CWD="$REPO/subdir" henv bash "$KBIN/step.sh" replan s1 --plan "$PLAN_DIR/r2.plan.md#s1" >/dev/null || exit 1
+expect_has "replan stores a project-relative plan path" "$(grep -F '"kind":"step.replan"' "$STATE/events.jsonl")" '"plan":"bundles/main/bundle-a/r2\.plan\.md#s1"'
+expect_eq "another plan number in the same bundle can reuse an id after a review failure" "$(pre ts-other-review rotation:worker-sonnet 's1#1 implement')" ""
+
+
+fresh confirmed_review
+ev '{"kind":"review.result","rotationId":"r-cur","review":null}'
+henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN" implement >/dev/null || exit 1
+pre ts-review rotation:reviewer 's1#1 review' >/dev/null || exit 1
+henv bash "$KBIN/event.sh" agent.start agent.id=sonnet-review agent.name=sonnet-review \
+  agent.role=reviewer agent.review.family=claude agent.review.type=reviewer \
+  agent.review.dispatch=ts-review agent.review.step=s1 agent.review.attempt=int:1 >/dev/null || exit 1
+henv bash "$KBIN/event.sh" review.result review.sha=HEAD review.step=s1 review.try=int:1 \
+  review.verdict=fail review.points=int:1 review.reviewer=sonnet-review review.dispatch=ts-review >/dev/null || exit 1
+expect_eq "an unconfirmed review failure does not block Sonnet" "$(pre ts-pending rotation:worker-sonnet 's1#1 implement')" ""
+transcript="$TMP/agent-sonnet-review.jsonl"
+printf '%s\n' '{"type":"assistant","effort":"medium","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"fixture"}]}}' > "$transcript"
+printf '%s\n' '{"toolUseId":"ts-review"}' > "${transcript%.jsonl}.meta.json"
+printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"sonnet-review","agent_type":"rotation:reviewer","agent_transcript_path":"%s","background_tasks":[]}\n' \
+  "$transcript" | henv bash "$KBIN/subagent_stop_hook.sh" || exit 1
+expect_has "the confirmed failure blocks Sonnet in the current round" \
+  "$(reason "$(pre ts-confirmed rotation:worker-sonnet 's1#1 implement')")" 'retry it through the Opus worker route'
+printf 'r-next\n' > "$STATE/rotation.current"
+henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN" implement >/dev/null || exit 1
+expect_has "the confirmed failure follows the same plan across rounds" \
+  "$(reason "$(pre ts-confirmed-history rotation:worker-sonnet 's1#1 implement')")" 'retry it through the Opus worker route'
+henv bash "$KBIN/step.sh" replan s1 --plan "$PLAN_DIR/r2.plan.md" >/dev/null || exit 1
+expect_eq "the confirmed historical failure does not carry to a different plan" \
+  "$(pre ts-confirmed-other-plan rotation:worker-sonnet 's1#1 implement')" ""
+
+fresh earlier_product
+ev '{"kind":"step.add","rotationId":"r-prev","step":{"id":"s1","class":"general","plan":"main/bundle-a/r1.plan.aaaaaaaa.md"}}'
+ev '{"kind":"arbiter.suggest","rotationId":"r-prev","arbiter":{"step":"s1","action":"retry-same"}}'
+ev '{"kind":"step.add","rotationId":"r-prev","step":{"id":"s2","class":"general","plan":"main/bundle-a/r1.plan.md"}}'
+ev '{"kind":"step.start","rotationId":"r-prev","step":{"id":"s2","base":"bbb222","tier":"main"}}'
+ev '{"kind":"step.fail","rotationId":"r-prev","step":{"id":"s2","try":1,"evidence":"product failure"}}'
+ev '{"kind":"step.add","rotationId":"r-old","step":{"id":"s3","class":"general","plan":"main/bundle-a/r1.plan.md"}}'
+ev '{"kind":"arbiter.suggest","rotationId":"r-old","arbiter":{"step":"s3","action":"retry-same"}}'
+ev '{"kind":"step.add","rotationId":"r-cur","step":{"id":"s1","class":"general","plan":"main/bundle-a/r1.plan.bbbbbbbb.md"}}'
+ev '{"kind":"step.add","rotationId":"r-cur","step":{"id":"s2","class":"general","plan":"main/bundle-a/r1.plan.md"}}'
+ev '{"kind":"step.add","rotationId":"r-cur","step":{"id":"s3","class":"general","plan":"main/bundle-b/r1.plan.md"}}'
+expect_has "an earlier round product suggestion for the same plan blocks Sonnet" "$(reason "$(pre ts-earlier-advice rotation:worker-sonnet 's1#1 retry')")" 'product rework'
+expect_has "an earlier round product failure for the same plan blocks Sonnet" "$(reason "$(pre ts-earlier-fail rotation:worker-sonnet 's2#1 retry')")" 'product rework'
+expect_eq "another plan can reuse an id with a prior product failure" "$(pre ts-other-plan rotation:worker-sonnet 's3#1 implement')" ""
+
+fresh off_mode
+henv bash "$KBIN/step.sh" add s1 --class general implement >/dev/null || exit 1
+printf 'ROTATION_DISPATCH_MODE=off\n' > "$CONF"
+expect_has "off still refuses Sonnet" "$(reason "$(pre ts-off rotation:worker-sonnet 's1#1 implement')")" 'requires ROTATION_DISPATCH_MODE=enforce'
+expect_eq "off records the Sonnet rejection" "$(last_dispatch "$STATE/events.jsonl" 'd["decision"]')" deny
+
+printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
+fresh append_error
+henv bash "$KBIN/step.sh" add s1 --class general --plan "$PLAN" implement >/dev/null || exit 1
+before=$(count "$STATE/events.jsonl" agent.dispatch)
+cp "$STATE/events.jsonl" "$TMP/full-dispatch-log.jsonl"
+if [ "$(uname -s)" = Darwin ]; then
+  # Bash 3.2 needs to write temporary here-documents before the hook appends its event.
+  FROZEN_LOG="$STATE/events.jsonl"
+  chflags uchg "$FROZEN_LOG" || exit 1
+  out=$(pre ts-unwritable rotation:worker-sonnet 's1#1 implement' 2>/dev/null)
+  chflags nouchg "$FROZEN_LOG" || exit 1
+  FROZEN_LOG=""
+else
+  out=$(ulimit -f 0; pre ts-unwritable rotation:worker-sonnet 's1#1 implement' 2>/dev/null)
+fi
+expect_eq "a Sonnet dispatch fails closed when its event cannot be appended" "$(reason "$out")" 'worker-sonnet dispatch could not be recorded'
+expect_eq "the unwritable log gained no dispatch" "$(count "$STATE/events.jsonl" agent.dispatch)" "$before"
+cmp -s "$STATE/events.jsonl" "$TMP/full-dispatch-log.jsonl" && ok "the rejected append left every byte intact" || bad "the rejected append changed the log"
+expect_eq "the same dispatch succeeds with a writable log" "$(pre ts-unwritable rotation:worker-sonnet 's1#1 implement')" ""
+expect_eq "the control records one new dispatch" "$(count "$STATE/events.jsonl" agent.dispatch)" "$((before + 1))"
+
+fresh policy_error
+before=$(count "$STATE/events.jsonl" agent.dispatch)
+ORIGINAL_KBIN=$KBIN
+BROKEN="$TMP/broken"
+mkdir "$BROKEN"
+cp -R "$KBIN" "$BROKEN/bin"
+cp "$KBIN/../roles.tsv" "$BROKEN/roles.tsv"
+printf 'tier\tfamily\tstatus\nsonnet-medium\tclaude\tactive\n' > "$BROKEN/tiers.tsv"
+KBIN="$BROKEN/bin"
+out=$(pre ts-broken rotation:worker-sonnet 's1#1 implement')
+expect_has "a policy error denies Sonnet" "$(reason "$out")" 'requires a successful dispatch check'
+expect_eq "the failing policy did not admit a dispatch" "$(count "$STATE/events.jsonl" agent.dispatch)" "$before"
+printf '%s\n' 'printf "%s" "$UNSET_DISPATCH_FIXTURE"' > "$BROKEN/bin/lib.sh"
+out=$(pre ts-aborted rotation:worker-sonnet 's1#1 implement' 2>/dev/null); rc=$?
+expect_eq "a shell error returns a usable hook result" "$rc" 0
+expect_has "a shell error before policy evaluation denies Sonnet" "$(reason "$out")" 'requires a successful dispatch check'
+cp "$ORIGINAL_KBIN/lib.sh" "$BROKEN/bin/lib.sh"
+KBIN=$ORIGINAL_KBIN
+touch "$BROKEN/.rotation-release"
+printf 'type\nkernel_role\nworker\n' > "$BROKEN/roles.tsv"
+printf '%s\n' "$BROKEN" > "$REPO/.claude/rotation/kernel.path"
+out=$(pre ts-old rotation:worker-sonnet 's1#1 implement')
+expect_has "an older pinned release cannot admit Sonnet" "$(reason "$out")" 'supported kernel'
 
 echo
 echo "dispatch_holds_self_test: $pass passed, $fail failed"

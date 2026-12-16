@@ -8,7 +8,7 @@
 #   install     extracts the tag to releases/<v> (read-only, .rotation-release names version and commit),
 #               switches current in one rename; refuses a missing tag and a tag whose versions disagree
 #   rollback    back to the release the last switch replaced, or to a named kept one
-#   prune       after a switch only current and the two last switched away from are kept
+#   prune       keeps staged releases and the PATH launcher as well as recent switch history
 #   migrate     --dry-run prints `<project>: <old> → <new> · <verdict>` and writes nothing; a real run
 #               rewrites kernel.path to the pointer; a project with a running executor and other code is
 #               refused unless --force; a project without kernel.path is skipped
@@ -51,6 +51,7 @@ release 1.0.0
 release 1.0.1
 release 1.0.2
 release 1.0.3
+release 1.0.4
 release 1.0.9 1.0.8
 cur() { readlink "$ROTATION_KERNEL_HOME/current"; }
 
@@ -176,6 +177,23 @@ out=$(KR migrate --dry-run 2>&1); rc=$?
 expect_eq "migrate with no project: usage (exit 2)" "$rc" 2
 out=$(ROTATION_KERNEL_HOME="$TMP/empty" bash "$KBIN/kernel_release.sh" migrate --dry-run "$TMP/pa" 2>&1); rc=$?
 expect_eq "migrate with no current release: exit 1" "$rc" 1
+
+# Use a separate kernel home and launcher link for the staged-release case.
+saved_home=$HOME
+saved_kernel_home=$ROTATION_KERNEL_HOME
+export HOME="$TMP/retention-home"
+export ROTATION_KERNEL_HOME="$TMP/retention-kernel"
+mkdir -p "$HOME/.local/bin"
+KR install 1.0.4 --repo "$SRC" --no-switch >/dev/null
+KR install 1.0.0 --repo "$SRC" >/dev/null
+ln -s ../../../retention-kernel/releases/1.0.0/bin/hardev "$HOME/.local/bin/hardev"
+for v in 1.0.1 1.0.2 1.0.3; do KR install "$v" --repo "$SRC" >/dev/null; done
+expect_eq "prune keeps a staged release across later switches" "$(cat "$ROTATION_KERNEL_HOME/releases/1.0.4/bin/which")" 1.0.4
+expect_eq "prune keeps the release providing a relative PATH link" "$([ -x "$HOME/.local/bin/hardev" ] && echo kept)" kept
+unlink "$HOME/.local/bin/hardev"
+KR switch 1.0.2 >/dev/null
+expect_eq "an old historical launcher is prunable after unlinking it" "$([ -d "$ROTATION_KERNEL_HOME/releases/1.0.0" ] && echo kept || echo pruned)" pruned
+export HOME="$saved_home" ROTATION_KERNEL_HOME="$saved_kernel_home"
 
 echo "kernel_release_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -72,6 +72,14 @@ for h in $HOOKS; do
   expect_eq "$h: ROTATION_HOOK_REEXEC=1 in the release's run" "$(cat "$OUT/$h.marker" 2>/dev/null)" 1
   cmp -s "$TMP/payload" "$OUT/$h.stdin" && ok "$h: stdin passed byte for byte" || bad "$h: stdin passed byte for byte" "$(cat "$OUT/$h.stdin" 2>/dev/null)"
 done
+cp "$TMP/payload" "$TMP/payload.original"
+printf '\n\n' >> "$TMP/payload"
+reset_out
+run_hook "$REPO/sub" dispatch_hook
+cmp -s "$TMP/payload" "$OUT/dispatch_hook.stdin" &&
+  ok "dispatch_hook: trailing newlines passed byte for byte" ||
+  bad "dispatch_hook: trailing newlines passed byte for byte"
+mv "$TMP/payload.original" "$TMP/payload"
 reset_out
 run_hook "$REPO/.tmp/worktrees/w1/deep" dispatch_hook
 expect_eq "from a worktree kept inside the repository: the main tree's kernel.path" "$(cat "$OUT/dispatch_hook.self" 2>/dev/null)" "$TMP/khome/current/bin/dispatch_hook.sh"

@@ -25,15 +25,16 @@
 #       when the code at its old path differs from the release (mid-round the next shim call would run other
 #       code); with the same code, or with no executor running, it is rewritten. --force rewrites a refused one.
 #
-# After each switch the releases other than current and the two last switched away from are removed (a release
-# installed with --no-switch and never switched to counts as neither).
+# After each switch keep current, the two most recent other versions in history, any
+# staged release outside that history, and the release serving ~/.local/bin/hardev.
 #
 # Switching is safe between kernel calls, not inside one: a running script found its own directory through the
 # pointer, so a file it opens after the switch (a sourced helper, a python module) comes from the new release.
 # Switch, like migrate, when no rotation executor is running.
 #
 # The plugin's hooks start from the installed plugin root (CLAUDE_PLUGIN_ROOT) and exec the release's copy of
-# themselves (hook_release.sh). Not covered by the pointer: a `hardev` on PATH runs from wherever it links to.
+# themselves (hook_release.sh). To update the PATH launcher, run the chosen release's
+# `bin/hardev self install --force`.
 #
 # exit: 0 done · 1 refused or failed (a missing tag, a version mismatch, no release, a project refused) · 2 usage
 
@@ -70,14 +71,16 @@ point_current() {
 
 # keep current and the last KEEP-1 other versions switched to, by history order
 prune() {
-  local keep v d
+  local keep v d launcher="$HOME/.local/bin/hardev"
   keep=$(awk -F'\t' '{print $3; print $4}' "$HIST" 2>/dev/null | grep -v '^-$' | awk '{a[NR]=$0} END {for (i = NR; i >= 1; i--) print a[i]}' \
     | awk -v cur="$(current_version)" -v n="$KEEP" 'BEGIN {print cur; k = 1} $0 != cur && !seen[$0]++ && k < n {print; k++}')
   for d in "$REL"/*/; do
     [ -d "$d" ] || continue
     v=$(basename "$d")
-    case "$v" in .*) continue ;; esac
+    valid_version "$v" && [ -f "$d/$MARK" ] || continue
     printf '%s\n' "$keep" | grep -qxF "$v" && continue
+    [ "$launcher" -ef "$d/bin/hardev" ] && continue
+    awk -F '\t' -v v="$v" '$3 == v || $4 == v {found=1; exit} END {exit !found}' "$HIST" || continue
     chmod -R u+w "${d:?}"
     rm -rf "${d:?}"
     echo "removed release $v (more than $KEEP kept)"

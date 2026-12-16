@@ -8,18 +8,20 @@ blocked.
 ## Registering a step
 
 ```
-step.sh add s3 --class general --plan r1.plan.md --claim 'crates/pdf-core/**' --by manager split the parser
+step.sh add s3 --class general --plan .claude/bundles/main/parser/r1.plan.md#s3 --claim 'crates/pdf-core/**' --by manager split the parser
 step.sh start s3 --branch w/s3 --worktree .claude/worktrees/w-s3
 step.sh done s3 <sha>
 ```
 
 - `--class mech|general|hard` is checked against `classes.tsv`. Without a class the step is recorded with
   `class: null` and a warning; `ROTATION_STEP_CLASS=require` refuses it.
-- `--plan <file>[#<section id>]`: the plan version is the sha256 (first 8 hex) of the file's `## step <id>` section,
+- `--plan <file>[#<section id>]`: both `add` and `replan` resolve relative paths from the project root and store a normalized project-relative path
+  with the file's on-disk spelling. The plan version is the sha256 (first 8 hex) of the file's `## step <id>` section,
   so editing another step does not change this one's version. A file without that section is hashed whole
   (`planScope: file`). Once an `rplan.start` has bound the round to round plans ([bundles.md](bundles.md)), `add`
-  needs `--plan`, and the file must lie under one of the bound bundles' directories: a step outside them cannot be
-  counted to any bundle.
+  needs `--plan`, and both commands require the file to lie under one of the bound bundles' directories. The
+  worker-sonnet plan identity is lane / bundle / `r<n>`. The current round matches failures by step ID.
+  An earlier round matches when any `add` or `replan` for that step used the same plan identity.
 - `start` records the base commit, and the branch and worktree (given, or the working directory's when it is a linked
   worktree). The step's last checkpoint is its branch head: `step.sh list` prints it with how many commits the branch
   is ahead and how many files are uncommitted. No event is written per checkpoint.
@@ -60,11 +62,12 @@ A check covers a try when its sha is the try's commit or a descendant of it. Whe
 or a remote gate job) covers several steps that have no verdict yet, the arbiter prints `ARBITER unattributed` and records nothing: run the steps' checks
 apart, or record `step.fail` on the step at fault.
 
-For an implementation review use `event.sh review.result review.step= review.try=int: review.verdict=pass|fail
+For an implementation review use `event.sh review.result review.step= review.sha=<commit> review.verdict=pass|fail
 review.points=int: review.reviewer=<agent id> review.dispatch=<dispatch id>`. For a design review use
 `event.sh design.review design.step= design.try=int: design.verdict=pass|fail design.reviewer=<agent id>
 design.dispatch=<dispatch id>`. The canonical reviewer type is `reviewer` for implementation and `reviewer-plan`
-for design. Use the step and try from the dispatch description. A change's implementer cannot review that change.
+for design. The kernel derives the implementation try from the dispatch and numbers outcomes for each step and
+review type. The reviewed commit is recorded as a full object id. A change's implementer cannot review that change.
 
 For Claude, copy the allowed Agent dispatch id and the actual agent id returned by the call. To submit before the
 completion hook, the dispatcher registers the identity first with `event.sh agent.start agent.name= agent.id=
@@ -102,12 +105,33 @@ closure is saved as a rejection in the dispatch's original lane and round with t
 complete the review. The observed round's close report automatically includes the rejection and names the original
 round. Re-filling the original round also includes the later evidence.
 
-A step whose implementation review fails twice in a round goes back to design. The second effective failure since
-the step's last effective passing design review records `step.redesign` with the two result event ids, whether the
-second failure becomes effective on submission or on its Claude check. The dispatch hook holds committing workers
-while the step has two effective failures after its last passing design review. A confirmed design pass resets the
-hold without calling the arbiter. If later identity evidence invalidates a failure, the hook recomputes the hold and
-keeps the earlier `step.redesign` event in the log. Duplicate submissions and reviews of an earlier round do not count.
+Two effective implementation review failures return a step to design and record the result ids in `step.redesign`.
+While the redesign is open, the kernel refuses implementation passes and completion, including submissions from the
+executor. A qualifying design pass clears the current batch. Completion after clearance needs a fresh trusted code
+review pass for the exact new commit descended from the clearance head. A late review confirmation can reopen a
+previously completed step.
+
+A second redesign for the same step and round waits for a manager ruling. Only `step.sh rule <id> split --into <a,b>
+--reason <text>`, `step.sh rule <id> abandon --reason <text>`, or `step.sh rule <id> change-plan --plan <file>
+--reason <text>` resolves that hold. A split child is registered with `step.sh add <child> --from <id> ...` and starts
+under design review. In a bound round, a change-plan ruling needs a plan under a bound bundle with a matching
+final `rplan accept`. The revised design still needs review. A design pass alone does not release a manager hold.
+
+A pending manager ruling stays out of the completed count and is carried into the handoff and the next round's
+queue. The kernel compares the caller with the current manager session and records the available session and agent
+identifiers. The Bash hook is the subagent check for Claude, whose shell does not receive an agent identifier.
+Codex uses its thread as the session. For a Claude session, the kernel can additionally reject a call when a
+managed launcher supplies the subagent identifier.
+For subagents, the Bash hook searches both the original text and an ANSI-C-decoded copy. For each search it
+lowercases the text and retains only ASCII letters, digits, periods, underscores, slashes, hyphens and whitespace.
+It allows narrowly defined read-only commands and ordinary step operations. Read-only commands may use globs,
+discard stderr to `/dev/null`, or follow a literal `cd <dir> &&` prefix. Use an editing tool for documentation that
+mentions rulings inside here-documents. A malformed hook payload exits 1 without a denial, which Claude Code
+treats as nonblocking.
+These checks guard against accidental invocation. An indirect command name or noun, including a glob in either
+position, may escape recognition. A ruling verb supplied through a variable, positional arguments, `xargs` or
+stdin also falls outside this check. Rulings in another script and direct event-log writes require separate
+identity controls.
 
 Record debug findings with `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
 debug.report=`.

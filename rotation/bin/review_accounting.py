@@ -197,6 +197,10 @@ class Reviews:
                 continue
             key, role = shape
             verdict = fields(event.get(key))
+            if not verdict:
+                self.unmatched.append({"event": event.get("id"), "kind": event["kind"],
+                                       "reason": "empty review body"})
+                continue
             if not verdict.get("dispatch"):
                 prior = self.events[:index]
                 original_issue = legacy_mismatch(verdict, role, prior)
@@ -218,7 +222,9 @@ class Reviews:
             ident = verdict["dispatch"]
             trusted = verdict.get("reviewer") in trusted_reviewers(self.dispatches[ident])
             self.outcomes[ident].append({"event": event.get("id"), "verdict": verdict.get("verdict"),
-                                         "points": verdict.get("points"), "authority": "confirmed" if trusted else "pending"})
+                                         "points": verdict.get("points"), "sha": verdict.get("sha"),
+                                         "ordinal": verdict.get("ordinal"), "type": verdict.get("type"),
+                                         "authority": "confirmed" if trusted else "pending"})
             if trusted and len(self.outcomes[ident]) == 1:
                 self.effective.append(event)
 

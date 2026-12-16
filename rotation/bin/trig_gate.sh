@@ -164,7 +164,7 @@ TRIG4_BLACKLIST=(
 )
 if [ -n "${ROTATION_BLACKLIST_EXTRA:-}" ]; then
   IFS=';' read -r -a extra_bl <<< "$ROTATION_BLACKLIST_EXTRA"
-  for p in "${extra_bl[@]}"; do
+  for p in ${extra_bl[@]+"${extra_bl[@]}"}; do
     [ -n "$p" ] && TRIG4_BLACKLIST+=("$p")
   done
 fi
@@ -455,7 +455,7 @@ check_trig4() {
     return
   fi
   local p
-  for p in "${TRIG4_BLACKLIST[@]}"; do
+  for p in ${TRIG4_BLACKLIST[@]+"${TRIG4_BLACKLIST[@]}"}; do
     if trig4_hit "$p" "$body"; then
       hits+=("$p")
     fi
@@ -958,56 +958,7 @@ check_trig11() {
   emit TRIG-11 PASS "commits=$n, largest batch between gates=$worst ≤ $BATCH_MAX"
 }
 
-# ── TRIG-12 — no Agent-Origin line on the base branch's unpushed commits ──
-# A worker's commits land on the base branch by `cherry-pick --no-commit`, which leaves its trailer behind; a merge
-# or a plain cherry-pick carries the trailer along (coin, 2026-12-11: a merged worker branch put a commit with
-# `Agent-Origin: uplink4` on develop). The range is <base>@{upstream}..<base>, base = ROTATION_BASE_BRANCH or the
-# current branch: pushed history cannot be reworded and is not judged. In a lane it is the lane's own commits,
-# <merge-from>..HEAD, merge-from = what lane_close merged (ROTATION_LANE_MERGE_FROM), else ROTATION_MERGE_FROM,
-# else develop. Every commit of the range is read, merged branches included. No upstream is a SKIP that says so.
-check_trig12() {
-  local base range hits n
-  if [ -n "$ROTATION_LANE" ]; then
-    range="${ROTATION_LANE_MERGE_FROM:-${ROTATION_MERGE_FROM:-develop}}..HEAD"
-  else
-    base="${ROTATION_BASE_BRANCH:-$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null)}"
-    if [ -z "$base" ] || [ "$base" = HEAD ]; then
-      emit TRIG-12 SKIP "base branch unknown (detached HEAD, no ROTATION_BASE_BRANCH): unpushed commits not checked for Agent-Origin"
-      return
-    fi
-    local up
-    up=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --abbrev-ref --symbolic-full-name "$base@{upstream}" 2>/dev/null)
-    if [ -z "$up" ]; then
-      emit TRIG-12 SKIP "upstream of $base unknown (no $base@{upstream}): unpushed commits not checked for Agent-Origin"
-      return
-    fi
-    range="$up..$base"
-  fi
-  if ! hits=$(autorun_origin_commits "$range" 2>/dev/null); then
-    emit TRIG-12 FAIL "cannot list $range"
-    failed+=(TRIG-12)
-    return
-  fi
-  # .claude/rotation/origin-known.txt: commits already buried under history the project will not rewrite now
-  # (one sha of 9+ characters per line, `#` comments); they are named as known and do not fail the gate
-  local known_file="$CLAUDE_DIR/rotation/origin-known.txt" known kept="" rest="" line
-  if [ -n "$hits" ] && [ -f "$known_file" ]; then
-    known=$(sed -e 's/#.*//' -e 's/[[:space:]].*//' "$known_file" | grep -E '^[0-9a-f]{9,}$' | cut -c1-9)
-    while IFS= read -r line; do
-      if printf '%s\n' "$known" | grep -qx "${line%% *}"; then kept+="${kept:+ }${line%% *}"; else rest+="$line"$'\n'; fi
-    done <<<"$hits"
-    hits=${rest%$'\n'}
-  fi
-  local note=""
-  [ -z "$kept" ] || note=" (known in origin-known.txt: $kept)"
-  if [ -n "$hits" ]; then
-    n=$(printf '%s\n' "$hits" | grep -c .)
-    emit TRIG-12 FAIL "$n commit(s) in $range carry /$AGENT_ORIGIN_PATTERN/: $(printf '%s\n' "$hits" | paste -sd ';' - | sed 's/;/; /g') — reword them before the push; worker commits land by cherry-pick --no-commit$note"
-    failed+=(TRIG-12)
-    return
-  fi
-  emit TRIG-12 PASS "$range: no commit carries /$AGENT_ORIGIN_PATTERN/$note"
-}
+. "$SCRIPT_DIR/trig_origin.sh"
 
 # --commits: only what the commits got (TRIG-10, TRIG-11, TRIG-12) and how many commits stand since the last gate.
 # adapter_run.sh prints it after every pre-flight and every gate, so a batch one commit too long, a commit
@@ -1051,10 +1002,13 @@ check_trig6
 check_trig7
 check_trig8
 check_trig9
-check_trig10
-check_trig11
-check_trig12
-
+check_trig10; check_trig11; check_trig12
+if [[ ${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-} =~ ^bundles/(observe|enforce)$ ]]; then
+  reading=$(python3 "$SCRIPT_DIR/round_view.py" close-check "$EVENTS_LOG" "$(autorun_current_rotation_id)" "$(autorun_git_head full)")
+  if [ "$?" -eq 0 ]; then emit TRIG-13 PASS "$reading"
+  elif [ "$ROTATION_BUNDLE_MODE" = observe ]; then emit TRIG-13 OBSERVE "$reading"
+  else emit TRIG-13 FAIL "$reading"; failed+=(TRIG-13); fi
+fi
 if [ "${#failed[@]}" -gt 0 ]; then
   echo "TRIG-FAILED: ${failed[*]}" >&2
   exit 1

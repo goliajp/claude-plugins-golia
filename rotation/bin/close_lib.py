@@ -728,8 +728,11 @@ def fill(rid):
                        "carriedReason": doc.get("carriedReason"), "elapsedSec": doc.get("elapsedSec"), "verdict": verdict,
                        "previousSha": prev.get("headSha") if prev else None, "readings": readings, "flags": flags,
                        "caseSets": c.pop("_caseSets", [])}
-    v["results"] = {"filledAt": now_iso(), "red": red, "amber": amber, "notices": notices,
-                    "reviewEvidence": Reviews(read_jsonl(EVENTS_LOG), rid).report()}
+    from rework_lib import manager_holds
+
+    events = read_jsonl(EVENTS_LOG)
+    v["results"] = {"managerHolds": manager_holds(events, rid), "filledAt": now_iso(), "red": red, "amber": amber, "notices": notices,
+                    "reviewEvidence": Reviews(events, rid).report()}
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(v, f, ensure_ascii=False, indent=1)
         f.write("\n")

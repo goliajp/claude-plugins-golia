@@ -18,6 +18,7 @@ lane	list	lanes.sh	-	yes	env	conf	lanes.sh		every lane on one line
 lane	enter	lane_enter.sh	-	no	env	cwd	-	NAME [--share DIR]...	inside a lane's worktree: link the main tree's .claude/
 lane	close	lane_close.sh	-	no	env	conf	lane_close.sh		close the lane's round: merge the base, hook, trigger, tag, inbox row, lane.ready
 lane	merge	lane_merge.sh	-	no	env	conf	lane_merge.sh	TAG | --returned TAG REASON [REVERT]	merge a lane's tag (or hand it back)
+lane	accept	lane_accept.sh	-	no	env	conf	-	TAG --replaces TAG --rid ROUND	sign off a verified replacement of a returned tag
 lane	return	lane_merge.sh	--returned	no	env	conf	-	TAG REASON [REVERT]	hand a lane's tag back (lane.returned)
 window	open	window.sh	open	no	env	conf	window.sh	NAME --until T [--host H] [--reason R]	open a window on a host (window.open; an open window is extended)
 window	extend	window.sh	extend	no	env	conf	-	NAME --until T [--host H] [--reason R]	move an open window's end (window.extend)
@@ -27,14 +28,16 @@ claim	add	claim.sh	add	no	env	conf	claim.sh	GLOB [--reason R]	claim a path glob 
 claim	drop	claim.sh	drop	no	env	conf	-	[GLOB] [--rid RID] [--reason R]	drop a claim, or every claim of this lane's round (claim.drop)
 claim	list	claim.sh	list	yes	env	conf	-	[GLOB]	the claims in force of every lane
 event	add	event.sh	-	no	env	conf	event.sh	KIND [key=value]...	append one event to events.jsonl
+agent	brief	agent_brief.sh	-	no	env	conf	-	TYPE	resolve the role prompt and model for the caller's family (JSON)
 agent	codex-model	codex_model.sh	-	no	env	cwd	-	best|main|lean	Codex spawn_agent model and effort of a tier (JSON; fable = best, opus = main)
 agent	type	agent_type.sh	-	no	env	conf	agent_type.sh	TYPE | --list	the subagent_type to dispatch for a rotation agent type, or every type with its tier, model and effort
 agent	start	agent_log.sh	start	no	env	conf	agent_log.sh	NAME ROLE MODEL [TASK] [REPORT]	record an agent's start
 agent	end	agent_log.sh	end	no	env	conf	-	NAME ROLE MODEL [TASK] [REPORT]	record an agent's end
+manager	procedure	manager_log.sh	procedure	no	env	cwd	-	[executor]	print the manager or executor procedure from this kernel
 manager	start	manager_log.sh	start	no	env	conf	manager_log.sh		manager.start
 manager	spawn	manager_log.sh	spawn	no	env	conf	-	AGENT_ID [NAME]	manager.spawn
 manager	resume	manager_log.sh	resume	no	env	conf	-	AGENT_ID quota|restart|wake [NAME]	manager.resume
-manager	verify	manager_log.sh	verify	no	env	conf	-	N=pass|fail...	manager.verify
+manager	verify	manager_log.sh	verify	no	env	conf	-	[--rid RID] N=pass|fail...	manager.verify
 manager	stop	manager_log.sh	stop	no	env	conf	-	[REASON]	manager.stop
 remote	run	remote_run.sh	-	no	env	conf	remote_run.sh	HOST COMMAND FIELD...	run a job on a runner, its pid registered in remote.start
 run	preflight	adapter_run.sh	preflight	no	env	conf	-	[ARGS]...	the project's pre-flight, held to its contract
@@ -66,20 +69,27 @@ self	path	-	-	no	env	cwd	-		the plugin root
 self	install	-	-	no	env	cwd	-	[--force]	link bin/hardev to ~/.local/bin/hardev
 self	uninstall	-	-	no	env	cwd	-		remove that link
 help	-	-	-	no	env	cwd	-	[NOUN]	this table
-state	rotation	state.sh	rotation	yes	env	conf	-	[--bundle B --n N] [--write]	the round plan's control page, computed from the frozen plan and the events
+state	rotation	state.sh	rotation	yes	env	conf	state.sh	[--bundle B --n N] [--write]	the round plan's control page, computed from the frozen plan and the events
 state	bundle	state.sh	bundle	yes	env	conf	-	[BUNDLE] [--write]	a bundle's control page
 state	plan	state.sh	plan	yes	env	conf	-	[--write]	the project plan's control page, every lane's bundles
-bundle	open	bundle.sh	open	no	env	conf	-	BUNDLE GOAL...	bundle.open
+bundle	-	bundle.sh	-	no	env	conf	bundle.sh		legacy bundle and plan verbs (after --)
+bundle	open	bundle.sh	open	no	env	conf	-	BUNDLE	freeze a v2 bundle page and record its acceptance
 bundle	accept	bundle.sh	accept	no	env	conf	-	BUNDLE	freeze the bundle page; bundle.accept with its sha256
-bundle	revise	bundle.sh	revise	no	env	conf	-	BUNDLE --basis WHY TEXT...	bundle.revise
-bundle	close	bundle.sh	close	no	env	conf	-	BUNDLE met|unmet READING...	bundle.close
+bundle	revise	bundle.sh	revise	no	env	conf	-	BUNDLE --basis WHY [--rounds N]	revise or reopen a bundle
+bundle	check	bundle.sh	check	no	env	conf	-	BUNDLE	run the accepted predicate and record its reading
+bundle	park	bundle.sh	park	no	env	conf	-	BUNDLE --basis TEXT	park the current bundle between rounds
+bundle	close	bundle.sh	close	no	env	conf	-	BUNDLE [--next DECISION]	close from a reading at the current head and version
+round	bind	round.sh	bind	no	env	conf	-	BUNDLE [--n N] | --none KIND [--for BUNDLE] TEXT	bind the current round or declare it out of bundle
+round	attribute	round.sh	attribute	no	env	conf	-	RID BUNDLE --basis TEXT	attribute a recorded round without changing its binding
+round	prompt	round.sh	prompt	no	env	conf	-		print the current round's frozen executor plan
+round	next	round.sh	next	no	env	conf	round.sh		show the next bundle action for this lane
 rplan	check	bundle.sh	rplan check	no	env	conf	-	BUNDLE N [--base SHA]	the mechanical check of a round plan
 rplan	accept	bundle.sh	rplan accept	no	env	conf	-	BUNDLE N [--pre]	check, freeze, rplan.accept
 rplan	start	bundle.sh	rplan start	no	env	conf	-	BUNDLE N	rplan.start: bind this round to the accepted plan
 rplan	revise	bundle.sh	rplan revise	no	env	conf	-	BUNDLE N --basis WHY TEXT...	rplan.revise
 plan	revise	bundle.sh	plan revise	no	env	conf	-	--basis WHY TEXT...	plan.revise
 account	switch	bundle.sh	account switch	no	env	conf	-	TEXT...	account.switch: an announced account change
-step	add	step.sh	add	no	env	conf	-	ID [--class C] [--plan FILE[#SEC]] [--claim GLOB]... [--by WHO] TEXT...	plan a step of the round (step.add)
+step	add	step.sh	add	no	env	conf	-	ID [--class C] [--plan FILE[#SEC]] [--claim GLOB]... [--by WHO] [--from ID] TEXT...	plan a step of the round (step.add)
 step	start	step.sh	start	no	env	conf	-	ID [--branch B --worktree W] [--tier T]	try 1 of a step: its base, branch and worktree (step.start)
 step	retry	step.sh	retry	no	env	conf	-	ID --as ACTION [--branch B --worktree W] [--tier T]	the next try, as a ladder action (step.try)
 step	note	step.sh	note	no	env	conf	-	ID TEXT...	a checkpoint inside a step (step.note)
@@ -87,6 +97,7 @@ step	done	step.sh	done	no	env	conf	-	ID EVIDENCE...	close a step; on a commit, i
 step	fail	step.sh	fail	no	env	conf	-	ID EVIDENCE... [--final]	a try that did not work (step.fail)
 step	replan	step.sh	replan	no	env	conf	-	ID --plan FILE[#SEC]	the step continues under a new plan version (step.replan)
 step	drop	step.sh	drop	no	env	conf	-	ID REASON...	the step will not be done this round (step.drop)
+step	rule	step.sh	rule	no	env	conf	-	ID split|abandon|change-plan --reason TEXT [--into ID,ID] [--plan FILE[#SEC]]	resolve a manager hold
 step	list	step.sh	list	yes	env	conf	-	[--all]	the round's steps in order
 step	next	step.sh	next	no	env	conf	-		the first step neither done nor dropped
 arbiter	-	arbiter.sh	-	no	env	conf	-	[--step ID]	what each step's last try asks for next, by the ladder (arbiter.suggest)

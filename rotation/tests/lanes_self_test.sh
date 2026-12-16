@@ -112,6 +112,7 @@ expect_eq "subagent stop hook: nothing about it in the main lane's events" "$(gr
 out=$(payload ag-lane-w1 | henv bash "$KBIN/subagent_stop_hook.sh" 2>&1)
 expect_eq "subagent stop hook: a second stop writes no second end" "$(grep -c '"kind":"agent.end".*ag-lane-w1' "$LEV")" 1
 
+. "$SCRIPT_DIR/fixtures/lanes_dispatch_cases.sh"
 # ── lane_enter.sh in a worktree ─────────────────────────────────────────
 printf 'ROTATION_LANE_SHARED_DIRS=.dev\n' >> "$LANE/rotation.conf"
 WT="$TMP/wt"

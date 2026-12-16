@@ -26,7 +26,7 @@ set -u
 # (lane_lib.sh autorun_run_all) start each lane from it, or a lane would inherit the previous lane's exports
 : "${_ROTATION_ENTRY_EXPORTS=$(export -p)}"
 
-ROTATION_KERNEL_VERSION="2.6.13"
+ROTATION_KERNEL_VERSION="2.7.0"
 # The rotation.conf format this kernel reads; a conf states it as
 # ROTATION_CONF_KERNEL. Independent of the product version: it rises only
 # when an existing key changes meaning incompatibly, never for a release or
@@ -108,7 +108,7 @@ PROJECT_SH="${ROTATION_PROJECT_SH:-$PROJECT_ROTATION_DIR/project.sh}"
 # first, so a value cannot be slipped in from a shell. trigger.sh writes the
 # effective values and the file's sha256 into every rotations.jsonl row.
 ROTATION_CONF_FILE="${ROTATION_CONF:-$PROJECT_ROTATION_DIR/rotation.conf}"
-ROTATION_CONF_ONLY_KEYS="ROTATION_TRIG1_MIN_COMMITS ROTATION_TRIG1_MIN_CLOSED ROTATION_TRIG2_MIN_WALL_SEC ROTATION_TRIG2_MAX_WALL_SEC ROTATION_TRIG2_MEASURE ROTATION_TRIG5_SAME_AXIS_MAX ROTATION_TRIG5_BENCH_MAX_AGE_DAYS ROTATION_COLD_START_WINDOW ROTATION_AXES ROTATION_BLACKLIST_EXTRA ROTATION_STAMPS ROTATION_AXIS_STAMP ROTATION_SWEEP_STAMP ROTATION_TRIGGER_SECTION ROTATION_TRIG8_GATE_COVERAGE ROTATION_TRIG1A_MODE ROTATION_TRIG2_MODE ROTATION_BOOTSTRAP_ROUNDS ROTATION_MESSAGES ROTATION_CONF_KERNEL ROTATION_CLOSE_CHECKS_OFF ROTATION_WORKER_STALE ROTATION_OPEN_WORKER_STALE ROTATION_CLOSE_LIMIT_SEC ROTATION_TRIG9_VERDICT_RED ROTATION_LANE_SHARED_DIRS ROTATION_LANE_NAME ROTATION_PLAN_FILE ROTATION_VISION_FILE ROTATION_QUEUE_HEADER ROTATION_QUEUE_STATES ROTATION_QUEUE_FINAL_STATES ROTATION_LANES_DOC ROTATION_MERGE_FROM ROTATION_INBOX_FILE ROTATION_INBOX_INSERT_LINE ROTATION_TRACE_PATTERN ROTATION_HANDOFF_SECTIONS ROTATION_PREFLIGHT_PER_COMMIT ROTATION_BATCH_MAX ROTATION_WAIT_COMMANDS ROTATION_WORKTREE_CHECK ROTATION_LANE_CLOSE_PRECHECK ROTATION_VCS ROTATION_DISPATCH_MODE ROTATION_ARBITER_MODE ROTATION_PLAN_MODE ROTATION_STEP_CLASS ROTATION_LADDER_BUDGETS ROTATION_IDLE_LANE_MAX ROTATION_MAX_COMMITTERS ROTATION_GATE_EXPORT ROTATION_GATE_ALSO ROTATION_GATE_WRAP"
+ROTATION_CONF_ONLY_KEYS="ROTATION_TRIG1_MIN_COMMITS ROTATION_TRIG1_MIN_CLOSED ROTATION_TRIG2_MIN_WALL_SEC ROTATION_TRIG2_MAX_WALL_SEC ROTATION_TRIG2_MEASURE ROTATION_TRIG5_SAME_AXIS_MAX ROTATION_TRIG5_BENCH_MAX_AGE_DAYS ROTATION_COLD_START_WINDOW ROTATION_AXES ROTATION_BLACKLIST_EXTRA ROTATION_STAMPS ROTATION_AXIS_STAMP ROTATION_SWEEP_STAMP ROTATION_TRIGGER_SECTION ROTATION_TRIG8_GATE_COVERAGE ROTATION_TRIG1A_MODE ROTATION_TRIG2_MODE ROTATION_BOOTSTRAP_ROUNDS ROTATION_MESSAGES ROTATION_CONF_KERNEL ROTATION_CLOSE_CHECKS_OFF ROTATION_WORKER_STALE ROTATION_OPEN_WORKER_STALE ROTATION_CLOSE_LIMIT_SEC ROTATION_TRIG9_VERDICT_RED ROTATION_LANE_SHARED_DIRS ROTATION_LANE_NAME ROTATION_PLAN_FILE ROTATION_VISION_FILE ROTATION_QUEUE_HEADER ROTATION_QUEUE_STATES ROTATION_QUEUE_FINAL_STATES ROTATION_LANES_DOC ROTATION_MERGE_FROM ROTATION_INBOX_FILE ROTATION_INBOX_INSERT_LINE ROTATION_TRACE_PATTERN ROTATION_HANDOFF_SECTIONS ROTATION_PREFLIGHT_PER_COMMIT ROTATION_BATCH_MAX ROTATION_WAIT_COMMANDS ROTATION_WORKTREE_CHECK ROTATION_LANE_CLOSE_PRECHECK ROTATION_VCS ROTATION_DISPATCH_MODE ROTATION_ARBITER_MODE ROTATION_PLAN_MODE ROTATION_BUNDLE_MODE ROTATION_STEP_CLASS ROTATION_LADDER_BUDGETS ROTATION_IDLE_LANE_MAX ROTATION_MAX_COMMITTERS ROTATION_GATE_EXPORT ROTATION_GATE_ALSO ROTATION_GATE_WRAP"
 ROTATION_CONF_SHA256=""
 ROTATION_CONF_ERROR=""
 
@@ -223,8 +223,10 @@ autorun_project_name() {
 # a lane driven from the main tree is judged at its branch, not at the main tree's HEAD
 autorun_git_head() {
   local ref=HEAD
+  local -a opts=()
+  [ "${1:-}" = full ] || opts=(--short)
   [ -n "$ROTATION_LANE" ] && [ -n "${ROTATION_BASE_BRANCH:-}" ] && ref="$ROTATION_BASE_BRANCH"
-  "$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --short "$ref" 2>/dev/null || echo unknown
+  "$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse ${opts[@]+"${opts[@]}"} "$ref" 2>/dev/null || echo unknown
 }
 
 # Returns mtime-age in seconds, or empty string if file missing.
@@ -265,96 +267,7 @@ autorun_gate_triple_now() {
     | grep -oE '[0-9]+/[0-9]+/[0-9]+'
 }
 
-# ── JSON line emit ──────────────────────────────────────────────────────
-# Build a JSON object literal via Python (macOS ships python3); this
-# guarantees correct escaping for the handoff sha / project name / etc.
-# Args are key=value pairs; values are emitted as strings unless they
-# match an explicit `int:` / `null:` / `raw:` prefix.
-# With AUTORUN_APPEND_TO=<file> the line is appended to that file instead of printed: one write under an exclusive
-# flock, so lines written at the same moment (parallel agents ending, parallel dispatches) never interleave.
-autorun_emit_jsonl() {
-  python3 "$AUTORUN_DIR/event_json.py" "$@"
-}
-
-# The rotation now in progress: the intent file when one is pending, else
-# the id of the last row in rotations.jsonl (every trigger opens the next
-# session under the id it just wrote). Empty on a cold start.
-# The round in progress: the intent (a handover just happened), else the
-# last row's id, else the cold-start id agent_log.sh minted when the first
-# executor of a project (or a lane) was registered before any row existed
-# ($STATE_DIR/rotation.current; ignored as soon as a row exists).
-autorun_current_rotation_id() {
-  local rid=""
-  [ -f "$INTENT_FILE" ] && rid=$(head -1 "$INTENT_FILE" | tr -d '[:space:]')
-  if [ -z "$rid" ] && [ -f "$ROTATIONS_LOG" ]; then
-    rid=$(python3 - "$ROTATIONS_LOG" <<'PY'
-import json, sys
-last = ""
-for line in open(sys.argv[1]):
-    line = line.strip()
-    if line:
-        try:
-            last = json.loads(line).get("rotationId") or last
-        except json.JSONDecodeError:
-            pass
-print(last)
-PY
-)
-  fi
-  if [ -z "$rid" ] && [ -f "$STATE_DIR/rotation.current" ]; then
-    rid=$(head -1 "$STATE_DIR/rotation.current" | tr -d '[:space:]')
-  fi
-  printf '%s\n' "$rid"
-}
-
-# The project's hook after state changed (a dashboard repack, say). Runs
-# only when the events log is the production one — a self-test redirecting
-# the log must not trigger project side effects. Never fails the caller.
-autorun_after_write() {
-  [ -n "${ROTATION_AFTER_WRITE_CMD:-}" ] || return 0
-  [ "$EVENTS_LOG" = "$EVENTS_LOG_DEFAULT" ] || return 0
-  sh -c "$ROTATION_AFTER_WRITE_CMD" >/dev/null 2>&1 || true
-}
-
-# Append one event to events.jsonl: kind, the rotation in progress, HEAD at
-# this moment, and whatever k=v the caller adds (raw:{...} for nested JSON).
-# Schema is append-only: keys are never renamed or removed.
-autorun_record_event() {
-  local kind=$1 a
-  shift
-  # run: the token of the gate run this event was written in (adapter_run.sh gate exports ROTATION_GATE_RUN), set
-  # here and only here, on gate.* and remote.* kinds; a caller cannot set it
-  for a in "$@"; do
-    case "$a" in run=*) echo "autorun_record_event: run= is set by the kernel, not by the caller" >&2; return 2 ;; esac
-  done
-  local -a run_kv=()
-  case "$kind" in
-    gate.*|remote.*)
-      if [[ ${ROTATION_GATE_RUN:-} =~ ^[0-9a-f]{32}$ ]]; then run_kv=("run=$ROTATION_GATE_RUN"); fi ;;
-  esac
-  # every lane's events say which lane they belong to. Lanes are peers: the one without a directory
-  # (the project's first) is named by ROTATION_LANE_NAME in its rotation.conf; unnamed, its rows stay
-  # exactly as they were before lanes existed
-  local -a lane_kv=()
-  local lane_name="${ROTATION_LANE:-${ROTATION_LANE_NAME:-}}"
-  [ -z "$lane_name" ] || lane_kv=("lane=$lane_name")
-  mkdir -p "$(dirname "$EVENTS_LOG")"
-  # id: the event's handle for the pages and rulings that cite it, <ts>-<8 hex>; events before 2.6.0 have none
-  local now_ts
-  now_ts=$(date +%s)
-  AUTORUN_APPEND_TO="$EVENTS_LOG" AUTORUN_EVENT_INTENT="$INTENT_FILE" \
-    AUTORUN_EVENT_ROTATIONS="$ROTATIONS_LOG" AUTORUN_EVENT_INITIAL="$STATE_DIR/rotation.current" autorun_emit_jsonl \
-    "at=$(autorun_now_iso)" \
-    "ts=int:$now_ts" \
-    "id=$now_ts-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" \
-    "kind=$kind" \
-    "rotationId=${ROTATION_REVIEW_ROUND-$(autorun_current_rotation_id)}" \
-    "head=$(autorun_git_head)" \
-    ${lane_kv[@]+"${lane_kv[@]}"} \
-    "$@" \
-    ${run_kv[@]+"${run_kv[@]}"} || return
-  autorun_after_write
-}
+. "$AUTORUN_DIR/event_io.sh"
 
 # One line in $STATE_DIR/hook-errors.log: a hook that failed and let the call through (`<ISO time>\t<hook>\t<what>`).
 # doctor.sh reports the file. Never fails the caller.

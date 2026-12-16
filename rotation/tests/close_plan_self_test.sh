@@ -118,13 +118,13 @@ KENV=(ROTATION_PROJECT_DIR="$REPO" ROTATION_CONF=/dev/null ROTATION_PROJECT_SH=/
 run_plan() {  # run_plan <args...> → stdout, exit in $rc. RID=auto lets the planner resolve the id from rotations.jsonl
   local rid=(--rid "${RID:-r-test-1}")
   [ "${RID:-}" = auto ] && rid=()
-  env "${KENV[@]}" ROTATION_CONF="${CONF:-/dev/null}" ROTATION_CLOSE_RULES="${RULES:-$TMP/rules.tsv}" bash "$PLAN" "$@" ${rid[@]+"${rid[@]}"} 2>&1
+  env ${KENV[@]+"${KENV[@]}"} ROTATION_CONF="${CONF:-/dev/null}" ROTATION_CLOSE_RULES="${RULES:-$TMP/rules.tsv}" bash "$PLAN" "$@" ${rid[@]+"${rid[@]}"} 2>&1
 }
 run_fill() {
-  env "${KENV[@]}" ROTATION_CONF="${CONF:-/dev/null}" ROTATION_CLOSE_RULES="${RULES:-$TMP/rules.tsv}" bash "$FILL" "$@" 2>&1
+  env ${KENV[@]+"${KENV[@]}"} ROTATION_CONF="${CONF:-/dev/null}" ROTATION_CLOSE_RULES="${RULES:-$TMP/rules.tsv}" bash "$FILL" "$@" 2>&1
 }
 run_carry() {
-  env "${KENV[@]}" ROTATION_CLOSE_RULES="$TMP/rules.tsv" bash "$CARRY" "$@" 2>&1
+  env ${KENV[@]+"${KENV[@]}"} ROTATION_CLOSE_RULES="$TMP/rules.tsv" bash "$CARRY" "$@" 2>&1
 }
 
 check() {  # check <name> <output> <exit> <want_exit> <regex>...
