@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -eu
 BIN="$(cd "$(dirname "$0")/../bin" && pwd)"
-scratch=$(mktemp -d)
+# Keep the project-discovery fixtures independent of any project enclosing TMPDIR.
+scratch=$(mktemp -d /tmp/hardev-pin.XXXXXXXX)
 trap 'rm -rf "${scratch:?}"' EXIT
 scratch=$(cd "$scratch" && pwd)
 project="$scratch/project"
