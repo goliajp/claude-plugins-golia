@@ -176,6 +176,16 @@ verify "SessionStart repairs a broken pin" "$(dirname "$BIN")" "$(cat "$project/
 printf '%s\n' "$pinned" > "$project/.claude/rotation/kernel.path"
 "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
 verify "SessionStart keeps a usable source pin" "$pinned" "$(cat "$project/.claude/rotation/kernel.path")"
+old_cache="$scratch/plugins/cache/fixture/rotation/2.7.1"
+new_cache="$scratch/plugins/cache/fixture/rotation/2.7.2"
+mkdir -p "$old_cache/bin" "$new_cache/bin"
+cp "$pinned/bin/hardev" "$old_cache/bin/hardev"
+cp "$pinned/bin/hardev" "$new_cache/bin/hardev"
+printf '%s\n' "$old_cache" > "$project/.claude/rotation/kernel.path"
+CLAUDE_PLUGIN_ROOT="$new_cache" "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
+verify "SessionStart refreshes a superseded plugin cache pin" "$new_cache" "$(cat "$project/.claude/rotation/kernel.path")"
+CLAUDE_PLUGIN_ROOT="$new_cache" "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
+verify "SessionStart keeps the active plugin cache pin" "$new_cache" "$(cat "$project/.claude/rotation/kernel.path")"
 mkdir -p "$project/local-release"
 : > "$project/local-release/.rotation-release"
 printf '%s\n' local-release > "$project/.claude/rotation/kernel.path"

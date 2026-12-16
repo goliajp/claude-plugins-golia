@@ -118,7 +118,8 @@ def authorization(record, events):
             manager.update(replaces=current.get("id"), reason=takeover)
     elif not active or active != session:
         since = f" since {current.get('at') or current.get('ts')}" if active else ""
-        return (f"requires the current manager session ({active or 'unregistered'}{since}); use {start}", None)
+        action = f"{start} --takeover 'reason'" if active else start
+        return (f"requires the current manager session ({active or 'unregistered'}{since}); use {action}", None)
     proof = {"kind": "codex-thread"} if codex else claim(session, environ.get("HARDEV_MANAGER_DIGEST"))
     if not proof:
         return ("no permit for this call; run a single hardev command from the manager session "

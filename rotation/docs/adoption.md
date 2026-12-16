@@ -164,9 +164,10 @@ A rising gap means the manager is slow to start the next executor; rising restar
 ```
 claude plugin marketplace update <marketplace>
 claude plugin update rotation
-bash .claude/rotation/doctor.sh
+hardev init --force
+hardev doctor
 ```
 
-SessionStart initializes or repairs `kernel.path` and preserves usable source and release pins. Use `hardev init --force` to move a source pin to a new plugin checkout. For release pins, follow the release procedure. `claude plugin uninstall rotation` leaves `.claude/rotation/` and `.claude/rotation-state/` in the project; remove them by hand when the project leaves the protocol.
+SessionStart initializes or repairs `kernel.path`, refreshes a superseded plugin-cache path, and preserves usable source and release pins. `hardev init --force` uses the kernel of the launcher you invoke. To select a specific source or plugin checkout, invoke its `bin/hardev init --force` directly. For release pins, follow the release procedure. `claude plugin uninstall rotation` leaves `.claude/rotation/` and `.claude/rotation-state/` in the project; remove them by hand when the project leaves the protocol.
 
 Appendix: [history.md](history.md) — how the first adopter arrived at its thresholds, and the incidents behind each gate.
