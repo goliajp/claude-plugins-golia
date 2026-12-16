@@ -1,5 +1,6 @@
 """Issue and redeem Claude manager command receipts."""
 
+import errno
 import fcntl
 import hashlib
 import json
@@ -127,6 +128,14 @@ def write_permit(path, tool_use):
         temp.replace(path)
 
 
+def remove_receipt(path):
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as error:
+        name = errno.errorcode.get(error.errno, "UNKNOWN")
+        print(f"rotation: receipt removal failed ({name})", file=sys.stderr)
+
+
 def retire(directory, tool_use):
     if not directory.is_dir():
         return
@@ -135,7 +144,7 @@ def retire(directory, tool_use):
         fcntl.flock(guard, fcntl.LOCK_EX)
         for path in directory.iterdir():
             if re.fullmatch(r"[a-f0-9]{64}", path.name) and read_record(path).get("toolUseId") == tool_use:
-                path.unlink(missing_ok=True)
+                remove_receipt(path)
                 return
 
 
@@ -164,7 +173,7 @@ def hook(payload):
     if not argv or (path := permit_path(session, digest(argv[1:], cwd))) is None:
         return
     if "agent_id" in payload:
-        path.unlink(missing_ok=True)
+        remove_receipt(path)
     elif valid_tool_use:
         issue(path, tool_use)
 

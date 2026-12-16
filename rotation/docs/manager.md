@@ -62,6 +62,35 @@ same direct command, its hook revokes the outstanding receipt. If that interrupt
 it after the subagent's call has finished. After a plugin update, use a new
 session so these hooks are loaded before enabling enforce.
 
+### Verify the live manager sessions before enabling enforce
+
+While the project is still in observe mode, verify that its kernel pin and
+each manager session's loaded plugin are on the release being enabled.
+
+1. In each real manager session that will take over, run `hardev manager check`
+   and, for the business lane, `hardev --lane biz manager check`. Require
+   `MANAGER OK` for both. In each Claude manager session, then run `hardev status`
+   and verify that its receipt directory is empty after the tool returns.
+   The directory is `~/.local/state/rotation-kernel/permits/<session>/` by
+   default, or `$XDG_STATE_HOME/rotation-kernel/permits/<session>/` if set.
+   Check directory entries without reading receipt contents. A successful
+   `manager check` alone cannot detect a session still using old plugin hooks.
+2. Run `hardev manager start --takeover '<reason>'` in both directions between
+   Claude and Codex in the real project. Verify that each takeover records the
+   preceding manager. Use the project's normal lane option when applicable.
+3. With the actual `rotation:executor` the project dispatches, repeat the
+   same-command isolation probe with an independently issued manager receipt.
+   Use an isolated enforce fixture for the probe so the project can remain in
+   observe. Require rejection and an unchanged decision log. Use native
+   subagents or the documented environment setup for standalone launches.
+
+After a Claude Code upgrade, repeat the isolated real-session validation for
+foreground, background, nested and worktree agents. Check rejection without a
+decision write, removal after successful and failed Bash calls, and expiry
+after a blocked permission prompt. Include a failed Bash call whose original
+worktree has been removed, and check that the matching receipt is gone before
+another receipt is issued.
+
 Follow the last line of `hardev recover` after handling any remote
 collection, live executor, dirty tree, or foreign commits. Run
 `hardev round next` to see the lane's bundle decision.

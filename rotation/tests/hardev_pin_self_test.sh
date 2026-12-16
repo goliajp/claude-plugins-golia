@@ -204,6 +204,10 @@ done
 printf '%s\n' "$missing_same" > "$project/.claude/rotation/kernel.path"
 CLAUDE_PLUGIN_ROOT="$new_cache" "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
 verify "SessionStart repairs a missing pin at the same version" "$new_cache" "$(cat "$project/.claude/rotation/kernel.path")"
+missing_prerelease="$scratch/old-profile/plugins/cache/fixture/rotation/2.7.10-beta"
+printf '%s\n' "$missing_prerelease" > "$project/.claude/rotation/kernel.path"
+CLAUDE_PLUGIN_ROOT="$old_cache" "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
+verify "SessionStart preserves a missing pin with an incomparable version" "$missing_prerelease" "$(cat "$project/.claude/rotation/kernel.path")"
 mkdir -p "$project/local-release"
 : > "$project/local-release/.rotation-release"
 printf '%s\n' local-release > "$project/.claude/rotation/kernel.path"
