@@ -53,6 +53,8 @@ CODEX_THREAD_ID="$manager" "$BIN/hardev" lane accept "$new" --replaces "$old" --
 grep -q 'nine passing checks' refusal.log
 CODEX_THREAD_ID="$manager" "$BIN/hardev" manager verify 1=pass 2=pass 3=pass 4=pass 5=pass 6=pass 7=pass 8=pass 9=pass >/dev/null
 CODEX_THREAD_ID="$manager" "$BIN/hardev" lane accept "$new" --replaces "$old" --rid "$closed"
+CODEX_THREAD_ID="$manager" "$BIN/hardev" lane accept "$new" --replaces "$old" --rid "$closed"
+[ "$(grep -c '"kind":"lane.accepted"' .claude/rotation-state/events.jsonl)" -eq 1 ]
 [ "$("$BIN/hardev" --lane biz round next)" = OPEN ]
 python3 - "$old" "$new" <<'PYTHON'
 import json

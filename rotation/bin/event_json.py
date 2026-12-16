@@ -84,9 +84,7 @@ elif out["kind"] == "lane.accepted":
     sys.dont_write_bytecode = True
     from lane_receipt import checked_lane_acceptance
 
-    if problem := checked_lane_acceptance(out, dest):
-        print(f"lane accept: {problem}", file=sys.stderr)
-        sys.exit(3)
+    records, rc = checked_lane_acceptance(out, dest)
 elif out["kind"] == "rotation.end":
     sys.dont_write_bytecode = True
     from rework_append import close_with_carry

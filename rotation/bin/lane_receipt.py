@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+import sys
 from os import environ
 
 from bundle_lib import all_events
@@ -13,6 +14,17 @@ def latest(events, kind, predicate):
 
 
 def checked_lane_acceptance(record, path):
+    own = read_events(path)
+    if problem := acceptance_problem(record, own):
+        print(f"lane accept: {problem}", file=sys.stderr)
+        return [], 3
+    receipt = record["acceptance"]
+    existing = latest(own, "lane.accepted",
+                      lambda e: e.get("tag") == record["tag"] and (e.get("acceptance") or {}).get("returned") == receipt["returned"])
+    return ([] if existing else [record]), 0
+
+
+def acceptance_problem(record, own):
     tag = record["tag"]
     receipt = record["acceptance"]
     old = receipt["replaces"]
@@ -20,7 +32,6 @@ def checked_lane_acceptance(record, path):
     prior = re.fullmatch(r"lane/([a-z0-9-]+)/(r-[0-9]+-[0-9a-f]+)", old)
     if not link or not prior or link[1] != prior[1] or link[2] == prior[2]:
         return "use two different ready tags from the same source lane"
-    own = read_events(path)
     events = all_events()
     ready = latest(events, "lane.ready", lambda e: e.get("tag") == tag and e["_lane"] == link[1])
     original = latest(events, "lane.ready", lambda e: e.get("tag") == old and e["_lane"] == prior[1])

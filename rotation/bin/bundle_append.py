@@ -77,7 +77,11 @@ def checked_bundle(record, path):
         return [record], 0
     if body["sha256"] != current.version or body["head"] != record["head"] or not same_lane_head(record):
         return refuse("the accepted bundle version or lane head changed")
-    if current.status == "met" and not current.returned and current_reading(events, current.id, current.version, record["head"]):
+    if current.status == "met" and any(
+            e["kind"] == "bundle.close" and e.get("rotationId") == record.get("rotationId")
+            and e.get("head") == record["head"] and e["bundle"].get("id") == current.id
+            and e["bundle"].get("sha256") == current.version and e["bundle"].get("result") == "met"
+            for e in events):
         return [], 0
     if current.status != "open" and not current.returned:
         return refuse(f"{current.id} is {current.status}; revise before checking or closing")
