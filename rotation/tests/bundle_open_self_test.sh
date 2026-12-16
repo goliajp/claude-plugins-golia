@@ -202,7 +202,7 @@ cat > .claude/bundles/main/another/bundle.md <<'PAGE'
 # Another bundle
 goal: Recover a failed check
 kind: goal
-predicate: printf '%s\\n' 'still failing'; exit 1
+predicate: printf '%s\n' 'still failing'; exit 1
 expect: passed
 baseline: failing
 rounds: 1
@@ -215,8 +215,8 @@ grep -E '"kind":"bundle.reading".*"exit":1' .claude/rotation-state/events.jsonl
 AUTORUN_EVENT_HEAD_MODE=full "$BIN/hardev" event add rotation.end trigger=self next=r-300-aaaa >/dev/null
 printf 'r-300-aaaa\n' > .claude/rotation-state/rotation.current
 [ "$("$BIN/hardev" round next)" = 'DECIDE another' ]
-"$BIN/hardev" round bind --none merge --for another 'Land the queued integration' >/dev/null
-[ "$("$BIN/hardev" round next)" = 'UNBUNDLED merge' ]
+"$BIN/hardev" round bind --none repair --for another 'Repair the predicate' >/dev/null
+[ "$("$BIN/hardev" round next)" = 'UNBUNDLED repair' ]
 git commit -q --allow-empty -m 'Advance the integration head'
 "$BIN/hardev" bundle check another >/dev/null
 "$BIN/hardev" bundle close another --next drop >/dev/null
