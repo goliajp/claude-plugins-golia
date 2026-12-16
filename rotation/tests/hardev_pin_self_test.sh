@@ -34,7 +34,7 @@ verify() {
 }
 
 cd "$scratch/outside"
-unset ROTATION_PROJECT_DIR ROTATION_LANE HARDEV_DRY_RUN HARDEV_KERNEL HARDEV_HANDOFF_TO
+unset ROTATION_PROJECT_DIR ROTATION_LANE HARDEV_DRY_RUN HARDEV_KERNEL HARDEV_HANDOFF_DEPTH
 out=$("$BIN/hardev" pinned-only run --project "$project" --lane biz --json -- 'two words' '' '--lane=literal')
 want=$(printf 'project=%s\nlane=biz\narg=two words\narg=\narg=--lane=literal\narg=--json\n' "$project")
 verify "a command unknown to the launcher runs with the original arguments" "$want" "$out"
@@ -73,6 +73,16 @@ if [ -n "${HARDEV_TEST_LEGACY_KERNEL:-}" ]; then
   legacy_dry=$(HARDEV_DRY_RUN=1 "$BIN/hardev" --project ../project doctor --lane biz)
   case "$legacy_dry" in *"$HARDEV_TEST_LEGACY_KERNEL/bin/doctor.sh"*) ;;
     *) printf 'FAIL unpatched release dry run: %s\n' "$legacy_dry"; exit 1 ;; esac
+  printf '%s\n' "$pinned" > "$project/.claude/rotation/kernel.path"
+  old="$scratch/old-kernel"
+  cp -R "$HARDEV_TEST_LEGACY_KERNEL" "$old"
+  chmod u+w "$old/bin/commands.tsv"
+  printf 'nested\t-\tnested.sh\t-\tno\tenv\tconf\t-\t\tfixture\n' >> "$old/bin/commands.tsv"
+  printf '#!/usr/bin/env bash\nexec hardev self path\n' > "$old/bin/nested.sh"
+  chmod +x "$old/bin/nested.sh"
+  printf '%s\n' "$old" > "$project/.claude/rotation/kernel.path"
+  verify "an unpatched kernel child can call hardev by name" "$old" \
+    "$(PATH="$BIN:$PATH" "$BIN/hardev" --project ../project nested)"
   printf '%s\n' "$pinned" > "$project/.claude/rotation/kernel.path"
   echo 'hardev_pin_self_test: real unpatched release passed'
 fi

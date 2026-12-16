@@ -76,8 +76,13 @@ autorun_record_event() {
   [ -z "$lane_name" ] || lane_kv=("lane=$lane_name")
   mkdir -p "$(dirname "$EVENTS_LOG")"
   # id: the event's handle for the pages and rulings that cite it, <ts>-<8 hex>; events before 2.6.0 have none
-  local now_ts ref=HEAD
+  local now_ts ref=HEAD head_mode=${AUTORUN_EVENT_HEAD_MODE:-} head
   [ -z "$ROTATION_LANE" ] || ref="${ROTATION_BASE_BRANCH:-HEAD}"
+  case "$kind" in
+    round.unbundled|round.attributed|agent.start) head_mode=full ;;
+  esac
+  head=$(autorun_git_head "$head_mode")
+  [ "$head_mode/$head" != full/unknown ] || head=""
   now_ts=$(date +%s)
   AUTORUN_APPEND_TO="$EVENTS_LOG" AUTORUN_EVENT_INTENT="$INTENT_FILE" AUTORUN_EVENT_PROJECT="$PROJECT_DIR" \
     AUTORUN_EVENT_VCS="$ROTATION_VCS_BIN" AUTORUN_EVENT_REF="$ref" \
@@ -87,7 +92,7 @@ autorun_record_event() {
     "id=$now_ts-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" \
     "kind=$kind" \
     "rotationId=${ROTATION_REVIEW_ROUND-$(autorun_current_rotation_id)}" \
-    "head=$(autorun_git_head "${AUTORUN_EVENT_HEAD_MODE:-}")" \
+    "head=$head" \
     ${lane_kv[@]+"${lane_kv[@]}"} \
     "$@" \
     ${run_kv[@]+"${run_kv[@]}"} || return

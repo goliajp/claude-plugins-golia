@@ -1,5 +1,6 @@
 """Print the lane's next action or the frozen plan for executor dispatch."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -17,8 +18,14 @@ def main(argv):
         print(detail)
         return 0 if ok else 1
     state = state_for_log(log)
+    if verb == "bound-bundle":
+        bound = state.bound.get(rid, {})
+        if len(bound) == 1:
+            print(next(iter(bound)))
+        return 0
     if verb == "next":
-        print(state.next_action(rid))
+        enabled = os.environ.get("ROTATION_PLAN_MODE") == "bundles" and os.environ.get("ROTATION_BUNDLE_MODE") in ("observe", "enforce")
+        print(state.next_action(rid, show_unbound=enabled))
         return 0
     if rid and rid not in state.ends:
         bound = state.bound.get(rid)

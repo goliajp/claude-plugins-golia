@@ -168,7 +168,7 @@ while :; do
     0:bundles/*|10:bundles/*|11:bundles/*)
       if [[ ${ROTATION_BUNDLE_MODE:-} =~ ^(observe|enforce)$ ]] && [ "$(bash "$SCRIPT_DIR/round.sh" next)" = UNBOUND ]; then
         if [ "$ROTATION_BUNDLE_MODE" = enforce ]; then
-          printf '%s\n' 'UNBOUND running round needs a bundle decision; run hardev round next'
+          printf '%s\n' 'UNBOUND running round needs a late decision; use hardev round bind BUNDLE or round bind --none'
           exit 19
         elif [ "$ONCE" -eq 1 ]; then
           line="$line · BUNDLE OBSERVE UNBOUND"

@@ -90,13 +90,13 @@ class RoundState:
                 if bundle.protocol == 2:
                     bundle.returned = tag
 
-    def next_action(self, rid):
+    def next_action(self, rid, show_unbound=True):
         if rid and rid not in self.ends:
             if rid in self.bound:
                 return "BOUND " + " ".join(self.bound[rid])
             if rid in self.unbundled:
                 return f"UNBUNDLED {self.unbundled[rid]['kind']}"
-            if rid in self.starts:
+            if show_unbound and rid in self.starts:
                 return "UNBOUND"
         returned = [bundle for bundle in self.bundles.values() if bundle.returned]
         if len(returned) == 1:

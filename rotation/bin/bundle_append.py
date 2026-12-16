@@ -77,30 +77,41 @@ def checked_bundle(record, path):
         return [record], 0
     if body["sha256"] != current.version or body["head"] != record["head"] or not same_lane_head(record):
         return refuse("the accepted bundle version or lane head changed")
-    if current.status == "met" and any(
-            e["kind"] == "bundle.close" and e.get("rotationId") == record.get("rotationId")
-            and e.get("head") == record["head"] and e["bundle"].get("id") == current.id
-            and e["bundle"].get("sha256") == current.version and e["bundle"].get("result") == "met"
-            for e in events):
-        return [], 0
-    if current.status != "open" and not current.returned:
-        return refuse(f"{current.id} is {current.status}; revise before checking or closing")
+    met = [e for e in events if e["kind"] == "bundle.close" and e.get("rotationId") == record.get("rotationId")
+           and (e.get("bundle") or {}).get("id") == current.id and e["bundle"].get("sha256") == current.version
+           and e["bundle"].get("result") == "met"]
+    if current.status == "met" and not current.returned and not met:
+        return refuse(f"{current.id} is met; revise before checking or closing")
     accepted = next((e["bundle"] for e in reversed(events) if e["kind"] in ("bundle.open", "bundle.revise")
                      and (e.get("bundle") or {}).get("id") == current.id
                      and (e.get("bundle") or {}).get("sha256") == current.version), {})
     expected = accepted.get("expect")
     if verb == "bundle.reading":
-        if current.id not in state.bound.get(active, {}):
-            return refuse("bundle check requires the current round to be bound to this bundle")
-        if body["reading"] != expected:
+        bound = state.bound.get(active, {})
+        if bound and current.id not in bound:
+            return refuse("the current round is bound to a different bundle")
+        matches = body["reading"] == expected and body.get("exit", 0) == 0
+        if current.status == "met" and met:
+            if not matches:
+                return refuse(f"{current.id} no longer meets its goal; restore it or ask the manager to run hardev bundle revise")
+            if current_reading(events, current.id, current.version, record["head"], active):
+                return [], 0
+            return [record], 0
+        if current.status != "open" and not current.returned:
+            return refuse(f"{current.id} is {current.status}; revise before checking")
+        if not matches:
             return [record], 0
         close = {"id": current.id, "result": "met", "reading": body["reading"], "auto": True, "next": None,
                  "sha256": current.version}
         return [record, ancillary(record, "bundle.close", "bundle", close)], 0
+    if current.status == "met" and met:
+        return [], 0
+    if current.status != "open" and not current.returned:
+        return refuse(f"{current.id} is {current.status}; revise before closing")
     reading = current_reading(events, current.id, current.version, record["head"])
     if reading is None:
         return refuse("no bundle reading at this head and version; run hardev bundle check")
-    result = "met" if reading["reading"] == expected else "unmet"
+    result = "met" if reading["reading"] == expected and reading.get("exit", 0) == 0 else "unmet"
     if result == "unmet" and not body.get("next"):
         return refuse("an unmet bundle needs --next retry, split, or drop")
     body.update(result=result, reading=reading["reading"], auto=False)

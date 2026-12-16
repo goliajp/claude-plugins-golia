@@ -38,10 +38,10 @@ def checked_round(record, path):
         return refuse("the current round changed; run round next before retrying")
     if record["kind"] == "round.attributed":
         return annotate(record, events, state)
-    if active in state.starts or active in state.ends or active in state.bound or active in state.unbundled:
-        return refuse("the round already started or has a bundle decision")
-    decision = state.next_action(active)
-    if decision.startswith("DECIDE "):
+    if active in state.ends or active in state.bound or active in state.unbundled:
+        return refuse("the round already ended or has a bundle decision")
+    decision = state.next_action(active, show_unbound=False)
+    if record["kind"] == "rplan.start" and decision.startswith("DECIDE "):
         return refuse(decision)
     if record["kind"] == "rplan.start":
         plan = record["rplan"]
@@ -62,6 +62,8 @@ def checked_round(record, path):
         record["rotationId"] = active or cold_round(record)
     except ValueError as error:
         return refuse(str(error))
+    if active in state.starts:
+        record["late"] = True
     if record["kind"] == "rplan.start":
         return [ancillary(record, "rplan.accept", "rplan", record["rplan"]), record], 0
     return [record], 0

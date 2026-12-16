@@ -8,6 +8,7 @@ unset ROTATION_PROJECT_DIR ROTATION_LANE
 cd "$scratch"
 git init -q
 bash "$BIN/init.sh" --shims hardev >/dev/null
+printf '\nROTATION_PLAN_MODE=bundles\nROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
 python3 - "$TESTS/fixtures/round_next_cases.json" <<'PY'
 import json
 import os
@@ -40,12 +41,15 @@ expect_refusal() {
 log=.claude/rotation-state/events.jsonl
 marker=.claude/rotation-state/rotation.current
 sed -i.bak '/round.attributed/d' "$log"
-expect_refusal "$BIN/hardev" round bind --none merge 'already running'
 "$BIN/hardev" round attribute r-101-bbbb tools --basis 'verified repair'
 "$BIN/hardev" round attribute r-101-bbbb tools --basis 'verified repair'
 expect_refusal "$BIN/hardev" round attribute r-101-bbbb tools --basis 'different evidence'
 [ "$(grep -c '"kind":"round.attributed"' "$log")" -eq 1 ]
 [ "$("$BIN/hardev" round next)" = UNBOUND ]
+"$BIN/hardev" round bind --none merge 'late merge declaration'
+[ "$("$BIN/hardev" round next)" = 'UNBUNDLED merge' ]
+grep -q '"late":true' "$log"
+expect_refusal "$BIN/hardev" round bind --none merge 'already declared'
 : > "$log"
 : > "$marker"
 expect_refusal "$BIN/hardev" round bind --none repair --for missing 'gate recovery'

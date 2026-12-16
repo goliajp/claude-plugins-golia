@@ -41,14 +41,15 @@ def checked_reading(page, head, version):
     predicate = settings["predicate"]
     adapter = os.environ.get("ROTATION_BUNDLE_CHECK_CMD")
     command = ["bash", adapter, head, predicate] if adapter else ["bash", "-c", predicate]
-    reading = subprocess.check_output(command, cwd=worktree, text=True).strip()
+    result = subprocess.run(command, cwd=worktree, text=True, stdout=subprocess.PIPE)
+    reading = result.stdout.strip()
     if not reading or len(reading.splitlines()) != 1:
-        raise ValueError("the bundle predicate must print one reading line")
+        raise ValueError("the bundle predicate must print one reading line even when it exits nonzero")
     if subprocess.check_output([*endpoint, "rev-parse", "HEAD"], text=True).strip() != head:
         raise ValueError("the lane head moved during the bundle check")
     if subprocess.check_output([*endpoint, "status", "--porcelain", "-uno"], text=True).strip():
         raise ValueError("the bundle predicate changed the tracked checkout")
-    return reading
+    return reading, result.returncode
 
 
 def fields(verb, args, directory, current, head, rel):
@@ -65,8 +66,8 @@ def fields(verb, args, directory, current, head, rel):
     body = {"id": op.bundle}
     if verb == "check":
         frozen = directory / f"bundle.{current.version[:8]}.md"
-        reading = checked_reading(frozen, head, current.version)
-        return {**body, "sha256": current.version, "reading": reading, "head": head}
+        reading, status = checked_reading(frozen, head, current.version)
+        return {**body, "sha256": current.version, "reading": reading, "exit": status, "head": head}
     if verb == "close":
         if op.next and not re.fullmatch(r"retry|drop|split(?::[a-z0-9._-]+(?:,[a-z0-9._-]+)*)?", op.next):
             raise ValueError("--next must be retry, split[:IDS], or drop")

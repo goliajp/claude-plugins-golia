@@ -114,6 +114,14 @@ assert reading["rotationId"] == closed["rotationId"]
 assert reading["bundle"]["reading"] == closed["bundle"]["reading"] == "same=2 of 2"
 assert closed["bundle"]["auto"] is True and closed["bundle"]["result"] == "met"
 PYTHON
+git commit -q --allow-empty -m 'Move the close head'
+"$BIN/hardev" bundle check fix-tools >/dev/null
+"$BIN/hardev" bundle check fix-tools >/dev/null
+[ "$(grep -c '"kind":"bundle.close"' .claude/rotation-state/events.jsonl)" -eq 1 ]
+[ "$(grep -c '"kind":"bundle.reading"' .claude/rotation-state/events.jsonl)" -eq 2 ]
+"$BIN/hardev" trigger gate > trigger.log 2>&1 || true
+grep -q '^TRIG-13 PASS' trigger.log
+
 "$BIN/hardev" bundle revise fix-tools --basis 'Review found a new requirement' --rounds 1 >/dev/null
 grep -q '"kind":"bundle.revise"' .claude/rotation-state/events.jsonl
 
@@ -150,6 +158,9 @@ rc=0
 "$BIN/hardev" watch --once --stale 86400 > watch.log 2>&1 || rc=$?
 [ "$rc" -eq 19 ]
 grep -q '^UNBOUND ' watch.log
+"$BIN/hardev" bundle open fix-tools >/dev/null
+"$BIN/hardev" round bind fix-tools >/dev/null
+grep -E '"kind":"rplan.start".*"late":true' .claude/rotation-state/events.jsonl
 echo 'bundle_open_self_test: recovery, watchdog and trigger modes passed'
 
 : > .claude/rotation-state/rotation.current

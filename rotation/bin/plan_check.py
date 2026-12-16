@@ -126,7 +126,7 @@ def check_step(sid, f, repo, base, bundle_v2=False):
             out.append(f'FAIL {sid} field {k} is empty or missing')
     if cls and cls not in ('mech', 'general', 'hard'):
         out.append(f"FAIL {sid} class '{cls}' is not mech | general | hard")
-    if not bundle_v2 or f.get('affected'):
+    if bundle_v2 or f.get('affected'):
         out += affected_problems(sid, f.get('affected'), cls)
     files = change_files(f.get('change', ''))
     if f.get('change') and not files:
@@ -190,15 +190,18 @@ def main(argv):
         return 2
     path, base, repo = argv[0], None, os.environ.get('ROTATION_REPO') or '.'
     rest = argv[1:]
+    bundle_v2 = False
     while rest:
-        if rest[0] == '--base' and len(rest) > 1:
+        if rest[0] == '--bundle-v2':
+            bundle_v2, rest = True, rest[1:]
+        elif rest[0] == '--base' and len(rest) > 1:
             base, rest = rest[1], rest[2:]
         elif rest[0] == '--repo' and len(rest) > 1:
             repo, rest = rest[1], rest[2:]
         else:
             print(__doc__.split('\n\n')[1], file=sys.stderr)
             return 2
-    out = check(open(path, encoding='utf-8').read(), repo, base)
+    out = check(open(path, encoding='utf-8').read(), repo, base, bundle_v2=bundle_v2)
     for line in out:
         print(line)
     return 1 if out else 0

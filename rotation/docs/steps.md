@@ -15,7 +15,7 @@ step.sh done s3 <sha>
 
 - `--class mech|general|hard` is checked against `classes.tsv`. Without a class the step is recorded with
   `class: null` and a warning; `ROTATION_STEP_CLASS=require` refuses it.
-- `--plan <file>[#<section id>]`: both `add` and `replan` resolve relative paths from the project root and store a normalized absolute path
+- `--plan <file>[#<section id>]`: both `add` and `replan` resolve relative paths from the project root and store a normalized project-relative path
   with the file's on-disk spelling. The plan version is the sha256 (first 8 hex) of the file's `## step <id>` section,
   so editing another step does not change this one's version. A file without that section is hashed whole
   (`planScope: file`). Once an `rplan.start` has bound the round to round plans ([bundles.md](bundles.md)), `add`

@@ -16,7 +16,7 @@
 #                                     of the whole file (planScope=file). In a round that an rplan.start bound to round
 #                                     plans, --plan is required and must lie under one of the bound bundles.
 #                                     Relative --plan paths resolve from the project root and are stored as normalized
-#                                     absolute paths with the filename as it appears on disk. The plan identity is
+#                                     project-relative paths with the filename as it appears on disk. The plan identity is
 #                                     lane / bundle / r<n>. The current round matches failures by step ID. An earlier
 #                                     round matches if any add or replan for that step used the same plan identity.
 #   step.sh start <id> [--branch B --worktree W] [--tier T]
@@ -100,7 +100,7 @@ need() {
 arbiter() { bash "$SCRIPT_DIR/arbiter.sh" --step "$ID" 2>&1 || true; }
 # `<file>[#<section id>]` → plan.* key=value pairs: path, section, version, scope
 plan_kv() {
-  local file=${1%%#*} suffix=${1#"${1%%#*}"} sec=$ID dir out
+  local file=${1%%#*} suffix=${1#"${1%%#*}"} sec=$ID dir out relative
   case "$1" in *'#'*) sec=${1#*#} ;; esac
   case "$file" in /*) ;; *) file="$PROJECT_DIR/$file" ;; esac
   [ -f "$file" ] || { echo "step.sh: plan file '$file' not found" >&2; exit 2; }
@@ -117,7 +117,8 @@ print(os.path.join(directory, name))
 PYPLAN
   ) || exit 2
   out=$(python3 "$SCRIPT_DIR/step_lib.py" planver "$file" "$sec") || exit 2
-  printf '%s\n' "step.plan=$file$suffix" "step.planVersion=${out%% *}" "step.planScope=${out#* }"
+  relative=$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], os.path.realpath(sys.argv[2])))' "$file" "$PROJECT_DIR") || exit 2
+  printf '%s\n' "step.plan=$relative$suffix" "step.planVersion=${out%% *}" "step.planScope=${out#* }"
 }
 # the branch, worktree and base of a try: given, else the working directory's when it is a linked worktree
 where_kv() {
@@ -157,6 +158,7 @@ check_bound_plan() {
   [ -n "$PLAN" ] || { echo "step.sh: this round is bound to ${bound//$'\n'/,}: $CMD needs --plan <its r<n>.plan file>[#<section>]" >&2; exit 2; }
   root=$(cd "$CLAUDE_DIR/bundles" 2>/dev/null && pwd -P)
   file=${PLAN%%#*}
+  case "$file" in /*) ;; *) file="$(cd "$PROJECT_DIR" && pwd -P)/$file" ;; esac
   if [ -n "$root" ] && [[ "$file" == "$root/"* ]]; then
     dir=${file#"$root/"}
     while IFS= read -r bundle; do

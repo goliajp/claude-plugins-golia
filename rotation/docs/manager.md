@@ -54,8 +54,9 @@ collection, live executor, dirty tree, or foreign commits. Run
   For merge, repair or close-only work, use the explicit declaration described
   in [bundles.md](bundles.md).
 - `DECIDE`: revise the bundle's budget or close it before binding another round.
-- `UNBOUND`: inspect the existing round and record a valid bundle decision
-  before registering an executor. A replacement keeps an existing decision.
+- `UNBOUND`: use `hardev round bind BUNDLE` or `hardev round bind --none`
+  to record the missing decision on the active round. Its event is marked
+  `late`. A replacement keeps an existing decision.
 
 Use `hardev round prompt` to fill `next:` before dispatch. Exit 3 means the
 round needs a binding or declaration. Register with `ROTATION_AGENT_TYPE=executor`.

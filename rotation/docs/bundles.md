@@ -43,7 +43,12 @@ plan receives the mechanical check during binding.
 | `hardev bundle park B --basis TEXT` | Park an open bundle between rounds before opening another. |
 | `hardev round attribute RID B --basis TEXT` | Record historical attribution. It has no effect on admission or the budget. |
 
-The predicate must emit its reading on stdout. For a heavy predicate,
+The predicate must emit one reading on stdout even when it exits nonzero.
+A nonzero exit with a reading is recorded as an unmet result for that
+head. A missing reading still blocks close. If the bundle already met its
+goal in the current round and HEAD moves, check the new HEAD. A matching
+reading updates the evidence without a second close. A regression requires
+restoring the goal or having the manager revise it. For a heavy predicate,
 configure `ROTATION_BUNDLE_CHECK_CMD` in the project adapter. The kernel
 calls it with the full lane HEAD and the predicate command as two arguments.
 The adapter runs the job through the project's runner entry point and
@@ -79,3 +84,9 @@ attributions. For migration only, `bundle close B --next split
 --legacy-basis TEXT` can close an open legacy bundle from its recorded
 binding count. The close is marked `legacy-migration`; it does not
 manufacture a predicate reading.
+
+
+Install the updated PATH launcher first. Then pin projects to the new
+kernel at their rotation boundaries. Publish the plugin update last, after
+the projects it serves use the new kernel. The skill fallback serves
+projects still on a kernel that predates `manager procedure`.

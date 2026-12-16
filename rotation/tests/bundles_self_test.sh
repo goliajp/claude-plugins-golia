@@ -72,11 +72,13 @@ good_plan() {
 - return: the file has no third line
 P
 }
-chk() { printf '%s\n' "$1" > "$TMP/p.md"; run python3 "$BIN/plan_check.py" "$TMP/p.md" 2>&1; echo "rc=$?"; }
+chk() { printf '%s\n' "$1" > "$TMP/p.md"; run python3 "$BIN/plan_check.py" "$TMP/p.md" "${@:2}" 2>&1; echo "rc=$?"; }
 
 # ── check ─────────────────────────────────────────────────────────────
 expect_eq "check: a well-formed plan passes" "$(chk "$(good_plan)")" "rc=0"
-expect_has "check: affected is required for a general step" "$(chk "$(good_plan | sed '/^- affected:/d; /src\/a.rs:1 —/d')")" "field affected is empty or missing"
+without_affected=$(good_plan | sed '/^- affected:/d; /src\/a.rs:1 —/d')
+expect_eq "v1 check accepts its original general step fields" "$(chk "$without_affected")" "rc=0"
+expect_has "v2 check requires affected for a general step" "$(chk "$without_affected" --bundle-v2)" "field affected is empty or missing"
 expect_has "check: affected needs a quoted command" "$(chk "$(good_plan | sed 's#^- affected: .*#- affected: unquoted hits=1#')")" "needs a command in backquotes"
 expect_has "check: affected counts match the handling lines" "$(chk "$(good_plan | sed 's/hits=1/hits=2/')")" 'lists 1 matches, expected hits=2'
 expect_eq "check: affected supports grouped matches" "$(chk "$(good_plan | sed 's/hits=1/hits=2/; s#src/a.rs:1 —#src/a.rs x2 —#')")" "rc=0"
