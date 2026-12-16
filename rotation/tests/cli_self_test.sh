@@ -92,11 +92,13 @@ step next|$BIN/step.sh next
 state rotation --write|$BIN/state.sh rotation --write
 state bundle b1|$BIN/state.sh bundle b1
 state plan|$BIN/state.sh plan
-bundle -- rplan check b1 1|$BIN/bundle.sh rplan check b1 1
+bundle -- round next|$BIN/round.sh next
+rplan check b1 1|$BIN/bundle.sh rplan check b1 1
 bundle open b1 goal|$BIN/bundle.sh open b1 goal
 bundle accept b1|$BIN/bundle.sh accept b1
 bundle revise b1 --basis w t|$BIN/bundle.sh revise b1 --basis w t
 bundle close b1 met r|$BIN/bundle.sh close b1 met r
+round next|$BIN/round.sh next
 rplan check b1 1|$BIN/bundle.sh rplan check b1 1
 rplan accept b1 1 --pre|$BIN/bundle.sh rplan accept b1 1 --pre
 rplan start b1 1|$BIN/bundle.sh rplan start b1 1
@@ -105,7 +107,7 @@ plan revise --basis w t|$BIN/bundle.sh plan revise --basis w t
 account switch to 3|$BIN/bundle.sh account switch to 3
 arbiter --step s1|$BIN/arbiter.sh --step s1
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "84"
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "85"
 
 ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
 ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
@@ -197,7 +199,7 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "84"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "85"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
 ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge lanereturn "
@@ -279,9 +281,10 @@ window.sh|status bench|window.sh status bench
 claim.sh|list|claim.sh list
 agent_type.sh|--list|agent_type.sh --list
 bundle.sh|rplan check b 1|bundle.sh rplan check b 1
+round.sh|next|round.sh next
 state.sh|bundle --json|state.sh bundle --json
 EOF
-ok "8 every shim has a case above" "$(cd "$S/.claude/rotation" && printf '%s\n' *.sh | grep -c .)" "29"
+ok "8 every shim has a case above" "$(cd "$S/.claude/rotation" && printf '%s\n' *.sh | grep -c .)" "30"
 (cd "$S/.claude" && bash "$S/.claude/rotation/event.sh" cli.note note.kind=shim >/dev/null 2>&1)
 ok "8 a real call through a hardev shim writes the project's event" "$(grep -c '"shim"' "$S/.claude/rotation-state/events.jsonl" 2>/dev/null)" "1"
 (cd "$S" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$BIN/init.sh" --lane plat --shims hardev >/dev/null 2>&1)
@@ -298,7 +301,7 @@ ok "8 … only project.sh" "$(cd "$N/.claude/rotation" && printf '%s\n' *.sh)" "
 L="$T/legacy"; mkdir -p "$L"; git -C "$L" init -q && git -C "$L" commit -q --allow-empty -m init
 out=$(cd "$L" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$BIN/init.sh" 2>&1)
 has "8 default stays legacy: the shim execs the kernel script" "$(cat "$L/.claude/rotation/event.sh")" '^exec "\$\(cat "\$d/kernel.path"\)/bin/event.sh" "\$@"$'
-has "8 … and init's line is unchanged" "$out" "^init: 28 shims in .*/legacy/.claude/rotation$"
+has "8 … and init's line is unchanged" "$out" "^init: 29 shims in .*/legacy/.claude/rotation$"
 out=$(cd "$L" && bash "$BIN/init.sh" --shims bogus 2>&1); rc=$?
 ok "8 --shims bogus: exit 2" "$rc" "2"
 

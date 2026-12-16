@@ -1,0 +1,51 @@
+[
+  {
+    "name": "running round without binding",
+    "rid": "r-100-aaaa",
+    "action": "UNBOUND",
+    "events": [
+      {"kind":"rotation.start","rotationId":"r-100-aaaa"}
+    ]
+  },
+  {
+    "name": "the last funded round has closed, even if the close was retried",
+    "rid": "r-101-bbbb",
+    "action": "DECIDE tools",
+    "events": [
+      {"kind":"bundle.open","bundle":{"id":"tools","lane":"main","text":"Update tools","kind":"outcome","predicate":"make check-tools","expect":"3","baseline":"2"}},
+      {"kind":"bundle.accept","bundle":{"id":"tools","sha256":"version-one","rounds":1}},
+      {"kind":"rplan.start","rotationId":"r-100-aaaa","rplan":{"bundle":"tools","n":1}},
+      {"kind":"rotation.end","rotationId":"r-100-aaaa"},
+      {"kind":"rotation.end","rotationId":"r-100-aaaa"}
+    ]
+  },
+  {
+    "name": "revision funds a new budget and preserves plan numbering",
+    "rid": "r-101-bbbb",
+    "action": "BIND tools r2",
+    "events": [
+      {"kind":"bundle.accept","bundle":{"id":"tools","sha256":"version-one","rounds":1}},
+      {"kind":"rplan.start","rotationId":"r-100-aaaa","rplan":{"bundle":"tools","n":1}},
+      {"kind":"rotation.end","rotationId":"r-100-aaaa"},
+      {"kind":"bundle.revise","bundle":{"id":"tools","basis":"one more round","text":"Update tools","rounds":1}}
+    ]
+  },
+  {
+    "name": "explicit out-of-bundle declaration takes precedence over unbound",
+    "rid": "r-101-bbbb",
+    "action": "UNBUNDLED repair",
+    "events": [
+      {"kind":"round.unbundled","rotationId":"r-101-bbbb","round":{"kind":"repair","for":"tools","text":"Repair a gate"}},
+      {"kind":"rotation.start","rotationId":"r-101-bbbb"}
+    ]
+  },
+  {
+    "name": "a historical attribution does not bind the executor's round",
+    "rid": "r-101-bbbb",
+    "action": "UNBOUND",
+    "events": [
+      {"kind":"rotation.start","rotationId":"r-101-bbbb"},
+      {"kind":"round.attributed","rotationId":"r-101-bbbb","round":{"rid":"r-101-bbbb","bundle":"tools","basis":"verified repair"}}
+    ]
+  }
+]
