@@ -12,13 +12,25 @@ from pathlib import Path
 from bundle_page import frozen_page, page_fields
 
 
+def predicate_checkout():
+    branch = os.environ.get("ROTATION_BUNDLE_BRANCH")
+    if not branch:
+        return Path(os.environ["ROTATION_BUNDLE_PROJECT"])
+    entries = os.environ["ROTATION_BUNDLE_WORKTREES"].split("\n\n")
+    for entry in entries:
+        fields = dict(line.split(" ", 1) for line in entry.splitlines() if " " in line)
+        if fields.get("branch") == f"refs/heads/{branch}" and fields.get("worktree"):
+            return Path(fields["worktree"])
+    raise ValueError(f"the lane branch {branch} has no checkout for the predicate")
+
+
 def checked_reading(page, head, version):
     data = page.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if digest != version:
         raise ValueError("the accepted bundle page changed")
     settings = page_fields(data)
-    worktree = Path.cwd()
+    worktree = predicate_checkout()
     vcs = os.environ["ROTATION_BUNDLE_VCS"]
     endpoint = [vcs, "-C", str(worktree)]
     checkout = subprocess.check_output([*endpoint, "rev-parse", "HEAD"], text=True).strip()
@@ -29,7 +41,7 @@ def checked_reading(page, head, version):
     predicate = settings["predicate"]
     adapter = os.environ.get("ROTATION_BUNDLE_CHECK_CMD")
     command = ["bash", adapter, head, predicate] if adapter else ["bash", "-c", predicate]
-    reading = subprocess.check_output(command, text=True).strip()
+    reading = subprocess.check_output(command, cwd=worktree, text=True).strip()
     if not reading or len(reading.splitlines()) != 1:
         raise ValueError("the bundle predicate must print one reading line")
     if subprocess.check_output([*endpoint, "rev-parse", "HEAD"], text=True).strip() != head:

@@ -84,7 +84,7 @@ ROTATION_MANAGER_IDLE=1 "$BIN/hardev" agent end first rotation opus >/dev/null
 CODEX_THREAD_ID=second-manager ROTATION_AGENT_ID=exec-second "$BIN/hardev" agent start second rotation opus >/dev/null
 "$BIN/hardev" step add parsed --class mech --plan .claude/bundles/main/fix-tools/r1.plan.md 'test the binding' >/dev/null
 
-"$BIN/hardev" bundle check fix-tools >/dev/null
+(cd / && "$BIN/hardev" --project "$scratch" bundle check fix-tools >/dev/null)
 "$BIN/hardev" bundle check fix-tools >/dev/null
 "$BIN/hardev" bundle close fix-tools >/dev/null
 python3 - <<'PYTHON'

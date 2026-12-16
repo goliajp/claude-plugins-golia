@@ -81,7 +81,7 @@ def checked_bundle(record, path):
             return refuse("bundle check requires the current round to be bound to this bundle")
         if body["reading"] != expected:
             return [record], 0
-        close = {"id": current.id, "result": "met", "reading": body["reading"], "auto": True,
+        close = {"id": current.id, "result": "met", "reading": body["reading"], "auto": True, "next": None,
                  "sha256": current.version}
         return [record, ancillary(record, "bundle.close", "bundle", close)], 0
     reading = current_reading(events, current.id, current.version, record["head"])
