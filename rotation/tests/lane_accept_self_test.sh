@@ -19,6 +19,7 @@ closed=r-103-dddd
 manager=fixture-manager
 printf '%s\n' r-104-eeee > .claude/rotation-state/rotation.current
 python3 - "$old" "$new" "$closed" <<'PYTHON'
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -28,11 +29,20 @@ old, new, merger = sys.argv[1:]
 ancestor = subprocess.check_output(["git", "rev-parse", "HEAD^"], text=True).strip()
 head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 state = Path(".claude/rotation-state")
+bundle_dir = Path(".claude/bundles/biz/tools")
+bundle_dir.mkdir(parents=True)
+page = b"goal: Repair tools\nkind: goal\npredicate: echo pending\nexpect: fixed\nbaseline: broken\nrounds: 1\n"
+version = hashlib.sha256(page).hexdigest()
+(bundle_dir / f"bundle.{version[:8]}.md").write_bytes(page)
+successor = bundle_dir.parent / "successor"
+successor.mkdir()
+(successor / "bundle.md").write_bytes(page)
+
 def put(log, rows):
     log.write_text("".join(json.dumps(dict(id=f"{row['ts']}-abcdef01", **row)) + "\n" for row in rows))
 put(state / "lanes/biz/events.jsonl", [
-    dict(kind="bundle.open", ts=90, bundleProtocol=2, bundle=dict(id="tools")),
-    dict(kind="bundle.accept", ts=91, bundle=dict(id="tools", rounds=1, sha256="v2")),
+    dict(kind="bundle.open", ts=90, bundleProtocol=2, bundle=dict(id="tools", sha256=version, expect="fixed")),
+    dict(kind="bundle.accept", ts=91, bundle=dict(id="tools", rounds=1, sha256=version)),
     dict(kind="rplan.start", ts=100, rotationId="r-100-aaaa", rplan=dict(bundle="tools", n=1)),
     dict(kind="lane.ready", ts=101, tag=old, ready=dict(rid="r-100-aaaa", head=ancestor)),
     dict(kind="rotation.end", ts=102, rotationId="r-100-aaaa", trigger="self"),
@@ -73,3 +83,25 @@ assert row["acceptance"]["managerSession"] == "codex:fixture-manager"
 assert row["acceptance"]["verifiedBy"] == "original"
 PYTHON
 echo 'lane_accept_self_test: returned replacement requires a formal receipt'
+
+# A newer return still needs a decision, even if the bundle closed unmet earlier.
+python3 - "$new" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+state = Path(".claude/rotation-state")
+with (state / "lanes/biz/events.jsonl").open("a") as out:
+    out.write(json.dumps(dict(kind="bundle.close", ts=109, bundle=dict(id="tools", result="unmet"))) + "\n")
+with (state / "events.jsonl").open("a") as out:
+    out.write(json.dumps(dict(kind="lane.returned", ts=110, id="110-new", tag=sys.argv[1])) + "\n")
+PYTHON
+[ "$("$BIN/hardev" --lane biz round next)" = 'DECIDE tools' ]
+export CODEX_THREAD_ID="$manager"
+"$BIN/hardev" --lane biz manager start >/dev/null
+"$BIN/hardev" --lane biz bundle check tools >/dev/null
+"$BIN/hardev" --lane biz bundle close tools --next split:successor >/dev/null
+[ "$("$BIN/hardev" --lane biz round next)" = OPEN ]
+"$BIN/hardev" --lane biz bundle open successor >/dev/null
+[ "$("$BIN/hardev" --lane biz round next)" = 'BIND successor r1' ]
+echo 'lane_accept_self_test: an unmet decision settles the returned bundle'

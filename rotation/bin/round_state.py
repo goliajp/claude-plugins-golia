@@ -72,11 +72,15 @@ class RoundState:
     def apply_returns(self, events, lane):
         ready = {e["tag"]: (e.get("ready") or {}).get("rid") for e in events
                  if e.get("kind") == "lane.ready" and e.get("_lane") == lane and e.get("tag")}
-        pending = {}
+        pending, unmet_at = {}, {}
         for event in events:
             tag = event.get("tag")
+            body = event.get("bundle") or {}
+            if (event.get("kind") == "bundle.close" and event.get("_lane") == lane
+                    and body.get("result") == "unmet"):
+                unmet_at[body["id"]] = event.get("ts") or 0
             if event.get("kind") == "lane.returned" and tag in ready:
-                pending[event.get("id")] = (tag, ready[tag])
+                pending[event.get("id")] = (tag, ready[tag], event.get("ts") or 0)
             elif event.get("kind") == "lane.accepted":
                 receipt = event.get("acceptance") or {}
                 link = pending.get(receipt.get("returned"))
@@ -84,10 +88,11 @@ class RoundState:
                         and receipt.get("replaces") == link[0]
                         and receipt.get("bundle") in self.bound.get(ready[tag], {})):
                     pending.pop(receipt["returned"])
-        for tag, rid in pending.values():
+        for tag, rid, returned_at in pending.values():
             for name in self.bound.get(rid, {}):
                 bundle = self.bundles[name]
-                if bundle.protocol == 2:
+                # A manual unmet disposition settles prior returns, including events in the same second.
+                if bundle.protocol == 2 and returned_at > unmet_at.get(name, -1):
                     bundle.returned = tag
 
     def next_action(self, rid, show_unbound=True):
