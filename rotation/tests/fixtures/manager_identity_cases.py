@@ -197,7 +197,8 @@ def takeover(f):
     snapshot = f.log.read_bytes()
     for reason in ("", "reason", "Reason", "'<REASON>'", '"reason"', TAKEOVER_REASON,
                    "< Why  You Are Taking Over >", "[Reason].", "(Reason。)", "{Reason}",
-                   "「Reason」。", "‘Reason’", "“Reason.”"):
+                   "「Reason」。", "‘Reason’", "“Reason.”", "（Reason!）", "【Reason,】",
+                   "《Reason！》", "『Reason，』", "`Reason`"):
         assert "needs a reason" in f.call("manager", "start", "--takeover", reason, rc=2, identity=f.claude).stderr
     assert f.log.read_bytes() == snapshot
     ambiguous = {**f.claude, **f.codex}

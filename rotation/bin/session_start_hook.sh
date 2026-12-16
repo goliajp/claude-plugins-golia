@@ -11,14 +11,22 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 input=$(cat)
 
 refresh_cache_pin() {
-  case "$1:$2" in */plugins/cache/*/rotation/*:*/plugins/cache/*/rotation/*) ;; *) return 1 ;; esac
   python3 - "$1" "$2" "$3" <<'PY'
+import os
 import re
 import sys
 
 pattern = r"/plugins/cache/([^/]+)/rotation/([0-9]+)\.([0-9]+)\.([0-9]+)$"
 old, new = (re.search(pattern, path.rstrip("/")) for path in sys.argv[1:3])
-if not old or not new or old[1] != new[1]:
+if not old:
+    try:
+        os.stat(sys.argv[1])
+    except FileNotFoundError:
+        sys.exit(0)
+    except OSError:
+        pass
+    sys.exit(1)
+if not new or old[1] != new[1]:
     sys.exit(1)
 old_version, new_version = (tuple(map(int, pin.groups()[1:])) for pin in (old, new))
 sys.exit(0 if old_version < new_version or (sys.argv[3] == "missing" and old_version == new_version) else 1)

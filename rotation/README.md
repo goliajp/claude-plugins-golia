@@ -144,7 +144,8 @@ claude plugin uninstall rotation
 
 ## Changelog
 
-- **2.7.5** — Receipt removal reports filesystem errors without including receipt paths or identities. Versioned cache pins with incomparable versions stay pinned even when missing. Takeover validation covers more placeholder punctuation, and the manager guide documents live checks before enabling enforce.
+- **2.7.6** — Completion hooks report receipt lock and directory errors and stop waiting for the issuance lock after two seconds. SessionStart repairs missing cache pins with incomparable versions, and takeover validation recognizes more placeholder wrappers and punctuation.
+- **2.7.5** — Receipt removal reports filesystem errors without including receipt paths or identities. Takeover validation covers more placeholder punctuation, and the manager guide documents live checks before enabling enforce.
 - **2.7.4** — Claude's Bash completion hooks retire unused manager receipts by tool call ID. A matching direct subagent call revokes its receipt, and the fallback expiry is two minutes. SessionStart preserves the marketplace and version floor of missing cache pins. Takeover reason validation rejects quoted and case-varied placeholders.
 - **2.7.3** — Manager receipt redemption rejects calls carrying a subagent identity. Receipt cleanup continues after a failed directory, and cache pins advance only to newer releases of the same plugin. Takeovers require a written reason.
 - **2.7.2** — Manager receipts remain available when old receipt cleanup fails. Observe watchdogs report each manager change once per run. SessionStart refreshes superseded plugin-cache pins and preserves source and release pins.

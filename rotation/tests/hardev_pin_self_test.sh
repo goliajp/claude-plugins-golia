@@ -207,7 +207,20 @@ verify "SessionStart repairs a missing pin at the same version" "$new_cache" "$(
 missing_prerelease="$scratch/old-profile/plugins/cache/fixture/rotation/2.7.10-beta"
 printf '%s\n' "$missing_prerelease" > "$project/.claude/rotation/kernel.path"
 CLAUDE_PLUGIN_ROOT="$old_cache" "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
-verify "SessionStart preserves a missing pin with an incomparable version" "$missing_prerelease" "$(cat "$project/.claude/rotation/kernel.path")"
+verify "SessionStart repairs a missing pin with an incomparable version" "$old_cache" "$(cat "$project/.claude/rotation/kernel.path")"
+mkdir -p "$missing_prerelease"
+printf '%s\n' "$missing_prerelease" > "$project/.claude/rotation/kernel.path"
+CLAUDE_PLUGIN_ROOT="$new_cache" "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
+verify "SessionStart preserves an existing pin with an incomparable version" "$missing_prerelease" "$(cat "$project/.claude/rotation/kernel.path")"
+if [ "$(id -u)" -ne 0 ]; then
+  prerelease_parent=$(dirname "$missing_prerelease")
+  (
+    trap 'chmod 700 "$prerelease_parent"' EXIT
+    chmod 000 "$prerelease_parent"
+    CLAUDE_PLUGIN_ROOT="$new_cache" "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
+  )
+  verify "SessionStart preserves a pin it cannot inspect" "$missing_prerelease" "$(cat "$project/.claude/rotation/kernel.path")"
+fi
 mkdir -p "$project/local-release"
 : > "$project/local-release/.rotation-release"
 printf '%s\n' local-release > "$project/.claude/rotation/kernel.path"
