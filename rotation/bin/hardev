@@ -102,8 +102,6 @@ find_root() {
 }
 project_root=${PROJECT_OPT:-${ROTATION_PROJECT_DIR:-}}
 handoff=1
-depth=${HARDEV_HANDOFF_DEPTH:-0}
-case "$depth" in 0|1|2) ;; *) die "kernel handoff loop (more than two transfers)" ;; esac
 case "$NOUN:${POS[0]:-${RAW[0]:-}}" in
   init:*|hook:session-start|self:install|self:uninstall) handoff=0 ;;
 esac
@@ -132,11 +130,16 @@ if [ "$handoff" -eq 1 ]; then
         *) die "$problem; repair with hardev init --force from the project or use HARDEV_KERNEL=self for this call" ;;
       esac
     elif ! [ "$pinned_hardev" -ef "$BIN/hardev" ]; then
-      [ "$depth" -lt 2 ] || die "kernel handoff loop (more than two transfers)"
+      depth=${HARDEV_HANDOFF_DEPTH:-0}
+      case "$depth" in
+        [0-7]) ;;
+        *) die "kernel handoff loop or invalid depth (limit: eight transfers)" ;;
+      esac
       HARDEV_HANDOFF_DEPTH=$((depth + 1)) exec "$pinned_hardev" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
     fi
   fi
 fi
+unset HARDEV_HANDOFF_DEPTH
 if [ "$handoff" -eq 0 ] && [ -z "$project_root" ]; then project_root=$(find_root) || project_root=""; fi
 
 if [ "$LANE_SET" -eq 1 ]; then
