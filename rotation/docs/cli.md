@@ -106,8 +106,13 @@ The root is computed from the shim's location in every mode (an exported `ROTATI
 
 `hardev self install` links `bin/hardev` to `~/.local/bin/hardev` (no sudo). A link that is already there and points elsewhere, or a file, is left alone (exit 1) unless `--force`. When `~/.local/bin` is not on the `PATH` it prints one line saying so; it never edits a shell rc file. `hardev self uninstall` removes the link when it is this hardev's.
 
-Inside a project, the launcher reads its `kernel.path` and forwards the original command to that kernel before looking up the command name. `--project` selects the project explicitly. An invalid pin reports an error. `hardev self path` and `hardev self version` report the selected kernel.
+Inside a project, the launcher reads its `kernel.path` and forwards the original command to that kernel before looking up the command name. `--project` selects the project explicitly. The first line of the pin must be an absolute path with no surrounding whitespace. Repair an invalid pin with `hardev init --force` or `hardev hook session-start` in the project. When the pin is invalid, `hardev help` shows the launcher's table. `hardev self path` prints the selected kernel root, and `hardev self version` prints its version. Set `HARDEV_KERNEL=self` to inspect or test the invoked launcher directly.
 
 After `claude plugin update rotation`, run `self install --force` from the new plugin directory. Install and uninstall operate on the launcher you invoked, including when the working directory belongs to a pinned project.
 
 From 2.0.0 the plugin version and the kernel version are one number: `hardev self version`, `plugin.json` and `DOCTOR PASS kernel=…` print the same. `hardev self version` prints `hardev <version> (conf format <n>)`; the conf format is the separate number a `rotation.conf` states as `ROTATION_CONF_KERNEL` ([configuration.md](configuration.md)).
+
+A release installed with `--no-switch` stays available before its first
+switch. Release cleanup also keeps the release that provides
+`~/.local/bin/hardev`. Refresh that link with the selected release's
+`bin/hardev self install --force` when the launcher changes.

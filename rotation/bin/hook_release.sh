@@ -26,6 +26,7 @@ if [ -z "${ROTATION_HOOK_REEXEC:-}" ]; then
   done
   _hr_rel=""
   [ -z "$_hr_kp" ] || _hr_rel=$(head -1 "$_hr_kp" 2>/dev/null)
+  case "$_hr_rel" in *[[:space:]]) _hr_rel="" ;; /*) ;; *) _hr_rel="" ;; esac
   _hr_name=$(basename "$0")
   if [ -n "$_hr_rel" ] && [ -f "$_hr_rel/.rotation-release" ] && [ -f "$_hr_rel/bin/$_hr_name" ] \
     && [ "$(cd -P "$_hr_rel/bin" && pwd -P)" != "$(cd -P "$(dirname "$0")" && pwd -P)" ]; then

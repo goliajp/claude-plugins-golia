@@ -9,7 +9,13 @@ pinned="$scratch/pinned kernel"
 mkdir -p "$project/.claude/rotation" "$project/sub" "$pinned/bin" "$scratch/outside"
 : > "$project/.claude/rotation/rotation.conf"
 printf '%s\n' "$pinned" > "$project/.claude/rotation/kernel.path"
-cp "$BIN/hardev" "$BIN/commands.tsv" "$pinned/bin/"
+cp "$BIN/commands.tsv" "$BIN/vcs.sh" "$pinned/bin/"
+{
+  head -n 1 "$BIN/hardev"
+  printf '%s\n' '[ -z "${TEST_LAUNCH_TRACE:-}" ] || printf "entry\n" >> "$TEST_LAUNCH_TRACE"'
+  tail -n +2 "$BIN/hardev"
+} > "$pinned/bin/hardev"
+chmod +x "$pinned/bin/hardev"
 printf 'pinned-only\trun\tprobe.sh\t-\tyes\tenv\tconf\t-\t\treturn argument boundaries\n' >> "$pinned/bin/commands.tsv"
 cat > "$pinned/bin/probe.sh" <<'PROBE'
 #!/usr/bin/env bash
@@ -27,7 +33,7 @@ verify() {
 }
 
 cd "$scratch/outside"
-unset ROTATION_PROJECT_DIR ROTATION_LANE HARDEV_DRY_RUN
+unset ROTATION_PROJECT_DIR ROTATION_LANE HARDEV_DRY_RUN HARDEV_KERNEL HARDEV_HANDOFF_TO
 out=$("$BIN/hardev" pinned-only run --project "$project" --lane biz --json -- 'two words' '' '--lane=literal')
 want=$(printf 'project=%s\nlane=biz\narg=two words\narg=\narg=--lane=literal\narg=--json\n' "$project")
 verify "a command unknown to the launcher runs with the original arguments" "$want" "$out"
@@ -47,12 +53,78 @@ verify "install uses the invoked launcher even under a pin" "$BIN/hardev" "$(rea
 (cd "$project" && HOME="$install_home" "$BIN/hardev" self uninstall >/dev/null)
 verify "uninstall acts on the same launcher" "" "$(readlink "$install_home/.local/bin/hardev" || true)"
 
+verify "relative --project" "$pinned" "$("$BIN/hardev" self path --project ../project)"
+verify "--project=value" "$pinned" "$("$BIN/hardev" --project=../project self path)"
+git -C "$project" init -q
+git -C "$project" -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false commit -q --allow-empty -m fixture
+git -C "$project" worktree add -q --detach "$scratch/external"
+verify "the main project's pin applies from an external worktree" "$pinned" "$(cd "$scratch/external" && "$BIN/hardev" self path)"
+
+if [ -n "${HARDEV_TEST_LEGACY_KERNEL:-}" ]; then
+  printf '%s\n' "$HARDEV_TEST_LEGACY_KERNEL" > "$project/.claude/rotation/kernel.path"
+  expected=$("$HARDEV_TEST_LEGACY_KERNEL/bin/hardev" self version)
+  verify "the unpatched release reports its own version" "$expected" "$("$BIN/hardev" --project ../project self version)"
+  printf '%s\n' "$pinned" > "$project/.claude/rotation/kernel.path"
+  echo 'hardev_pin_self_test: real unpatched release passed'
+fi
+dry=$(HARDEV_DRY_RUN=1 "$BIN/hardev" --project ../project pinned-only run --lane biz -- 'two words' '')
+case "$dry" in *"$pinned/bin/probe.sh"*) ;; *) printf 'FAIL forwarded dry run: %s\n' "$dry"; exit 1 ;; esac
+
 ln -s "$pinned" "$scratch/alias"
 printf '%s\n' "$scratch/alias" > "$project/.claude/rotation/kernel.path"
-verify "a pin alias does not recurse" "$scratch/alias" "$(cd "$project" && "$BIN/hardev" self path)"
+verify "an alias delegates to the pinned launcher" "$scratch/alias" "$(cd "$project" && "$BIN/hardev" self path)"
+trace="$scratch/launches"
+(cd "$project" && TEST_LAUNCH_TRACE="$trace" "$pinned/bin/hardev" self path >/dev/null)
+verify "the same executable is entered once through an alias" entry "$(cat "$trace")"
+
+printf '%s\n%s\n' "$pinned" ignored > "$project/.claude/rotation/kernel.path"
+verify "only the first pin line is used" "$pinned" "$("$BIN/hardev" --project ../project self path)"
+refuse_pin() {
+  local rc=0 output
+  output=$("$BIN/hardev" --project ../project self path 2>&1) || rc=$?
+  verify "invalid pin: $1" 2 "$rc"
+  case "$output" in *"$1"*'hardev init --force'*) ;; *) printf 'FAIL pin diagnostic: %s\n' "$output"; exit 1 ;; esac
+}
+: > "$project/.claude/rotation/kernel.path"
+refuse_pin 'empty first line'
+printf '%s \n' "$pinned" > "$project/.claude/rotation/kernel.path"
+refuse_pin 'surrounding whitespace'
+printf '%s\n' relative > "$project/.claude/rotation/kernel.path"
+refuse_pin 'absolute path'
+
+wrapper="$scratch/wrapper"
+mkdir -p "$wrapper/bin"
+printf '#!/usr/bin/env bash\nexec "%s/hardev" "$@"\n' "$BIN" > "$wrapper/bin/hardev"
+chmod +x "$wrapper/bin/hardev"
+printf '%s\n' "$wrapper" > "$project/.claude/rotation/kernel.path"
+python3 - "$BIN/hardev" "$project" <<'PYTHON'
+import subprocess
+import sys
+
+run = subprocess.run([sys.argv[1], "--project", sys.argv[2], "self", "path"],
+                     capture_output=True, text=True, timeout=8)
+assert run.returncode == 2 and "kernel handoff loop" in run.stderr, run
+PYTHON
 printf '%s\n' "$scratch/missing" > "$project/.claude/rotation/kernel.path"
 rc=0
 out=$("$BIN/hardev" --project "$project" self path 2>&1) || rc=$?
 verify "an invalid project pin is refused" 2 "$rc"
-case "$out" in *'has no executable bin/hardev') ;; *) printf 'FAIL invalid project pin diagnostic: %s\n' "$out"; exit 1 ;; esac
+case "$out" in *'has no executable bin/hardev'*'hardev init --force'*) ;; *) printf 'FAIL invalid project pin diagnostic: %s\n' "$out"; exit 1 ;; esac
+verify "self override uses the invoked launcher" "$(dirname "$BIN")" "$(
+  HARDEV_KERNEL=self "$BIN/hardev" --project=../project self path
+)"
+"$BIN/hardev" --project ../project help >/dev/null 2>&1
+"$BIN/hardev" --project ../project init --force >/dev/null
+verify "init repairs a broken pin" "$(dirname "$BIN")" "$(cat "$project/.claude/rotation/kernel.path")"
+printf '%s\n' "$scratch/missing" > "$project/.claude/rotation/kernel.path"
+"$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
+verify "SessionStart repairs a broken pin" "$(dirname "$BIN")" "$(cat "$project/.claude/rotation/kernel.path")"
+mkdir -p "$project/local-release"
+: > "$project/local-release/.rotation-release"
+printf '%s\n' local-release > "$project/.claude/rotation/kernel.path"
+"$BIN/hardev" --project ../project init --force >/dev/null
+verify "init repairs a relative pin even if it has a release marker" "$(dirname "$BIN")" "$(cat "$project/.claude/rotation/kernel.path")"
+printf '%s\n' local-release > "$project/.claude/rotation/kernel.path"
+"$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
+verify "SessionStart repairs a relative pin even if it has a release marker" "$(dirname "$BIN")" "$(cat "$project/.claude/rotation/kernel.path")"
 printf '%s\n' 'hardev_pin_self_test: project delegation passed'

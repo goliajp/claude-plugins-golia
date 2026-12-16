@@ -109,8 +109,13 @@ SHIMS="trigger.sh trig_gate.sh check.sh close_plan.sh close_verdict_fill.sh carr
 event.sh agent_log.sh manager_log.sh report_save.sh adapter_run.sh remote_run.sh doctor.sh stats.sh log.sh kill_stray_shells.sh
 onboard_check.sh lanes.sh lane_close.sh lane_merge.sh window.sh claim.sh agent_type.sh bundle.sh state.sh round.sh"
 
-if [ -z "$LANE" ] && [ -f "$(head -1 "$DEST/kernel.path" 2>/dev/null)/.rotation-release" ]; then
-  echo "init: kernel.path → $(head -1 "$DEST/kernel.path") kept (a release)"
+old_pin=""
+if [ -z "$LANE" ]; then
+  old_pin=$(head -n 1 "$DEST/kernel.path" 2>/dev/null)
+  case "$old_pin" in *[[:space:]]) old_pin="" ;; /*) ;; *) old_pin="" ;; esac
+fi
+if [ -n "$old_pin" ] && [ -f "$old_pin/.rotation-release" ]; then
+  echo "init: kernel.path → $old_pin kept (a release)"
 elif [ -z "$LANE" ]; then
   printf '%s\n' "$PLUGIN_ROOT" > "$DEST/kernel.path"
   echo "init: kernel.path → $PLUGIN_ROOT"
