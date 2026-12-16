@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 TTL = 120
+RETIRE_LOCK_TIMEOUT = 2
 BARE_META = set(";&|<>(){}$\\*?[~#!`\n\r")
 DOUBLE_META = set("$\\!`")
 
@@ -128,24 +129,46 @@ def write_permit(path, tool_use):
         temp.replace(path)
 
 
+def report_removal_error(error):
+    name = errno.errorcode.get(error.errno, "UNKNOWN")
+    print(f"rotation: receipt removal failed ({name})", file=sys.stderr)
+
+
 def remove_receipt(path):
     try:
         path.unlink(missing_ok=True)
     except OSError as error:
-        name = errno.errorcode.get(error.errno, "UNKNOWN")
-        print(f"rotation: receipt removal failed ({name})", file=sys.stderr)
+        report_removal_error(error)
+
+
+def lock_for_retirement(guard):
+    deadline = time.monotonic() + RETIRE_LOCK_TIMEOUT
+    while True:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(0.05, remaining))
 
 
 def retire(directory, tool_use):
-    if not directory.is_dir():
-        return
-    with (directory.parent / ".issue.lock").open() as guard:
-        # an older completion must not unlink a newer receipt for the same command
-        fcntl.flock(guard, fcntl.LOCK_EX)
-        for path in directory.iterdir():
-            if re.fullmatch(r"[a-f0-9]{64}", path.name) and read_record(path).get("toolUseId") == tool_use:
-                remove_receipt(path)
-                return
+    try:
+        try:
+            directory.stat()
+        except FileNotFoundError:
+            return
+        with (directory.parent / ".issue.lock").open() as guard:
+            # An older completion must not unlink a newer receipt for the same command.
+            lock_for_retirement(guard)
+            for path in directory.iterdir():
+                if re.fullmatch(r"[a-f0-9]{64}", path.name) and read_record(path).get("toolUseId") == tool_use:
+                    remove_receipt(path)
+                    return
+    except OSError as error:
+        report_removal_error(error)
 
 
 def hook(payload):

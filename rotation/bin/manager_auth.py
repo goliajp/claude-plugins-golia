@@ -11,7 +11,9 @@ from transcript_lib import find_transcript
 
 TAKEOVER_REASON = "<why you are taking over>"
 REASON_WRAPPERS = {"'": "'", '"': '"', "<": ">", "[": "]", "(": ")", "{": "}",
-                   "「": "」", "‘": "’", "“": "”"}
+                   "「": "」", "‘": "’", "“": "”", "`": "`",
+                   "（": "）", "【": "】", "《": "》", "『": "』"}
+REASON_TRAILING_PUNCTUATION = ".。!,！，"
 
 DECISIONS = {
     "bundle.open", "bundle.accept", "bundle.revise", "bundle.park", "bundle.close",
@@ -24,9 +26,9 @@ DECISIONS = {
 def valid_takeover(reason):
     if not isinstance(reason, str):
         return False
-    value = " ".join(reason.casefold().split()).rstrip(".。").rstrip()
+    value = " ".join(reason.casefold().split()).rstrip(REASON_TRAILING_PUNCTUATION).rstrip()
     while len(value) >= 2 and REASON_WRAPPERS.get(value[0]) == value[-1]:
-        value = value[1:-1].strip().rstrip(".。").rstrip()
+        value = value[1:-1].strip().rstrip(REASON_TRAILING_PUNCTUATION).rstrip()
     return value not in ("", "reason", TAKEOVER_REASON[1:-1])
 
 

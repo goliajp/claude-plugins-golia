@@ -91,6 +91,21 @@ def revocation_and_errors(f):
     assert receipt.is_dir()
     receipt.rmdir()
 
+    f.hook(decision, use_id="missing-lock")
+    guard_path.unlink()
+    f.hook(decision, event="PostToolUse", use_id="missing-lock",
+           error="rotation: receipt removal failed (ENOENT)\n")
+    assert receipt.is_file() and not guard_path.exists()
+
+    f.hook(decision, use_id="busy-lock")
+    with guard_path.open() as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        f.hook(decision, event="PostToolUseFailure", use_id="busy-lock",
+               error=f"rotation: receipt removal failed ({errno.errorcode[errno.EWOULDBLOCK]})\n")
+        assert receipt.is_file()
+    f.hook(decision, event="PostToolUseFailure", use_id="busy-lock")
+    assert not receipt.exists()
+
     if os.geteuid() != 0:
         f.hook(decision, use_id="read-only-directory")
         receipt.parent.chmod(0o500)
@@ -165,5 +180,3 @@ def receipt_hook_registration(f):
         matches = [hook for group in hooks[event] if group.get("matcher") == "Bash"
                    for hook in group["hooks"] if hook.get("command") == receipt_hook]
         assert len(matches) == 1 and matches[0]["type"] == "command", event
-
-
