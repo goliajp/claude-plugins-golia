@@ -22,6 +22,7 @@
 
 set -u
 
+ORIGINAL_ARGS=("$@")
 self=$0
 while [ -L "$self" ]; do
   link=$(readlink "$self")
@@ -79,6 +80,45 @@ fi
 [ "${#POS[@]}" -ge 1 ] || { [ "$RAW_SET" -eq 1 ] && usage; print_help >&2; usage; }
 NOUN=${POS[0]}
 POS=("${POS[@]:1}")
+
+# the project root
+if [ -n "$PROJECT_OPT" ]; then
+  PROJECT_OPT=$(cd "$PROJECT_OPT" 2>/dev/null && pwd) || die "--project: no directory '$PROJECT_OPT'"
+fi
+find_root() {
+  local d
+  d=$(pwd)
+  while :; do
+    [ -f "$d/.claude/rotation/rotation.conf" ] && { printf '%s\n' "$d"; return 0; }
+    [ "$d" = / ] && break
+    d=$(dirname "$d")
+  done
+  # a git worktree or an alt workspace outside the project (a lane's before lane enter, a tool's): the main tree
+  . "$BIN/vcs.sh"
+  rotation_vcs_select .
+  d=$(rotation_vcs_trees 2>/dev/null | sed -n '1s/^worktree //p')
+  [ -n "$d" ] && [ -f "$d/.claude/rotation/rotation.conf" ] && { printf '%s\n' "$d"; return 0; }
+  return 1
+}
+project_root=""
+# installing the launcher itself must use the version the caller chose
+case "$NOUN:${POS[0]:-${RAW[0]:-}}" in
+  self:install|self:uninstall) ;;
+  *)
+    project_root=${PROJECT_OPT:-${ROTATION_PROJECT_DIR:-}}
+    if [ -z "$project_root" ]; then
+      project_root=$(find_root) || project_root=""
+    fi
+    if [ -n "$project_root" ] && [ -f "$project_root/.claude/rotation/kernel.path" ]; then
+      pinned_root=$(cat "$project_root/.claude/rotation/kernel.path") || die "cannot read the project kernel path in '$project_root'"
+      pinned_hardev="$pinned_root/bin/hardev"
+      [ -n "$pinned_root" ] && [ -x "$pinned_hardev" ] || die "project kernel '$pinned_root' has no executable bin/hardev"
+      if ! [ "$pinned_hardev" -ef "$BIN/hardev" ]; then
+        exec "$pinned_hardev" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+      fi
+    fi ;;
+esac
+
 case "$NOUN" in help|-h|--help) print_help "${POS[0]:-}"; exit 0 ;; esac
 rows | awk -F'\t' -v n="$NOUN" '$1 == n { f = 1 } END { exit !f }' || { echo "hardev: unknown command '$NOUN'" >&2; print_help >&2; exit 2; }
 
@@ -125,30 +165,11 @@ if [ "$JSON" -eq 1 ]; then
 fi
 [ "$LANE_SET" -eq 0 ] || [ "$R_LANE" = arg ] || export ROTATION_LANE="$LANE_OPT"
 
-# the project root
-if [ -n "$PROJECT_OPT" ]; then
-  PROJECT_OPT=$(cd "$PROJECT_OPT" 2>/dev/null && pwd) || die "--project: no directory '$PROJECT_OPT'"
-fi
-find_root() {
-  local d
-  d=$(pwd)
-  while :; do
-    [ -f "$d/.claude/rotation/rotation.conf" ] && { printf '%s\n' "$d"; return 0; }
-    [ "$d" = / ] && break
-    d=$(dirname "$d")
-  done
-  # a git worktree or an alt workspace outside the project (a lane's before lane enter, a tool's): the main tree
-  . "$BIN/vcs.sh"
-  rotation_vcs_select .
-  d=$(rotation_vcs_trees 2>/dev/null | sed -n '1s/^worktree //p')
-  [ -n "$d" ] && [ -f "$d/.claude/rotation/rotation.conf" ] && { printf '%s\n' "$d"; return 0; }
-  return 1
-}
 if [ "$R_ROOT" = conf ]; then
   if [ -n "$PROJECT_OPT" ]; then
     export ROTATION_PROJECT_DIR="$PROJECT_OPT"
-  elif [ -z "${ROTATION_PROJECT_DIR:-}" ]; then
-    root=$(find_root) && export ROTATION_PROJECT_DIR="$root"
+  elif [ -z "${ROTATION_PROJECT_DIR:-}" ] && [ -n "$project_root" ]; then
+    export ROTATION_PROJECT_DIR="$project_root"
   fi
 elif [ -n "$PROJECT_OPT" ]; then
   cd "$PROJECT_OPT" || die "--project: cannot enter '$PROJECT_OPT'"
