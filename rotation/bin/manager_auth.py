@@ -43,7 +43,7 @@ def current_manager(events):
 
 def manager_session(events):
     """the session the lane's manager runs in: the last manager.start / manager.spawn, unless a manager.stop followed"""
-    if os.environ.get("ROTATION_BUNDLE_MODE") == "enforce":
+    if environ.get("ROTATION_BUNDLE_MODE") == "enforce":
         return current_manager(events).get("managerSession")
     session = None
     for e in events:
