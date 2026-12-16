@@ -21,7 +21,6 @@
 # exit: 0 recorded · 2 usage
 
 set -u
-session_id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:+codex:$CODEX_THREAD_ID}}
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 usage() {
@@ -39,7 +38,11 @@ if [ "$VERB" = procedure ]; then
   esac
 fi
 
-session="managerSession=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "$session_id")"
+session="managerSession=raw:$(PYTHONPATH="$SCRIPT_DIR" python3 -B -c '
+import json
+from session_identity import caller_session
+print(json.dumps(caller_session()))
+')"
 agent_json() {
   python3 -c 'import json,sys; d={"id": sys.argv[1]}; sys.argv[2] and d.update(name=sys.argv[2]); print(json.dumps(d))' "$1" "${2:-}"
 }

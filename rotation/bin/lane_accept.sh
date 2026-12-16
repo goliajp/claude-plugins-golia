@@ -10,15 +10,13 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 export ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}"
 export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
 export ROTATION_BUNDLE_VCS="$ROTATION_VCS_BIN"
-data=$(python3 - "$3" "$5" <<'PY'
+data=$(PYTHONPATH="$SCRIPT_DIR" python3 -B - "$3" "$5" <<'PY'
 import json
-import os
 import sys
 
-session = os.environ.get("CLAUDE_CODE_SESSION_ID")
-if not session and os.environ.get("CODEX_THREAD_ID"):
-    session = "codex:" + os.environ["CODEX_THREAD_ID"]
-print(json.dumps(dict(replaces=sys.argv[1], rid=sys.argv[2], managerSession=session)))
+from session_identity import caller_session
+
+print(json.dumps(dict(replaces=sys.argv[1], rid=sys.argv[2], managerSession=caller_session())))
 PY
 )
 AUTORUN_EVENT_HEAD_MODE=full autorun_record_event lane.accepted "tag=$1" "acceptance=raw:$data"

@@ -91,7 +91,7 @@ Without the `manager_log.sh resume`, the re-armed watchdog reports the same WAKE
 
 1 `ROTATION-CLOSED rid=… head=… trigger_exit=0`, new row in `rotations.jsonl`, commit count and no `Agent-Origin:` in the range · 2 tree clean, HEAD = `head` · 3 a `gate.end` for this HEAD in `events.jsonl`; sweep / axis lines equal the commands' output now · 4 row id = `rid`, `prevHead` = HEAD, `confSha256` = `shasum -a 256 .claude/rotation/rotation.conf` · 5 stamps at HEAD (TRIG-6 line) · 6 runner clean (project probe) · 7 `git worktree list` main tree only, `recover.sh` says `IDLE` · 8 handoff has the trigger section, `gate:` F = 0 · 9 `close_plan.sh <prev> <HEAD>` → `close_verdict_fill.sh <rid>` → read the verdict: §1 gate events not **missing**, every §3 status "ran" or "carried from", no **red**, §4 the release form.
 
-Record: `bash .claude/rotation/manager_log.sh verify 1=pass … 9=fail`. File: `bash .claude/rotation/report_save.sh <rid> <report file>` — `rid` is the round that **closed** (the verdict's), not the id the trigger just opened. Report three lines to the operator (`ROTATION-CLOSED` · readings · `verdict: <form> run=[…] carry=[…] red=N`); back to Start.
+Record: `bash .claude/rotation/manager_log.sh verify --rid <rid> 1=pass … 9=fail`. File: `bash .claude/rotation/report_save.sh <rid> <report file>` — `rid` is the round that **closed** (the verdict's), not the id the trigger just opened. Report three lines to the operator (`ROTATION-CLOSED` · readings · `verdict: <form> run=[…] carry=[…] red=N`); back to Start.
 
 ## Interruptions
 

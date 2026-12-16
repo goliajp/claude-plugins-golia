@@ -58,8 +58,8 @@ returns the recorded reading on stdout.
 
 Put `r<N>.plan.md` beside the bundle page. Its header has `goal`, `expect`
 and `budget`. Each `## step <id>` has `intent`, `claim`, `accept` (with the
-command in backquotes), `expect` and `baseline`. Add class, files, call-site
-evidence and implementation guidance when needed. A supplied file reference
+command in backquotes), `expect` and `baseline`. General and hard steps must include `affected` call-site
+evidence. Add file references and implementation guidance when needed. A supplied file reference
 must resolve at the lane HEAD. Run `hardev rplan check B N` before handing
 off the plan. In flight, update work using `step replan`, `step add` and
 `step drop`.
@@ -70,7 +70,7 @@ An active unbound round is `UNBOUND`. In enforce mode, executor registration
 and step admission exit 3 and TRIG-13 prevents self-close. Observe mode
 reports the same checks while keeping existing admission and close behavior.
 Bound rounds need a predicate reading from that round, at the current head
-and accepted version, before self-close.
+and accepted version, before self-close. Adapter exits 64, 75, 124 and 255 leave the reading absent.
 
 A returned tag reopens the bundle's integration state. A replacement ready
 tag remains pending until the merging lane's manager runs

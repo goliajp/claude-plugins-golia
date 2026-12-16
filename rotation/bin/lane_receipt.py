@@ -73,10 +73,14 @@ def acceptance_problem(record, own):
         merged["commit"], done["head"]
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
         return "the replacement merge commit is absent from the verified merging head"
+    def manager_verified(event):
+        session = event.get("managerSession")
+        return session and session == manager_session(own[:own.index(event)])
+
     verify = latest(own[own.index(done) + 1:], "manager.verify",
                     lambda e: ((e.get("manager") or {}).get("rid") or (
                         receipt["rid"] if e.get("rotationId") == done.get("next") else None
-                    )) == receipt["rid"] and e.get("managerSession"))
+                    )) == receipt["rid"] and manager_verified(e))
     report = latest(own, "report.saved", lambda e: (e.get("report") or {}).get("rid") == receipt["rid"])
     checks = (verify.get("manager") or {}).get("checks", {}) if verify else {}
     if (not receipt["managerSession"] or receipt["managerSession"] != manager_session(own)

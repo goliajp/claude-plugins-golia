@@ -80,6 +80,14 @@ elif (out["kind"] in ("round.unbundled", "round.attributed")
     from round_append import checked_round
 
     records, rc = checked_round(out, dest)
+elif out["kind"] == "manager.verify" and (out.get("manager") or {}).get("rid"):
+    sys.dont_write_bytecode = True
+    from bundle_manager import record_manager
+    from step_lib import read_events
+
+    if problem := record_manager(out, read_events(dest)):
+        print(f"manager verify: {problem}", file=sys.stderr)
+        sys.exit(2)
 elif out["kind"] == "lane.accepted":
     sys.dont_write_bytecode = True
     from lane_receipt import checked_lane_acceptance
