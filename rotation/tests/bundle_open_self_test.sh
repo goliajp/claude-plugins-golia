@@ -201,7 +201,7 @@ echo 'bundle_open_self_test: migration records an unmet split without a predicat
 cat > .claude/bundles/main/another/bundle.md <<'PAGE'
 # Another bundle
 goal: Recover a failed check
-kind: batch
+kind: goal
 predicate: printf '%s\\n' 'still failing'; exit 1
 expect: passed
 baseline: failing
