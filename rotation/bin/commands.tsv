@@ -73,12 +73,12 @@ state	rotation	state.sh	rotation	yes	env	conf	state.sh	[--bundle B --n N] [--wri
 state	bundle	state.sh	bundle	yes	env	conf	-	[BUNDLE] [--write]	a bundle's control page
 state	plan	state.sh	plan	yes	env	conf	-	[--write]	the project plan's control page, every lane's bundles
 bundle	-	bundle.sh	-	no	env	conf	bundle.sh		legacy bundle and plan verbs (after --)
-bundle	open	bundle.sh	open	no	env	conf	-	BUNDLE GOAL...	bundle.open
+bundle	open	bundle.sh	open	no	env	conf	-	BUNDLE	freeze a v2 bundle page and record its acceptance
 bundle	accept	bundle.sh	accept	no	env	conf	-	BUNDLE	freeze the bundle page; bundle.accept with its sha256
-bundle	revise	bundle.sh	revise	no	env	conf	-	BUNDLE --basis WHY TEXT...	bundle.revise
+bundle	revise	bundle.sh	revise	no	env	conf	-	BUNDLE --basis WHY [--rounds N]	revise or reopen a bundle
 bundle	check	bundle.sh	check	no	env	conf	-	BUNDLE	run the accepted predicate and record its reading
 bundle	park	bundle.sh	park	no	env	conf	-	BUNDLE --basis TEXT	park the current bundle between rounds
-bundle	close	bundle.sh	close	no	env	conf	-	BUNDLE met|unmet READING...	bundle.close
+bundle	close	bundle.sh	close	no	env	conf	-	BUNDLE [--next DECISION]	close from a reading at the current head and version
 round	bind	round.sh	bind	no	env	conf	-	BUNDLE [--n N] | --none KIND [--for BUNDLE] TEXT	bind the current round or declare it out of bundle
 round	attribute	round.sh	attribute	no	env	conf	-	RID BUNDLE --basis TEXT	attribute a recorded round without changing its binding
 round	prompt	round.sh	prompt	no	env	conf	-		print the current round's frozen executor plan

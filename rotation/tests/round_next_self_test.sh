@@ -10,6 +10,7 @@ git init -q
 bash "$BIN/init.sh" --shims hardev >/dev/null
 python3 - "$TESTS/fixtures/round_next_cases.json" <<'PY'
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -21,8 +22,12 @@ for case in cases:
     events = "".join(json.dumps(row) + "\n" for row in case["events"])
     path = state / "events.jsonl"
     path.write_text(events)
-    actual = subprocess.check_output(["bash", ".claude/rotation/round.sh", "next"], text=True).strip()
-    assert actual == case["action"], (case["name"], case["action"], actual)
+    for family in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")}
+        env[family] = "fixture-manager"
+        actual = subprocess.check_output(["bash", ".claude/rotation/round.sh", "next"], env=env, text=True).strip()
+        assert actual == case["action"], (case["name"], family, case["action"], actual)
     assert path.read_text() == events, case["name"]
 print(f"round_next_self_test: {len(cases)} replay cases passed")
 PY

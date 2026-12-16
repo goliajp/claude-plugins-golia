@@ -20,6 +20,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bundle_lib import LANE, ROOT, all_events  # noqa: E402
+from round_state import RoundState  # noqa: E402
 
 ISSUE_KINDS = ('step.fail', 'step.drop')
 
@@ -151,10 +152,17 @@ def bundle_view(events, b):
     evs = [e for e in events if (e.get('kind') or '').startswith('bundle.') and obj(e, 'bundle').get('id') == b]
     if not evs:
         return None
-    acc = [e for e in evs if e['kind'] == 'bundle.accept']
-    close = [e for e in evs if e['kind'] == 'bundle.close']
-    opened = [e for e in evs if e['kind'] == 'bundle.open']
     lane = lane_of(events, b)
+    mine = [e for e in events if e.get("_lane") == lane]
+    evs = [e for e in evs if e.get("_lane") == lane]
+    derived = RoundState(mine)
+    derived.apply_returns(events, lane)
+    bundle = derived.bundles.get(b)
+    v2 = bundle is not None and bundle.protocol == 2
+    acc = [e for e in evs if e["kind"] == "bundle.accept" or
+           (v2 and e["kind"] == "bundle.revise" and obj(e, "bundle").get("sha256"))]
+    close = [e for e in evs if e["kind"] == "bundle.close"]
+    opened = [e for e in evs if e["kind"] == "bundle.open"]
     ns = sorted({int(obj(e, 'rplan').get('n')) for e in events if (e.get('kind') or '').startswith('rplan.')
                  and obj(e, 'rplan').get('bundle') == b and str(obj(e, 'rplan').get('n')).isdigit()})
     rplans = [rplan_view(events, b, n) for n in ns]
@@ -179,12 +187,20 @@ def bundle_view(events, b):
                              and (e.get('ts') or 0) > max(ended) for e in events):
             state = 'stalled'
     planned = obj(acc[-1], 'bundle').get('rounds') if acc else None
+    if v2:
+        planned = bundle.rounds
+        state = "returned" if bundle.returned else f"closed:{bundle.status}" if bundle.status in ("met", "unmet") else bundle.status
+    readings = [dict(id=e.get("id"), head=e.get("head"), rotationId=e.get("rotationId"), **e["bundle"])
+                for e in evs if e["kind"] == "bundle.reading"]
+    attribution = [e["round"] for e in mine if e["kind"] == "round.attributed" and
+                   (e.get("round") or {}).get("bundle") == b]
     return {'layer': 'bundle', 'bundle': b, 'lane': lane, 'state': state,
             'roundsPlanned': planned if isinstance(planned, int) else None, 'roundsRun': len(run),
             'goal': obj(opened[0], 'bundle').get('text') if opened else None,
             'version': (obj(acc[-1], 'bundle').get('sha256') or '')[:8] if acc else None, 'revisions': len(revs),
             'plan': text, 'planFile': frozen, 'planProblem': why,
-            'reading': obj(close[-1], 'bundle').get('reading') if close else None,
+            'reading': readings[-1]["reading"] if readings else obj(close[-1], 'bundle').get('reading') if close else None,
+            'readings': readings, 'attributedRounds': attribution, 'returnedTag': bundle.returned if v2 else None,
             'rplans': [{'n': r['n'], 'version': r['version'], 'stage': r['stage'], 'revisions': r['revisions'],
                         'rounds': [x['rotationId'] for x in r['rounds']],
                         'steps': {s: sum(1 for x in r['steps'] if x['state'] == s) for s in ('done', 'started', 'planned', 'failed', 'dropped')}}

@@ -42,6 +42,26 @@ derives the kernel role from the type.
 
 **A subagent can be continued only by the session that spawned it, or that session after `--resume`.** From any other session `SendMessage <id>` returns `No transcript found`; `recover.sh` compares the registered `managerSession` with your `CLAUDE_CODE_SESSION_ID` and offers RESUME only on a match. Changing sessions means RESPAWN, always. Stopping on purpose: `manager_log.sh stop <reason>`.
 
+## Bundle decisions before dispatch
+
+Follow the last line of `hardev recover` after handling any remote
+collection, live executor, dirty tree, or foreign commits. Run
+`hardev round next` to see the lane's bundle decision.
+
+- `OPEN`: dispatch a designer and a best-tier plan reviewer using
+  `hardev agent brief`. After the page passes review, run `hardev bundle open B`.
+- `BIND`: mechanically check and bind the next plan with `hardev round bind B`.
+  For merge, repair or close-only work, use the explicit declaration described
+  in [bundles.md](bundles.md).
+- `DECIDE`: revise the bundle's budget or close it before binding another round.
+- `UNBOUND`: inspect the existing round and record a valid bundle decision
+  before registering an executor. A replacement keeps an existing decision.
+
+Use `hardev round prompt` to fill `next:` before dispatch. Exit 3 means the
+round needs a binding or declaration. Register with `ROTATION_AGENT_TYPE=executor`.
+A merging manager signs a returned bundle's replacement only after the
+merging round closes and passes report verification.
+
 ## Start (each round)
 
 1. `git status --porcelain` empty; `bash .claude/rotation/log.sh --tail 1` → `prev:`
@@ -61,6 +81,7 @@ derives the kernel role from the type.
 | `QUOTA` | 12 | `SendMessage <id>` "Quota is restored; continue." → `manager_log.sh resume <id> quota <name>` |
 | `DIRTY` | 13 | `SendMessage` the executor with the file list; it cleans, you do not |
 | `FOREIGN-COMMIT` | 14 | stop; operator decides |
+| `UNBOUND` | 19 | in bundle enforce mode, resolve the active round before dispatching another executor |
 | no output | — | the task's lifetime ended: re-arm |
 
 Without the `manager_log.sh resume`, the re-armed watchdog reports the same WAKE / QUOTA again. `SendMessage` is asynchronous: your turn ends when it is sent; the answer arrives as a new turn. After a `SendMessage` to a worktree-isolated subagent, check once that your cwd is still the main tree.

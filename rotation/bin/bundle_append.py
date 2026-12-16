@@ -58,6 +58,14 @@ def checked_bundle(record, path):
         if current.status != "open" or (current.id in state.bound.get(active, {}) and active not in state.ends):
             return refuse("only an open bundle between rounds can be parked")
         return [record], 0
+    if verb == "bundle.close" and body.get("migrationBasis"):
+        if current.protocol != 1 or current.status != "open" or not current.rounds or body["next"] != "split":
+            return refuse("migration closes only an open legacy bundle with a recorded round budget")
+        if current.id in state.bound.get(active, {}) and active not in state.ends:
+            return refuse("close the active bound round before migrating the legacy bundle")
+        body.update(result="unmet", reading=f"{len(current.bindings)} of {current.rounds} planned rounds bound",
+                    auto=False, source="legacy-migration")
+        return [record], 0
     if body["sha256"] != current.version or body["head"] != record["head"]:
         return refuse("the accepted bundle version or lane head changed")
     if current.status == "met" and not current.returned and current_reading(events, current.id, current.version, record["head"]):

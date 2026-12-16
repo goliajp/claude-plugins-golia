@@ -1,110 +1,81 @@
-# Plan → bundle → round plan
+# Bundles and round plans
 
-An optional way to run a project's rounds: three layers of plans, each accepted before it is executed, and one
-control page per layer computed from events. Nothing about a plan's state is written by hand; every acceptance,
-issue, ruling and revision is an event, and every accepted plan file is kept, frozen by its sha256.
+A bundle is one lane's measurable goal with a round budget. Put its source
+page at `.claude/bundles/<lane>/<bundle>/bundle.md`. Keep any project-wide
+priorities in `plan.md`. The kernel derives bundle state from events.
 
-| layer | what | file | written by |
-|---|---|---|---|
-| plan | the project's release conditions → an ordered list of bundles; each bundle belongs to one lane | `.claude/bundles/plan.md` | manager |
-| bundle | one goal worth having on its own, 1–6 round plans; its goal predicate (which reading moves from what to what) | `.claude/bundles/<lane>/<bundle>/bundle.md` | designer |
-| round plan (rplan) | one round's executable plan, step by step | `.claude/bundles/<lane>/<bundle>/r<n>.plan.md` | designer |
+## Set up the lane
 
-A round of the kernel (a `rotationId`) and a round plan are not the same thing: `rplan.start` binds the round in
-progress to a plan, and a plan not finished in one round is bound again in the next.
+Set `ROTATION_PLAN_MODE=bundles` and `ROTATION_BUNDLE_MODE=observe` in the
+lane's rotation configuration. Change to `enforce` at a round boundary
+after confirming the observed admissions and checks. A project that omits
+the bundle mode keeps the previous bundle commands and close rules. Use
+`hardev manager procedure` for the dispatch and recovery sequence.
 
-## Commands
+## Write and open the bundle
 
-`hardev <noun> <verb>` (or `bin/bundle.sh`, `bin/state.sh`):
+The bundle page begins with these fields:
 
-| command | event | notes |
-|---|---|---|
-| `bundle open B GOAL…` | `bundle.open` | refused after a `bundle.close … unmet` that no `plan revise` followed |
-| `bundle accept B` | `bundle.accept` | refused (exit 2, nothing recorded) unless this lane's log holds the bundle's `bundle.open`: a bundle is accepted and run in the lane that opened it; freezes `bundle.md` as `bundle.<sha8>.md` and records the rounds it plans (`bundle.rounds`): a line `rounds: <n>`, else the highest `r<n>` of its `\| r<n> \|` table rows. A page that says neither is not accepted (exit 1) |
-| `bundle revise B --basis WHY TEXT…` | `bundle.revise` | |
-| `bundle close B met\|unmet READING…` | `bundle.close` | |
-| `rplan check B N [--base SHA]` | — | the mechanical check, below |
-| `rplan accept B N [--pre]` | `rplan.accept` | refused like `bundle accept` for a bundle this lane never opened; runs the check (pre: at the plan's `base`; final: at HEAD), then freezes `r<n>.plan.<sha8>.md` |
-| `rplan start B N` | `rplan.start` | refused for a bundle this lane never opened, and unless the file's sha256 equals the last acceptance and that one is final |
-| `rplan revise B N --basis WHY TEXT…` | `rplan.revise` | moving unfinished steps to the next plan or round is such a revision |
-| `plan revise --basis WHY TEXT…` | `plan.revise` | freezes `plan.md` when it exists |
-| `account switch TEXT…` | `account.switch` | |
-| `state rotation [--bundle B --n N]` / `state bundle [B]` / `state plan` | — | the control page; `--json`; `--write` keeps a copy |
-
-All of these events are records: none counts as the executor's activity (`kinds.tsv`), so a manager writing them
-during a round never hides a WAKE or a QUOTA.
-
-## Round plan format
-
-```markdown
-# r1 of <bundle>
-- base: <sha the references resolve at>
-- goal: `<command>`
-- expect: <its literal output when the plan is done>
-- budget: <commits, wall time>
-
-## step s1
-- class: mech | general | hard
-- intent: <one sentence; the commit it becomes>
-- change: `path/a.rs`, `path/new.rs` (new); new names and signatures; what must not change
-- affected: `git grep -n lookup_name -- path/` hits=1
-  - path/a.rs:12 — change: pass the bound name
-- claim: path/**
-- how: <the branches that matter; `file:line` to copy from; traps>
-- accept: `<command>`
-- expect: <literal output>
-- baseline: <the output on the base sha; must differ from expect>
-- deps: <earlier steps; the ones that may run in parallel>
-- return: <when the executor stops and hands this step back>
+```text
+goal: Eliminate the remaining fixture differences
+predicate: bash scripts/count-fixture-matches.sh
+expect: same=6 of 6
+baseline: same=5 of 6
+rounds: 1
+kind: batch
 ```
 
-A worker is given only its own `## step` section. A `mech` step may list files only under `change` and one list or
-command under `how`; `return` is optional.
+`expect` and `baseline` must differ. A `batch` takes one round and uses
+`same=N of M` for its expectation. A bundle without a kind is an outcome
+bundle. Have a plan reviewer review the bundle before opening it. A round
+plan receives the mechanical check during binding.
 
-For zero matches, use `hits=0 — <reason>` or follow `hits=0` with an indented `- none — <reason>` line.
-The `affected` entry is required for `general` and `hard`. Give the search command in backquotes and a `hits`
-count. List a `change` or `keep` decision with a reason for each match. A row marked `path xN` can group N matches.
-
-## The mechanical check
-
-`rplan check` (and every `rplan accept`) prints one `FAIL <step|plan> <what>` line per defect and exits 1:
-
-- a required field empty; the header's `goal`, `expect` or `budget` missing; `base` not a commit; no step section
-- a path under `change` that does not exist at the base and is not marked `(new)`; a `file:line` under `how` that does
-  not resolve at the base; a changed file outside the step's `claim` (a `mech` step may omit the claim)
-- more files or crates than the class's row in `classes.tsv` allows
-- an `accept` without a command, or a `baseline` equal to `expect` (an acceptance that cannot fail)
-- a reference outside the step ("same as above", "see step", "see the bundle", 同上, 见 bundle…) or a word that
-  leaves the decision to the executor ("as needed", "if necessary", "where appropriate", TBD, 视情况, 必要时, 适当, 待定)
-
-Only `bundle.sh` writes `rplan.accept`, `rplan.start` and `bundle.accept`: `event.sh` refuses them from anywhere else. The check (`bundle.sh` sets `ROTATION_BUNDLE_WRITER=1` for its own writes) only guards against an executor writing them by mistake, not against someone bypassing it on purpose. A final acceptance is checked at the lane's head (its own branch in a lane) and records that head (`rplan.head`); `rplan start` checks the plan again when the head has moved since, and refuses it when the check fails there. `rplan.start` names the frozen file (`rplan.file`): the round takes its steps from that file, and `doctor.sh` reports `rplan.drift` when the working `r<n>.plan.md` changed after the start with no acceptance since.
-
-## Control pages
-
-`hardev state rotation|bundle|plan` computes the page when it is run, from the frozen plan files and the events of
-every lane's log:
-
-| section | source |
+| Command | Effect |
 |---|---|
-| design and acceptance | the accepted plan file, verbatim, its version (sha8) on top |
-| status | rotation: the rounds bound by `rplan.start`, each step of those rounds (class, state, branch and the branch head now, dispatches), the remote jobs; bundle: each round plan's version, stage, revisions, rounds, step counts; plan: each bundle's lane, state, version, revisions |
-| issues | `step.fail` / `step.drop` texts and evidence, in time order, with event ids |
-| rulings and revisions | `step.replan`, `rplan.revise`, `bundle.revise`, `plan.revise`, acceptances, with event ids and bases |
+| `hardev bundle open B` | Validate and freeze the page, then write `bundle.open` and `bundle.accept` together. A lane has one active bundle. |
+| `hardev round bind B [--n N]` | Check the next plan at the lane HEAD, freeze it and bind the current round. Records `rplan.accept` and `rplan.start` together. |
+| `hardev round bind --none merge\|repair\|close-only [--for B] TEXT` | Declare an out-of-bundle round. Repair requires the bundle it relates to. |
+| `hardev round next` | Print the decision for the lane. `DECIDE B` requires a revision with a budget or a close before binding again. |
+| `hardev round prompt` | Print the bound plan or declared work for the executor's prompt. An unbound round exits 3. |
+| `hardev bundle check B` | Run the frozen predicate in the clean lane checkout, require one stdout reading line and bind it to the exact HEAD and accepted version. A matching reading records an automatic close. |
+| `hardev bundle close B [--next retry\|split:IDS\|drop]` | Close from the latest reading for this version and head. An unmet close needs a next decision. |
+| `hardev bundle revise B --basis TEXT [--rounds N]` | Record a changed goal or a new budget from the edited page. An explicit round budget starts counting at the revision. A revision can reopen a bundle. |
+| `hardev bundle park B --basis TEXT` | Park an open bundle between rounds before opening another. |
+| `hardev round attribute RID B --basis TEXT` | Record historical attribution. It has no effect on admission or the budget. |
 
-`--write` also writes the page to `r<n>.state.md`, `bundle.state.md` or `plan.state.md`, with a first line naming the
-last event it was computed to. `doctor.sh` recomputes every written page and reports `WARN state.stale` for one that
-no longer matches. The page is never edited; the plan layer's view is read from the local logs, which keep every
-event.
+The predicate must emit its reading on stdout. For a heavy predicate,
+configure `ROTATION_BUNDLE_CHECK_CMD` in the project adapter. The kernel
+calls it with the full lane HEAD and the predicate command as two arguments.
+The adapter runs the job through the project's runner entry point and
+returns the recorded reading on stdout.
 
-A bundle page's header and the plan page's table give the rounds run (distinct rounds an `rplan.start` bound) of the rounds planned. A bundle with no close whose last bound round has ended (`rotation.end`), and no `rplan.accept` since, is `stalled`: it is neither finished nor waiting for a round plan anyone wrote.
+## Write the round plan
 
-A bundle's lane (the `lane` column of the plan page, and where its pages are written, whichever lane runs `hardev state … --write`) is the lane whose events log holds its `bundle.open`, or, for a bundle accepted before acceptance needed one, its first `bundle.*` event; never the lane that runs the page. A frozen file whose sha256 no longer matches its acceptance is not printed; the page says it changed. A step's state is the one `step.sh list` shows; a step whose last try failed and is not final reads `started (last try failed)`.
+Put `r<N>.plan.md` beside the bundle page. Its header has `goal`, `expect`
+and `budget`. Each `## step <id>` has `intent`, `claim`, `accept` (with the
+command in backquotes), `expect` and `baseline`. Add class, files, call-site
+evidence and implementation guidance when needed. A supplied file reference
+must resolve at the lane HEAD. Run `hardev rplan check B N` before handing
+off the plan. In flight, update work using `step replan`, `step add` and
+`step drop`.
 
-A round that lands no commit closes when its bound round plan is complete ([gates.md](gates.md#trig-111--may-this-round-close)).
+## Recovery and returns
 
-## Tiers in this mode
+An active unbound round is `UNBOUND`. In enforce mode, executor registration
+and step admission exit 3 and TRIG-13 prevents self-close. Observe mode
+reports the same checks while keeping existing admission and close behavior.
+Bound rounds need a predicate reading from that round, at the current head
+and accepted version, before self-close.
 
-Execution never runs at the best tier: the designer, `reviewer-plan` and `debug` do. With `ROTATION_PLAN_MODE=bundles`
-the escalation ladder's `escalate` budget is 0 and `debug` reports a root cause without committing
-([steps.md](steps.md)). The `designer` agent type (`roles.tsv`, tier best) is on the manager's side of the round:
-registered with kernel role `manager`, it never holds the round's WAKE, STALE or close.
+A returned tag reopens the bundle's integration state. A replacement ready
+tag remains pending until the merging lane's manager runs
+`hardev lane accept NEW --replaces OLD --rid MERGING_ROUND` after saving the
+merging round's report and recording all nine passing checks. The receipt
+records the ready, return, merge, report and verification event IDs.
+`lane.merge.end` remains the outcome of the Git operation.
+
+`hardev state bundle B` lists versions, readings and historical
+attributions. For migration only, `bundle close B --next split
+--legacy-basis TEXT` can close an open legacy bundle from its recorded
+binding count. The close is marked `legacy-migration`; it does not
+manufacture a predicate reading.

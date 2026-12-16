@@ -181,14 +181,14 @@ def accepts(events, b, n):
             and str((e.get('rplan') or {}).get('n')) == str(n)]
 
 
-def cmd_rplan(args, events):
+def cmd_rplan(args, events, bundle_v2=False):
     if len(args) < 3 or not args[2].isdigit():
         die('usage: bundle.sh rplan accept|start|revise|check <bundle> <n> …')
     verb, b, n, rest = args[0], args[1], args[2], args[3:]
     plan = os.path.join(bundle_dir(b), f'r{n}.plan.md')
     if verb == 'check':
-        base = rest[1] if rest[:1] == ['--base'] and len(rest) > 1 else None
-        out = plan_check.check(open(plan, encoding='utf-8').read(), os.environ.get('ROTATION_REPO') or '.', base)
+        base = rest[1] if rest[:1] == ['--base'] and len(rest) > 1 else os.environ.get('ROTATION_HEAD') if bundle_v2 else None
+        out = plan_check.check(open(plan, encoding='utf-8').read(), os.environ.get('ROTATION_REPO') or '.', base, bundle_v2=bundle_v2)
         print('\n'.join(out) if out else f'PLAN-CHECK PASS {rel(plan)}')
         raise SystemExit(1 if out else 0)
     if verb in ('accept', 'start'):
@@ -302,10 +302,12 @@ def main(argv):
         dispatch(verb, rest, bundle_dir(rest[0]), current, os.environ["ROTATION_HEAD"], rel, record)
     elif v2 and verb == "bind":
         bind_v2(rest, events)
+    elif v2 and (verb in ("accept", "plan") or (verb == "rplan" and rest[:1] != ["check"])):
+        die("use hardev bundle open, hardev round bind, or hardev step for changes within a bundle round")
     elif verb in ('open', 'accept', 'revise', 'close'):
         cmd_bundle(verb, rest, events)
     elif verb == 'rplan':
-        cmd_rplan(rest, events)
+        cmd_rplan(rest, events, bundle_v2=v2)
     elif verb == 'plan' and rest[:1] == ['revise']:
         basis, text = take_basis(rest[1:])
         path = os.path.join(ROOT, 'plan.md')

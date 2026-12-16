@@ -48,6 +48,7 @@ def fields(verb, args, directory, current, head, rel):
         p.add_argument("--rounds", type=int)
     if verb == "close":
         p.add_argument("--next")
+        p.add_argument("--legacy-basis")
     op = p.parse_args(args)
     body = {"id": op.bundle}
     if verb == "check":
@@ -57,6 +58,10 @@ def fields(verb, args, directory, current, head, rel):
     if verb == "close":
         if op.next and not re.fullmatch(r"retry|drop|split(?::[a-z0-9._-]+(?:,[a-z0-9._-]+)*)?", op.next):
             raise ValueError("--next must be retry, split[:IDS], or drop")
+        if op.legacy_basis is not None:
+            if current.protocol != 1 or not op.legacy_basis.strip() or op.next != "split":
+                raise ValueError("--legacy-basis requires an unconverted bundle, a reason, and --next split")
+            return {**body, "next": op.next, "migrationBasis": op.legacy_basis, "head": head}
         return {**body, "next": op.next, "sha256": current.version, "head": head}
     if not op.basis.strip():
         raise ValueError("--basis must explain the decision")

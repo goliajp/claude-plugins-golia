@@ -57,6 +57,7 @@ Two files the project owns, written once by `init.sh` from the templates and nev
 | `ROTATION_GATE_WRAP` | no | `0` | Set to `1` to let `remote_run.sh` capture each gate job's stdout and stderr in a wrapper-owned log for [collect](#the-gate-collect-command). The output reaches the launcher when the job ends |
 | `ROTATION_GATE_ALSO` | no | — | git-ignored directories of the project the gate needs on the runner (relative, space-separated, e.g. `.dev/tools/fixtures`): copied from the main tree into the exported tree, for the gate command's `remote-sync --also` |
 | `ROTATION_PLAN_MODE` | no | — | `bundles`: the project runs as plan → bundle → round plan ([bundles.md](bundles.md)); the escalation ladder's `escalate` and `debug` budgets are 0 unless `ROTATION_LADDER_BUDGETS` says otherwise, and a `debug` suggestion is report-only ([steps.md](steps.md)) |
+| `ROTATION_BUNDLE_MODE` | no | — | With `ROTATION_PLAN_MODE=bundles`, `observe` reports v2 admission and TRIG-13 findings; `enforce` makes them blocking. An unset value keeps the legacy workflow. |
 | `ROTATION_STEP_CLASS` | no | `warn` | `step.sh add` without `--class`: `warn` records `class: null` with a warning; `require` refuses it |
 | `ROTATION_ARBITER_MODE` | no | `observe` | `observe`: the arbiter suggests and records (`arbiter.suggest`), an escalation names `wouldPermit`; `enforce`: an escalation also issues its permit; `off`: nothing |
 | `ROTATION_LADDER_BUDGETS` | no | — | `<action>=<n>[,…]`: that rung's budget for every class, over `ladder.tsv` |
@@ -171,3 +172,7 @@ Common to all four:
 `ROTATION_PROJECT_DIR`, `ROTATION_CONF`, `ROTATION_PROJECT_SH`, `ROTATION_STATE_DIR`, `ROTATION_ROTATIONS_LOG`, `ROTATION_EVENTS_LOG`, `ROTATION_HANDOFF_FILE` point the kernel at a fixture; `ROTATION_ALT_BIN` replaces the `alt` command (the self-test points it at an `alt` that is git underneath). `ROTATION_LANE` is not one of them: it selects a lane the project wired (`init.sh --lane`), and the lane's shims export it; see [lanes.md](lanes.md). They are for self-tests and for reading a real project's state **without writing to it** (set `ROTATION_EVENTS_LOG` to a throwaway copy before running anything against a live project from a side session). Unset in every real invocation.
 
 Next: [adoption.md](adoption.md).
+
+For a heavy bundle predicate, set `ROTATION_BUNDLE_CHECK_CMD` in
+`project.sh` to an adapter script taking the full head and the predicate
+command. It emits one reading line on stdout after the runner completes.

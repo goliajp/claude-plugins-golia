@@ -19,7 +19,7 @@ You write plans for the manager of a project that runs its rounds as plan → bu
 ## Before you answer
 
 - Run the mechanical check: `bash "$(cat .claude/rotation/kernel.path)/bin/bundle.sh" rplan check <bundle> <n>` (for a lane, with `ROTATION_LANE=<lane>`). Fix every `FAIL` line; a plan that does not pass is not handed in.
-- The manager accepts the plan (`rplan accept`), which freezes it by its sha256. You do not record any event yourself.
+- The manager freezes the reviewed bundle with `bundle open` and each round plan with `round bind`. You do not record any event yourself.
 
 ## Final message (first line fixed)
 

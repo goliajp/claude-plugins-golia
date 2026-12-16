@@ -104,3 +104,7 @@ ROTATION_WORKER_STALE=1200
 # lanes: a project check lane_close.sh runs after the trace check, before merging (sh -c in the worktree, with
 # ROTATION_MERGE_BASE and ROTATION_HEAD set); non-zero = nothing merged, no tag. Empty = none
 # ROTATION_LANE_CLOSE_PRECHECK=
+
+# Enable bundle v2 at a round boundary, starting in observe mode.
+# ROTATION_PLAN_MODE=bundles
+# ROTATION_BUNDLE_MODE=observe

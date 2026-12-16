@@ -79,9 +79,9 @@ echo 'bundle_open_self_test: mechanical plan check and single binding passed'
 
 printf 'ROTATION_BUNDLE_MODE=enforce\n' >> .claude/rotation/rotation.conf
 "$BIN/hardev" round prompt | grep -q '^## step tools$'
-ROTATION_AGENT_ID=exec-first "$BIN/hardev" agent start first rotation opus >/dev/null
+CLAUDE_CODE_SESSION_ID=first-manager ROTATION_AGENT_ID=exec-first "$BIN/hardev" agent start first rotation opus >/dev/null
 ROTATION_MANAGER_IDLE=1 "$BIN/hardev" agent end first rotation opus >/dev/null
-ROTATION_AGENT_ID=exec-second "$BIN/hardev" agent start second rotation opus >/dev/null
+CODEX_THREAD_ID=second-manager ROTATION_AGENT_ID=exec-second "$BIN/hardev" agent start second rotation opus >/dev/null
 "$BIN/hardev" step add parsed --class mech --plan .claude/bundles/main/fix-tools/r1.plan.md 'test the binding' >/dev/null
 
 "$BIN/hardev" bundle check fix-tools >/dev/null
@@ -137,3 +137,23 @@ rc=0
 [ "$rc" -eq 19 ]
 grep -q '^UNBOUND ' watch.log
 echo 'bundle_open_self_test: recovery, watchdog and trigger modes passed'
+
+: > .claude/rotation-state/rotation.current
+cat > .claude/rotation-state/events.jsonl <<'LEGACY'
+{"kind":"bundle.accept","bundle":{"id":"legacy","rounds":10,"sha256":"old-page"}}
+{"kind":"rplan.start","rotationId":"r-200-aaaa","rplan":{"bundle":"legacy","n":1}}
+{"kind":"rotation.end","rotationId":"r-200-aaaa"}
+LEGACY
+"$BIN/hardev" bundle close legacy --next split --legacy-basis 'Migration inventory' >/dev/null
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+rows = [json.loads(line) for line in Path(".claude/rotation-state/events.jsonl").read_text().splitlines()]
+last = rows[-1]
+assert last["kind"] == "bundle.close" and last["bundle"]["reading"] == "1 of 10 planned rounds bound"
+assert last["bundle"]["next"] == "split" and last["bundle"]["result"] == "unmet"
+assert last["bundle"]["source"] == "legacy-migration" and last["bundle"]["auto"] is False
+assert not any(row["kind"] == "bundle.reading" for row in rows)
+PYTHON
+echo 'bundle_open_self_test: migration records an unmet split without a predicate receipt'
