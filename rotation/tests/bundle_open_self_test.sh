@@ -82,6 +82,20 @@ printf 'ROTATION_BUNDLE_MODE=enforce\n' >> .claude/rotation/rotation.conf
 CLAUDE_CODE_SESSION_ID=first-manager ROTATION_AGENT_ID=exec-first "$BIN/hardev" agent start first rotation opus >/dev/null
 ROTATION_MANAGER_IDLE=1 "$BIN/hardev" agent end first rotation opus >/dev/null
 CODEX_THREAD_ID=second-manager ROTATION_AGENT_ID=exec-second "$BIN/hardev" agent start second rotation opus >/dev/null
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+rows = [json.loads(line) for line in Path(".claude/rotation-state/events.jsonl").read_text().splitlines()]
+pairs = [row for row in rows if row["kind"] in ("agent.start", "rotation.start")]
+assert [row["kind"] for row in pairs] == ["agent.start", "rotation.start"] * 2
+assert len({row["rotationId"] for row in pairs}) == 1
+assert [row["managerSession"] for row in pairs] == ["first-manager"] * 2 + ["codex:second-manager"] * 2
+PYTHON
+rc=0
+AUTORUN_EVENT_HEAD_MODE=full "$BIN/hardev" event add rotation.end trigger=self next=r-100-aaaa > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 3 ]
+grep -q '^TRIG-13 FAIL' refusal.log
 "$BIN/hardev" step add parsed --class mech --plan .claude/bundles/main/fix-tools/r1.plan.md 'test the binding' >/dev/null
 
 (cd / && "$BIN/hardev" --project "$scratch" bundle check fix-tools >/dev/null)

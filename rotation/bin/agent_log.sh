@@ -117,14 +117,18 @@ if [ "$ROLE" != manager ] && [ "$PHASE" = start ] && [ "${ROTATION_AGENT_ID:-}" 
   exit 2
 fi
 
-if [ "$PHASE/$ROLE" = start/rotation ] && [ "${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-}" = bundles/enforce ]; then
+bundle_activation=0
+if [ "$PHASE/$ROLE" = start/rotation ] && [[ ${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-} =~ ^bundles/(observe|enforce)$ ]]; then
+  bundle_activation=1
+fi
+if [ "$bundle_activation" -eq 1 ] && [ "$ROTATION_BUNDLE_MODE" = enforce ]; then
   bash "$SCRIPT_DIR/round.sh" prompt > /dev/null || exit "$?"
 fi
 
 # a rotation executor starting or ending moves the manager marker the
 # resume hook reads: present while a round is being managed
 if [ "$ROLE" = rotation ]; then
-  if [ "$PHASE" = start ]; then
+  if [ "$PHASE" = start ] && [ "$bundle_activation" -eq 0 ]; then
     mkdir -p "$(dirname "$MANAGER_ACTIVE_FILE")"
     # cold start (no row, no intent — the first round of a project or a lane): the round still needs an
     # id for its verdict (TRIG-9) and its events; mint one, or adopt ROTATION_ROTATION_ID when the caller
@@ -136,7 +140,7 @@ if [ "$ROLE" = rotation ]; then
       echo "agent_log: cold start — round id $cold_rid ($STATE_DIR/rotation.current)"
     fi
     printf 'rotation=%s executor=%s id=%s since=%s session=%s\n' "$(autorun_current_rotation_id 2>/dev/null || echo -)" "$NAME" "$ROTATION_AGENT_ID" "$(date -u +%FT%TZ)" "${session_id:-null}" > "$MANAGER_ACTIVE_FILE"
-  elif [ "${ROTATION_MANAGER_IDLE:-0}" = 1 ]; then
+  elif [ "$PHASE" = end ] && [ "${ROTATION_MANAGER_IDLE:-0}" = 1 ]; then
     rm -f "$MANAGER_ACTIVE_FILE"
   fi
 fi
@@ -158,15 +162,25 @@ PY
 if [ "$ROLE" = rotation ] && [ "$PHASE" = start ]; then
   # the session registering the executor: the only one whose SendMessage reaches it (null when not in a session)
   session_json=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "$session_id")
-  rc=0
-  autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" "managerSession=raw:$session_json" || rc=$?
-  if [ "$rc" -eq 5 ]; then exit 3; elif [ "$rc" -ne 0 ]; then exit "$rc"; fi
-  # a rotation executor starting is the round's active start: the wall the
-  # active measure counts from (lib.sh autorun_round_measures) begins here,
-  # not at the handover that opened the round
-  autorun_record_event rotation.start "mode=subagent" "rotationAgent=$NAME" \
-    "agent=raw:$(python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "id": sys.argv[2]}))' "$NAME" "$ROTATION_AGENT_ID")" \
-    "managerSession=raw:$session_json" || exit "$?"
+  if [ "$bundle_activation" -eq 1 ]; then
+    rc=0
+    rid=$(AUTORUN_BUNDLE_ACTIVATION=1 autorun_record_event agent.start \
+      "agent=raw:$agent_json" "managerSession=raw:$session_json") || rc=$?
+    if [ "$rc" -eq 3 ] || [ "$rc" -eq 5 ]; then exit 3; elif [ "$rc" -ne 0 ]; then exit "$rc"; fi
+    mkdir -p "$(dirname "$MANAGER_ACTIVE_FILE")"
+    printf 'rotation=%s executor=%s id=%s since=%s session=%s\n' "$rid" "$NAME" "$ROTATION_AGENT_ID" \
+      "$(date -u +%FT%TZ)" "${session_id:-null}" > "$MANAGER_ACTIVE_FILE"
+  else
+    rc=0
+    autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" "managerSession=raw:$session_json" || rc=$?
+    if [ "$rc" -eq 5 ]; then exit 3; elif [ "$rc" -ne 0 ]; then exit "$rc"; fi
+    # a rotation executor starting is the round's active start: the wall the
+    # active measure counts from (lib.sh autorun_round_measures) begins here,
+    # not at the handover that opened the round
+    autorun_record_event rotation.start "mode=subagent" "rotationAgent=$NAME" \
+      "agent=raw:$(python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "id": sys.argv[2]}))' "$NAME" "$ROTATION_AGENT_ID")" \
+      "managerSession=raw:$session_json" || exit "$?"
+  fi
 else
   autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" || exit "$?"
 fi

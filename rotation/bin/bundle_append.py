@@ -1,10 +1,19 @@
 """Validate v2 bundle writes while the lane's event log is locked."""
 
+import os
+import subprocess
 import sys
 
 from review_append import ancillary
 from round_context import state_for_log
 from step_lib import read_events
+
+
+def same_lane_head(record):
+    command = [os.environ["AUTORUN_EVENT_VCS"], "-C", os.environ["AUTORUN_EVENT_PROJECT"],
+               "rev-parse", "--verify", os.environ["AUTORUN_EVENT_REF"]]
+    resolved = subprocess.run(command, capture_output=True, text=True)
+    return resolved.returncode == 0 and resolved.stdout.strip() == record["head"]
 
 
 def refuse(reason):
@@ -66,7 +75,7 @@ def checked_bundle(record, path):
         body.update(result="unmet", reading=f"{len(current.bindings)} of {current.rounds} planned rounds bound",
                     auto=False, source="legacy-migration")
         return [record], 0
-    if body["sha256"] != current.version or body["head"] != record["head"]:
+    if body["sha256"] != current.version or body["head"] != record["head"] or not same_lane_head(record):
         return refuse("the accepted bundle version or lane head changed")
     if current.status == "met" and not current.returned and current_reading(events, current.id, current.version, record["head"]):
         return [], 0
@@ -92,3 +101,17 @@ def checked_bundle(record, path):
         return refuse("an unmet bundle needs --next retry, split, or drop")
     body.update(result=result, reading=reading["reading"], auto=False)
     return [record], 0
+
+
+def close_evidence(path, rid, head):
+    events = read_events(path)
+    state = state_for_log(path, events)
+    bound = state.bound.get(rid)
+    if rid in state.unbundled and not bound:
+        return True, "the round is declared out of bundle"
+    if not bound or len(bound) != 1:
+        return False, "bind one bundle or explicitly declare the round out of bundle"
+    bundle = state.bundles[next(iter(bound))]
+    if current_reading(events, bundle.id, bundle.version, head, rid) is None:
+        return False, f"run hardev bundle check {bundle.id} at the current head and version"
+    return True, f"{bundle.id} has a reading at the current head and version"

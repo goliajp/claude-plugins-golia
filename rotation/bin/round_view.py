@@ -6,30 +6,19 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 from round_context import state_for_log
-from step_lib import read_events
 
 
 def main(argv):
     verb, log, rid, project = argv
+    if verb == "close-check":
+        from bundle_append import close_evidence
+
+        ok, detail = close_evidence(log, rid, project)
+        print(detail)
+        return 0 if ok else 1
     state = state_for_log(log)
     if verb == "next":
         print(state.next_action(rid))
-        return 0
-    if verb == "close-check":
-        bound = state.bound.get(rid)
-        if rid in state.unbundled and not bound:
-            print("the round is declared out of bundle")
-            return 0
-        if not bound or len(bound) != 1:
-            print("bind one bundle or explicitly declare the round out of bundle")
-            return 1
-        from bundle_append import current_reading
-
-        bundle = state.bundles[next(iter(bound))]
-        if current_reading(read_events(log), bundle.id, bundle.version, project, rid) is None:
-            print(f"run hardev bundle check {bundle.id} at the current head and version")
-            return 1
-        print(f"{bundle.id} has a reading at the current head and version")
         return 0
     if rid and rid not in state.ends:
         bound = state.bound.get(rid)

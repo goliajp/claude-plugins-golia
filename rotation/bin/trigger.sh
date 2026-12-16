@@ -141,6 +141,9 @@ fi
 
 rotation_id=$(autorun_new_id)
 
+if [ "$TRIGGER" = self ] && [ "${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-}" = bundles/enforce ]; then
+  export AUTORUN_EVENT_HEAD_MODE=full
+fi
 # 0. the session that ends here, under the id it ran as, before the new id is written
 rotation_id=$(ROTATION_CAPTURE_CLOSE_NEXT=1 autorun_record_event rotation.end "trigger=$TRIGGER" "next=$rotation_id") || exit 2
 

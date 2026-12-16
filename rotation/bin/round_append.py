@@ -1,6 +1,7 @@
 """Apply manager round writes under the lane event log's append lock."""
 
 import os
+import re
 import secrets
 import sys
 from pathlib import Path
@@ -49,17 +50,18 @@ def checked_round(record, path):
             return refuse("the accepted bundle changed; run round next before retrying")
         intent = f"BIND {bundle.id} r{plan['n']}"
         valid = decision == intent or (bundle.returned and decision == f"{intent} (returned {bundle.returned})")
-        if not valid or plan["head"] != record["head"]:
+        from bundle_append import same_lane_head
+
+        if not valid or plan["head"] != record["head"] or not same_lane_head(record):
             return refuse("the binding plan or lane HEAD changed; run round next before retrying")
     else:
         body = record["round"]
         if body["kind"] == "repair" and body.get("for") not in state.bundles:
             return refuse("repair requires a recorded bundle from this lane")
-    if not active:
-        active = f"r-{record['ts']}-{secrets.token_hex(2)}"
-        marker = Path(os.environ["AUTORUN_EVENT_INITIAL"])
-        marker.write_text(active + "\n", encoding="utf-8")
-    record["rotationId"] = active
+    try:
+        record["rotationId"] = active or cold_round(record)
+    except ValueError as error:
+        return refuse(str(error))
     if record["kind"] == "rplan.start":
         return [ancillary(record, "rplan.accept", "rplan", record["rplan"]), record], 0
     return [record], 0
@@ -88,3 +90,29 @@ def admission_problem(record, path):
         if not any(root in plan_path.parents for root in allowed):
             return "step plan is outside this round's bound bundle"
     return None
+
+
+def cold_round(record):
+    rid = os.environ.get("ROTATION_ROTATION_ID") or f"r-{record['ts']}-{secrets.token_hex(2)}"
+    if not re.fullmatch(r"r-[0-9]+-[0-9a-f]{4}", rid):
+        raise ValueError("ROTATION_ROTATION_ID must be r-<epoch>-<4 hex>")
+    marker = Path(os.environ["AUTORUN_EVENT_INITIAL"])
+    marker.write_text(rid + "\n", encoding="utf-8")
+    return rid
+
+
+def executor_start(record, path):
+    active = current_round()
+    events = read_events(path)
+    if (record.get("rotationId") or "") != active or observed_round(events, active) != active:
+        return refuse("the current round changed before registration; run hardev recover")
+    try:
+        rid = active or cold_round(record)
+    except ValueError as error:
+        return refuse(str(error))
+    record["rotationId"] = rid
+    agent = record["agent"]
+    public = {"name": agent["name"], "id": agent["id"]}
+    start = ancillary(record, "rotation.start", "agent", public)
+    start.update(mode="subagent", rotationAgent=agent["name"], managerSession=record.get("managerSession"))
+    return [record, start], 0
