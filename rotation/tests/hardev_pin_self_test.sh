@@ -16,6 +16,7 @@ cp "$BIN/commands.tsv" "$BIN/vcs.sh" "$pinned/bin/"
   tail -n +2 "$BIN/hardev"
 } > "$pinned/bin/hardev"
 chmod +x "$pinned/bin/hardev"
+printf '%s\n' 'ROTATION_KERNEL_VERSION="9.8.7"' 'ROTATION_CONF_FORMAT="1"' > "$pinned/bin/lib.sh"
 printf 'pinned-only\trun\tprobe.sh\t-\tyes\tenv\tconf\t-\t\treturn argument boundaries\n' >> "$pinned/bin/commands.tsv"
 cat > "$pinned/bin/probe.sh" <<'PROBE'
 #!/usr/bin/env bash
@@ -60,10 +61,18 @@ git -C "$project" -c user.name=Fixture -c user.email=fixture@example.com -c comm
 git -C "$project" worktree add -q --detach "$scratch/external"
 verify "the main project's pin applies from an external worktree" "$pinned" "$(cd "$scratch/external" && "$BIN/hardev" self path)"
 
+verify "self version reports the distinct pinned version" 'hardev 9.8.7 (conf format 1)' \
+  "$("$BIN/hardev" --project ../project self version)"
+
 if [ -n "${HARDEV_TEST_LEGACY_KERNEL:-}" ]; then
   printf '%s\n' "$HARDEV_TEST_LEGACY_KERNEL" > "$project/.claude/rotation/kernel.path"
   expected=$("$HARDEV_TEST_LEGACY_KERNEL/bin/hardev" self version)
   verify "the unpatched release reports its own version" "$expected" "$("$BIN/hardev" --project ../project self version)"
+  verify "the real unpatched release is the selected kernel" "$HARDEV_TEST_LEGACY_KERNEL" \
+    "$("$BIN/hardev" --project ../project self path)"
+  legacy_dry=$(HARDEV_DRY_RUN=1 "$BIN/hardev" --project ../project doctor --lane biz)
+  case "$legacy_dry" in *"$HARDEV_TEST_LEGACY_KERNEL/bin/doctor.sh"*) ;;
+    *) printf 'FAIL unpatched release dry run: %s\n' "$legacy_dry"; exit 1 ;; esac
   printf '%s\n' "$pinned" > "$project/.claude/rotation/kernel.path"
   echo 'hardev_pin_self_test: real unpatched release passed'
 fi
