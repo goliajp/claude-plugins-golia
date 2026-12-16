@@ -38,11 +38,17 @@ def digest(argv, cwd):
     return hashlib.sha256(b"\0".join(map(os.fsencode, parts))).hexdigest()
 
 
-def permit_path(session, key):
-    if not (re.fullmatch(r"[A-Za-z0-9_-]+", session or "") and re.fullmatch(r"[a-f0-9]{64}", key or "")):
+def permit_directory(session):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", session or ""):
         return None
     base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    return base / "rotation-kernel" / "permits" / session / key
+    return base / "rotation-kernel" / "permits" / session
+
+
+def permit_path(session, key):
+    if re.fullmatch(r"[a-f0-9]{64}", key or "") and (directory := permit_directory(session)):
+        return directory / key
+    return None
 
 
 def read_permit(path):
@@ -121,12 +127,16 @@ def write_permit(path, tool_use):
         temp.replace(path)
 
 
-def retire(path, tool_use):
-    with (path.parent.parent / ".issue.lock").open() as guard:
+def retire(directory, tool_use):
+    if not directory.is_dir():
+        return
+    with (directory.parent / ".issue.lock").open() as guard:
         # an older completion must not unlink a newer receipt for the same command
         fcntl.flock(guard, fcntl.LOCK_EX)
-        if read_record(path).get("toolUseId") == tool_use:
-            path.unlink(missing_ok=True)
+        for path in directory.iterdir():
+            if re.fullmatch(r"[a-f0-9]{64}", path.name) and read_record(path).get("toolUseId") == tool_use:
+                path.unlink(missing_ok=True)
+                return
 
 
 def hook(payload):
@@ -135,22 +145,28 @@ def hook(payload):
     event = payload.get("hook_event_name")
     if event not in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
         return
+    session, tool_use = (payload.get(key) for key in ("session_id", "tool_use_id"))
+    if not isinstance(session, str):
+        return
+    valid_tool_use = isinstance(tool_use, str) and bool(tool_use) and "\0" not in tool_use
+    if event != "PreToolUse":
+        if valid_tool_use and (directory := permit_directory(session)):
+            retire(directory, tool_use)
+        return
     args = payload.get("tool_input")
     command = args.get("command") if isinstance(args, dict) else None
-    cwd, session, tool_use = (payload.get(key) for key in ("cwd", "session_id", "tool_use_id"))
-    if not all(isinstance(value, str) and value and "\0" not in value
-               for value in (command, cwd, session)) or not os.path.isabs(cwd):
+    cwd = payload.get("cwd")
+    if not (isinstance(command, str) and command and "\0" not in command):
+        return
+    if not (isinstance(cwd, str) and "\0" not in cwd and os.path.isabs(cwd)):
         return
     argv = literal_argv(command)
     if not argv or (path := permit_path(session, digest(argv[1:], cwd))) is None:
         return
-    if event == "PreToolUse" and "agent_id" in payload:
+    if "agent_id" in payload:
         path.unlink(missing_ok=True)
-    elif isinstance(tool_use, str) and tool_use and "\0" not in tool_use:
-        if event == "PreToolUse":
-            issue(path, tool_use)
-        else:
-            retire(path, tool_use)
+    elif valid_tool_use:
+        issue(path, tool_use)
 
 
 if __name__ == "__main__":

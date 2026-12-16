@@ -151,8 +151,9 @@ def receipt_lifecycle(f):
     assert f.row()["managerProof"]["toolUseId"] == "manager-newer"
     for event in ("PostToolUse", "PostToolUseFailure"):
         f.hook(control, use_id=event)
+        f.hook(control, event=event, use_id=event, session="other", cwd=f.root)
         assert f.receipt(control).is_file()
-        f.hook(control, event=event, use_id=event)
+        f.hook(control, event=event, use_id=event, cwd=f.root)
         assert not f.receipt(control).exists()
 
 

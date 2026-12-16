@@ -51,14 +51,14 @@ the identity supplied by their runtime.
 ## Bundle decisions before dispatch
 
 In enforce mode, run `hardev manager check` after registration. Claude
-managers issue each decision as one direct `hardev` Bash call. Pass the
+managers issue each decision as one direct foreground `hardev` Bash call. Pass the
 project and lane with `--project` and `--lane`, and put reasons with
 special characters in single quotes. A new manager replacing an active
 session uses `hardev manager start --takeover '<why you are taking over>'`.
 Claude's hooks retire the receipt when the Bash tool call completes, succeeds
 or fails. If the command never starts, its unused receipt expires after two
-minutes. When a native subagent requests the same direct command, its hook
-revokes the outstanding receipt. If that interrupts the manager's call, rerun
+minutes with a 2.7.4 or newer kernel pin. When a native subagent requests the
+same direct command, its hook revokes the outstanding receipt. If that interrupts the manager's call, rerun
 it after the subagent's call has finished. After a plugin update, use a new
 session so these hooks are loaded before enabling enforce.
 
