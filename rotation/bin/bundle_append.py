@@ -112,6 +112,8 @@ def checked_bundle(record, path):
                  "sha256": current.version}
         return [record, ancillary(record, "bundle.close", "bundle", close)], 0
     if current.status == "met" and met:
+        if body.get("next"):
+            return refuse(f"{current.id} is already met; use hardev bundle revise to reopen it")
         return [], 0
     if current.status != "open" and not current.returned:
         return refuse(f"{current.id} is {current.status}; revise before closing")
