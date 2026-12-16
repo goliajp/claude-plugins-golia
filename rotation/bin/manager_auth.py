@@ -10,7 +10,8 @@ from step_lib import read_events
 from transcript_lib import find_transcript
 
 TAKEOVER_REASON = "<why you are taking over>"
-REASON_WRAPPERS = {"'": "'", '"': '"', "<": ">"}
+REASON_WRAPPERS = {"'": "'", '"': '"', "<": ">", "[": "]", "(": ")", "{": "}",
+                   "「": "」", "‘": "’", "“": "”"}
 
 DECISIONS = {
     "bundle.open", "bundle.accept", "bundle.revise", "bundle.park", "bundle.close",
@@ -23,9 +24,9 @@ DECISIONS = {
 def valid_takeover(reason):
     if not isinstance(reason, str):
         return False
-    value = " ".join(reason.casefold().split())
+    value = " ".join(reason.casefold().split()).rstrip(".。").rstrip()
     while len(value) >= 2 and REASON_WRAPPERS.get(value[0]) == value[-1]:
-        value = value[1:-1].strip()
+        value = value[1:-1].strip().rstrip(".。").rstrip()
     return value not in ("", "reason", TAKEOVER_REASON[1:-1])
 
 

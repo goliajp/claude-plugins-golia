@@ -1,5 +1,5 @@
 {
-  "description": "rotation kernel hooks: the INV-1..5 gate at every turn end while a rotation intent is pending (Stop), kernel.path and the recovery page at session start (SessionStart), every Agent call recorded (and in enforce mode refused when it is not a rotation type at its tier's model and effort) while a round runs (PreToolUse), and the mechanical end-of-agent events for registered executors and workers with the model and effort the agent actually ran on (SubagentStop)",
+  "description": "rotation kernel hooks: check pending intents (Stop), maintain kernel.path and report recovery (SessionStart), gate Agent calls and issue or revoke Bash manager receipts (PreToolUse), retire matching Bash manager receipts (PostToolUse and PostToolUseFailure), and record registered agents' end events (SubagentStop)",
   "hooks": {
     "Stop": [
       {

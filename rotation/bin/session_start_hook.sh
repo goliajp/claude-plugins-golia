@@ -32,7 +32,7 @@ if [ -d "$PROJECT_ROTATION_DIR" ]; then
   case "$_kdir" in *[[:space:]]) _kdir="" ;; /*) ;; *) _kdir="" ;; esac
   _plugin_root=${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}
   _refresh=0
-  if [[ "$_kdir" =~ /plugins/cache/[^/]+/rotation/[0-9]+\.[0-9]+\.[0-9]+/*$ ]]; then
+  if [[ "$_kdir" =~ /plugins/cache/[^/]+/rotation/[^/]+/*$ ]]; then
     _pin_state=usable
     [ -x "$_kdir/bin/hardev" ] || _pin_state=missing
     if refresh_cache_pin "$_kdir" "$_plugin_root" "$_pin_state"; then _refresh=1; fi
