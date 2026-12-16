@@ -299,6 +299,8 @@ if kind == "step.ruling":
         "codex:" + os.environ["CODEX_THREAD_ID"] if os.environ.get("CODEX_THREAD_ID") else None
     )
     doc["managerAgent"] = os.environ.get("CLAUDE_CODE_AGENT_ID") or os.environ.get("CODEX_THREAD_ID")
+if "bundleProtocol" in doc and (kind != "bundle.open" or os.environ.get("ROTATION_BUNDLE_WRITER") != "1"):
+    fail("bundleProtocol is recorded by hardev bundle open")
 if kind in ('round.unbundled', 'round.attributed'):
     fail(f"{kind} is recorded by hardev round")
 if kind in ('rplan.accept', 'rplan.start', 'bundle.accept') and os.environ.get('ROTATION_BUNDLE_WRITER') != '1':

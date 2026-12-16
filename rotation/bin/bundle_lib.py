@@ -231,12 +231,30 @@ def cmd_rplan(args, events):
         die(f"unknown rplan verb '{verb}'")
 
 
+def open_v2(args):
+    from bundle_page import frozen_page
+
+    if len(args) != 1:
+        die("usage: hardev bundle open BUNDLE")
+    bundle = args[0]
+    try:
+        frozen = frozen_page(os.path.join(bundle_dir(bundle), "bundle.md"))
+    except (OSError, ValueError) as exc:
+        die(str(exc), 1)
+    payload = {**frozen, "id": bundle, "lane": LANE, "text": frozen["goal"], "file": rel(frozen["file"])}
+    del payload["goal"]
+    record("bundle.open", bundle="raw:" + json.dumps(payload, ensure_ascii=False), bundleProtocol="int:2")
+
+
 def main(argv):
     if not argv:
         die('usage: bundle.sh open|accept|revise|close <bundle> … | rplan … | plan revise … | account switch …')
     events = all_events()
     verb, rest = argv[0], argv[1:]
-    if verb in ('open', 'accept', 'revise', 'close'):
+    v2 = os.environ.get("ROTATION_PLAN_MODE") == "bundles" and os.environ.get("ROTATION_BUNDLE_MODE") in ("observe", "enforce")
+    if v2 and verb == "open":
+        open_v2(rest)
+    elif verb in ('open', 'accept', 'revise', 'close'):
         cmd_bundle(verb, rest, events)
     elif verb == 'rplan':
         cmd_rplan(rest, events)
