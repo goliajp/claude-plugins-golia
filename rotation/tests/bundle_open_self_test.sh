@@ -193,3 +193,32 @@ assert last["bundle"]["source"] == "legacy-migration" and last["bundle"]["auto"]
 assert not any(row["kind"] == "bundle.reading" for row in rows)
 PYTHON
 echo 'bundle_open_self_test: migration records an unmet split without a predicate receipt'
+
+# Exhaust the budget with a nonzero predicate that still emits an observation.
+: > .claude/rotation-state/events.jsonl
+: > .claude/rotation-state/rotation.current
+"$BIN/hardev" manager start >/dev/null
+cat > .claude/bundles/main/another/bundle.md <<'PAGE'
+# Another bundle
+goal: Recover a failed check
+kind: batch
+predicate: printf '%s\\n' 'still failing'; exit 1
+expect: passed
+baseline: failing
+rounds: 1
+PAGE
+cp .claude/bundles/main/fix-tools/r1.plan.md .claude/bundles/main/another/r1.plan.md
+"$BIN/hardev" bundle open another >/dev/null
+"$BIN/hardev" round bind another >/dev/null
+"$BIN/hardev" bundle check another >/dev/null
+grep -E '"kind":"bundle.reading".*"exit":1' .claude/rotation-state/events.jsonl
+AUTORUN_EVENT_HEAD_MODE=full "$BIN/hardev" event add rotation.end trigger=self next=r-300-aaaa >/dev/null
+printf 'r-300-aaaa\n' > .claude/rotation-state/rotation.current
+[ "$("$BIN/hardev" round next)" = 'DECIDE another' ]
+"$BIN/hardev" round bind --none merge --for another 'Land the queued integration' >/dev/null
+[ "$("$BIN/hardev" round next)" = 'UNBUNDLED merge' ]
+git commit -q --allow-empty -m 'Advance the integration head'
+"$BIN/hardev" bundle check another >/dev/null
+"$BIN/hardev" bundle close another --next drop >/dev/null
+grep -E '"kind":"bundle.close".*"result":"unmet"' .claude/rotation-state/events.jsonl
+echo 'bundle_open_self_test: decision allows a maintenance round and an unmet receipt at the new head'

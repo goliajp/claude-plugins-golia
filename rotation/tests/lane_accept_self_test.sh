@@ -35,6 +35,7 @@ put(state / "lanes/biz/events.jsonl", [
     dict(kind="bundle.accept", ts=91, bundle=dict(id="tools", rounds=1, sha256="v2")),
     dict(kind="rplan.start", ts=100, rotationId="r-100-aaaa", rplan=dict(bundle="tools", n=1)),
     dict(kind="lane.ready", ts=101, tag=old, ready=dict(rid="r-100-aaaa", head=ancestor)),
+    dict(kind="rotation.end", ts=102, rotationId="r-100-aaaa", trigger="self"),
     dict(kind="rplan.start", ts=103, rotationId="r-102-cccc", rplan=dict(bundle="tools", n=2)),
     dict(kind="bundle.close", ts=104, rotationId="r-102-cccc", head=head, bundle=dict(id="tools", result="met")),
     dict(kind="lane.ready", ts=105, tag=new, ready=dict(rid="r-102-cccc", head=head)),
@@ -46,7 +47,7 @@ put(state / "events.jsonl", [
     dict(kind="report.saved", ts=108, report=dict(rid=merger)),
 ])
 PYTHON
-[ "$("$BIN/hardev" --lane biz round next)" = 'BIND tools r3 (returned lane/biz/r-100-aaaa)' ]
+[ "$("$BIN/hardev" --lane biz round next)" = 'DECIDE tools' ]
 rc=0
 CODEX_THREAD_ID="$manager" "$BIN/hardev" lane accept "$new" --replaces "$old" --rid "$closed" > refusal.log 2>&1 || rc=$?
 [ "$rc" -eq 3 ]
