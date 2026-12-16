@@ -15,7 +15,7 @@ import time
 
 BIN = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(BIN))
-from manager_auth import DECISIONS
+from manager_auth import DECISIONS, TAKEOVER_REASON
 from manager_permit import digest
 
 CLAUDE = "fixture-claude"
@@ -102,6 +102,9 @@ def permits(f):
     check = ("manager", "check")
     f.hook(check)
     snapshot = f.log.read_bytes()
+    child = {**f.claude, "CLAUDE_CODE_AGENT_ID": "fixture-child"}
+    assert "carrying CLAUDE_CODE_AGENT_ID" in f.call(*check, rc=2, identity=child).stderr
+    assert f.receipt(check).is_file() and f.log.read_bytes() == snapshot
     with ThreadPoolExecutor(max_workers=10) as pool:
         results = list(pool.map(lambda _: f.call(*check, rc=None, identity=f.claude), range(20)))
     assert sorted(res.returncode for res in results) == [0] + [2] * 19, results
@@ -141,12 +144,19 @@ def cleanup_receipts(f):
     f.hook(argv)
     assert not ended.exists()
     assert f.receipt(argv).is_file() and len(list((root / "live").iterdir())) == 1
-    obstacle = root / "cannot-expire" / ("a" * 64)
-    obstacle.mkdir(parents=True)
+    for name in ("expired-first", "expired-second"):
+        (root / name).mkdir()
+    blocked, removable = [path for path in root.iterdir() if path.name.startswith("expired-")]
+    obstacle = blocked / ("a" * 64)
+    obstacle.mkdir()
     os.utime(obstacle, (old, old))
-    os.utime(obstacle.parent, (old, old))
+    stale_receipt = removable / ("b" * 64)
+    stale_receipt.write_text("{}")
+    for path in (blocked, stale_receipt, removable):
+        os.utime(path, (old, old))
     f.hook(("help",))
     assert f.receipt(("help",)).is_file() and obstacle.is_dir()
+    assert not removable.exists()
 
 
 def decisions(f):
@@ -206,7 +216,11 @@ def takeover(f):
     assert row["manager"]["threadKind"] == "root" and row["managerProof"]["kind"] == "codex-thread"
     f.hook(("manager", "verify", "1=pass"))
     old_manager = f.call("manager", "verify", "1=pass", rc=2, identity=f.claude)
-    assert f"since {row['at']}" in old_manager.stderr and "--takeover 'reason'" in old_manager.stderr
+    assert f"since {row['at']}" in old_manager.stderr and f"--takeover '{TAKEOVER_REASON}'" in old_manager.stderr
+    snapshot = f.log.read_bytes()
+    for reason in ("", "reason", TAKEOVER_REASON):
+        assert "needs a reason" in f.call("manager", "start", "--takeover", reason, rc=2, identity=f.claude).stderr
+    assert f.log.read_bytes() == snapshot
     ambiguous = {**f.claude, **f.codex}
     f.call("manager", "verify", "1=pass", rc=2, identity=ambiguous)
     f.call("manager", "verify", "1=pass", identity={**ambiguous, "ROTATION_AGENT_FAMILY": "codex"})

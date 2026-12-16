@@ -1,6 +1,5 @@
 """Issue and redeem Claude manager command receipts."""
 
-import errno
 import fcntl
 import hashlib
 import json
@@ -86,16 +85,15 @@ def expire(directory, cutoff):
 def expire_sessions(root, current):
     cutoff = time.time() - TTL
     for directory in root.iterdir():
-        if directory.is_symlink() or not directory.is_dir() or not re.fullmatch(r"[A-Za-z0-9_-]+", directory.name):
-            continue
-        if directory == current or directory.stat().st_mtime < cutoff:
-            expire(directory, cutoff)
-            if directory != current:
-                try:
+        try:
+            if directory.is_symlink() or not directory.is_dir() or not re.fullmatch(r"[A-Za-z0-9_-]+", directory.name):
+                continue
+            if directory == current or directory.stat().st_mtime < cutoff:
+                expire(directory, cutoff)
+                if directory != current:
                     directory.rmdir()
-                except OSError as error:
-                    if error.errno != errno.ENOTEMPTY:
-                        raise
+        except OSError:
+            continue
 
 
 def issue(path, tool_use):
@@ -105,10 +103,7 @@ def issue(path, tool_use):
         fcntl.flock(guard, fcntl.LOCK_EX)
         path.parent.mkdir(mode=0o700, exist_ok=True)
         write_permit(path, tool_use)
-        try:
-            expire_sessions(root, path.parent)
-        except OSError:
-            pass
+        expire_sessions(root, path.parent)
 
 
 def write_permit(path, tool_use):

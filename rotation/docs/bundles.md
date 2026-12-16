@@ -69,7 +69,7 @@ off the plan. In flight, update work using `step replan`, `step add` and
 Enforce mode requires the manager to register with `hardev manager start`
 and check with `hardev manager check`. In Claude Code, issue each decision
 as one direct `hardev` tool call. In Codex, use the registered manager
-thread. Use `hardev manager start --takeover 'reason'` to replace an active
+thread. Use `hardev manager start --takeover '<why you are taking over>'` to replace an active
 manager. Observe records and reports missing proof while retaining its
 ordinary checks. These checks guard against workflow mistakes within a
 shared account.
