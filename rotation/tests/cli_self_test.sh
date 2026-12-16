@@ -211,7 +211,7 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "91"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "92"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
 ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge laneaccept lanereturn "

@@ -44,6 +44,14 @@ derives the kernel role from the type.
 
 ## Bundle decisions before dispatch
 
+In enforce mode, run `hardev manager check` after registration. Claude
+managers issue each decision as one direct `hardev` Bash call. Pass the
+project and lane with `--project` and `--lane`, and put reasons with
+special characters in single quotes. A new manager replacing an active
+session uses `hardev manager start --takeover 'reason'`. If a Claude
+manager cannot obtain a receipt, reload the current plugin in a new
+session and check again.
+
 Follow the last line of `hardev recover` after handling any remote
 collection, live executor, dirty tree, or foreign commits. Run
 `hardev round next` to see the lane's bundle decision.
