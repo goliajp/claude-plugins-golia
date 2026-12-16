@@ -69,8 +69,9 @@ def ruled_records(record, events, ledger, state):
     session = record.get("managerSession")
     if state.status != "manager-hold":
         return reject(record, state, "the step is not waiting for a manager ruling")
-    if not session or session != manager_session(events) or (
-        os.environ.get("CLAUDE_CODE_SESSION_ID") and record.get("managerAgent")
+    if not record.get("managerStart") and (
+        not session or session != manager_session(events)
+        or (os.environ.get("CLAUDE_CODE_SESSION_ID") and record.get("managerAgent"))
     ):
         return reject(record, state, "a ruling requires the current manager session")
     if not isinstance(body.get("reason"), str) or not body["reason"].strip():

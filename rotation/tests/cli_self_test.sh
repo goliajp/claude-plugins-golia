@@ -52,6 +52,7 @@ agent start w worker opus task|$BIN/agent_log.sh start w worker opus task
 agent end w worker opus|$BIN/agent_log.sh end w worker opus
 manager procedure executor|$BIN/manager_log.sh procedure executor
 manager start|$BIN/manager_log.sh start
+manager check|$BIN/manager_log.sh check
 manager spawn a1 exec|$BIN/manager_log.sh spawn a1 exec
 manager resume a1 quota|$BIN/manager_log.sh resume a1 quota
 manager verify 1=pass 2=fail|$BIN/manager_log.sh verify 1=pass 2=fail
@@ -118,7 +119,7 @@ plan revise --basis w t|$BIN/bundle.sh plan revise --basis w t
 account switch to 3|$BIN/bundle.sh account switch to 3
 arbiter --step s1|$BIN/arbiter.sh --step s1
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "91"
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "92"
 
 ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
 ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'

@@ -91,6 +91,10 @@ def new_id(tool_use_id):
 
 def manager_session(events):
     """the session the lane's manager runs in: the last manager.start / manager.spawn, unless a manager.stop followed"""
+    if os.environ.get("ROTATION_BUNDLE_MODE") == "enforce":
+        from manager_auth import current_manager
+
+        return current_manager(events).get("managerSession")
     session = None
     for e in events:
         k = e.get("kind")

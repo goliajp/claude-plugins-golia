@@ -47,6 +47,8 @@ An agent's transcript is `<config>/projects/<project>/<session>/subagents/agent-
 
 ## watchdog.sh — the exit code is the notification
 
+In bundle mode, `MANAGER-CHANGED` (20) means the lane has a different registered manager. Re-arm the watchdog from that session.
+
 `bash .claude/rotation/watchdog.sh [--interval 60] [--stale 1800] [--wake 300] [--dirty 600] [--once]`, started by the manager with `run_in_background`. Checks every `--interval` seconds; on the first hit prints one line and exits. It changes nothing. Checked in this order:
 
 | first word | exit | condition |

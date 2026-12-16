@@ -31,13 +31,17 @@ for arg in args:
             fail(f"{key}: not valid JSON")
     node = doc
     parts = key.split('.')
-    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound', 'reviewBasis', 'splitCarry') or not all(parts):
+    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound', 'reviewBasis', 'splitCarry', 'managerProof', 'managerProofProblem', 'managerStart', '_managerInitial') or not all(parts):
         fail(f"key '{key}' is reserved or empty")
     for p in parts[:-1]:
         node = node.setdefault(p, {})
         if not isinstance(node, dict):
             fail(f"key '{key}' nests under a value")
     node[parts[-1]] = v
+if isinstance(doc.get("bundle"), dict) and "auto" in doc["bundle"]:
+    fail("bundle.auto is assigned by the kernel")
+if isinstance(doc.get("manager"), dict) and {"replaces", "threadKind", "warning"} & doc["manager"].keys():
+    fail("manager.replaces, manager.threadKind and manager.warning are assigned by the kernel")
 remote = doc.get('remote') if isinstance(doc.get('remote'), dict) else {}
 for key in ('agent', 'note'):
     if key in doc and not isinstance(doc[key], dict):
@@ -224,9 +228,9 @@ if kind in ("review.result", "design.review"):
 if kind == "step.ruling":
     if "managerSession" in doc or "managerAgent" in doc:
         fail("manager identity is taken from the calling session")
-    doc["managerSession"] = os.environ.get("CLAUDE_CODE_SESSION_ID") or (
-        "codex:" + os.environ["CODEX_THREAD_ID"] if os.environ.get("CODEX_THREAD_ID") else None
-    )
+    from manager_auth import caller_session
+
+    doc["managerSession"] = caller_session()
     doc["managerAgent"] = os.environ.get("CLAUDE_CODE_AGENT_ID") or os.environ.get("CODEX_THREAD_ID")
 if "bundleProtocol" in doc and (kind not in ("bundle.open", "bundle.reading", "bundle.close", "bundle.revise", "bundle.park", "rplan.start") or os.environ.get("ROTATION_BUNDLE_WRITER") != "1"):
     fail("bundleProtocol is recorded by hardev bundle or round")

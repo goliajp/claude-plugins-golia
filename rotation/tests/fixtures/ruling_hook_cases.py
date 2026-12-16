@@ -9,10 +9,12 @@ import sys
 bin_dir = Path(sys.argv[1]).resolve()
 rules = json.loads((bin_dir.parent / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
 hooks = [hook for rule in rules if rule["matcher"] == "Bash" for hook in rule["hooks"]]
-assert len(hooks) == 1 and "if" not in hooks[0] and hooks[0]["timeout"] == 10
-invocation = hooks[0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(bin_dir.parent))
+assert len(hooks) == 2
+assert all("if" not in hook and hook["timeout"] == 10 for hook in hooks)
+[ruling_hook] = [hook for hook in hooks if "/ruling_hook.sh" in hook["command"]]
+invocation = ruling_hook["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(bin_dir.parent))
 ruling = "hardev step rule s1 abandon --reason x"
-refused = (
+former_bundle_denials = (
     "hardev bundle revise b --basis more --rounds 9",
     'V=revise; hardev bundle "$V" b --rounds 9',
     "hardev --project . manager verify --rid r-100-aaaa 1=pass",
@@ -21,6 +23,8 @@ refused = (
     "hardev --project . round bind --none close-only reason",
     "bash bin/bundle.sh revise b --basis more --rounds 9",
     "hardev lane accept lane/biz/r-100-ffff --replaces lane/biz/r-99-aaaa --rid r-101-eeee",
+)
+refused = (
     ruling,
     "hardev step [r]ule s1 abandon --reason x",
     "bash step.sh ru[l]e s1 abandon --reason x",
@@ -122,7 +126,7 @@ indirect_limits = (
     'set -- rule s1 abandon --reason x; hardev step "$@"',
     'read -r R; hardev step "$R" s1 abandon --reason x',
 )
-for command, denied in [(c, True) for c in refused] + [(c, False) for c in (*allowed, *indirect_limits)]:
+for command, denied in [(c, True) for c in refused] + [(c, False) for c in (*allowed, *indirect_limits, *former_bundle_denials)]:
     for agent in ("child", None):
         payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
                    "tool_input": {"command": command}, "session_id": "s1"}

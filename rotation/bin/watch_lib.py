@@ -6,6 +6,7 @@ import subprocess
 import time
 
 import kinds_lib
+from manager_auth import current_manager
 
 
 def launcher_state(pid):
@@ -104,3 +105,13 @@ def worker_remote(o, now, bound):
     """a remote job a worker started and the executor recorded for it (remote.by=<worker>, remote.launcher=<the
     executor's waiting script>): the round's running job while that script is alive, for at most `bound` seconds"""
     return bool(o.get('by')) and o.get('local') == 'alive' and now - (o.get('startedTs') or 0) < bound
+
+
+def manager_change(events, session):
+    if os.environ.get("ROTATION_BUNDLE_MODE") not in ("observe", "enforce") or not session:
+        return None
+    current = current_manager(events)
+    if current.get("managerSession") not in (None, session):
+        return (f"MANAGER-CHANGED session={current['managerSession']} at {current.get('at')} "
+                "· restart the watchdog from the current manager")
+    return None

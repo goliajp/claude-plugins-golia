@@ -36,9 +36,9 @@
 # exit: 0 recorded · 2 usage (including an executor's start without ROTATION_AGENT_ID, or any start whose id is its name)
 
 set -u
-session_id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:+codex:$CODEX_THREAD_ID}}
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
+session_id=$(PYTHONPATH="$SCRIPT_DIR" python3 -B -c 'from manager_auth import caller_session; print(caller_session() or "")')
 
 # `end <name>` alone ends the agent that name was started as: role and model come from its last agent.start
 # (an executor that dropped the two arguments, and the error with them, left fifteen ended agents registered as

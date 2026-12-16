@@ -14,7 +14,7 @@ data=$(PYTHONPATH="$SCRIPT_DIR" python3 -B - "$3" "$5" <<'PY'
 import json
 import sys
 
-from session_identity import caller_session
+from manager_auth import caller_session
 
 print(json.dumps(dict(replaces=sys.argv[1], rid=sys.argv[2], managerSession=caller_session())))
 PY

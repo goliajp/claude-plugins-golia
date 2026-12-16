@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from bundle_manager import record_manager
+from manager_auth import legacy_record_manager
 from review_append import ancillary
 from round_context import state_for_log
 from step_lib import read_events
@@ -49,7 +49,8 @@ def checked_bundle(record, path):
 
     verb = record["kind"]
     events = read_events(path)
-    if verb != "bundle.reading" and (problem := record_manager(record, events)):
+    if (verb != "bundle.reading" and not record.get("managerStart")
+            and (problem := legacy_record_manager(record, events))):
         return refuse(problem)
     if verb == "bundle.open":
         return open_bundle(record, path)

@@ -1,0 +1,229 @@
+"""Run the manager identity matrix in an isolated project with real kernel entry points."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+BIN = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(BIN))
+from manager_auth import DECISIONS
+from manager_permit import digest
+
+CLAUDE = "fixture-claude"
+CODEX = "674f7aac-31f1-4871-a037-6009c4567237"
+CHILD = "fd86c87b-a0aa-49eb-be09-33f3d6afe66b"
+OTHER = "6b762570-b29e-46a1-96e7-821e686a221c"
+
+
+class Fixture:
+    def __init__(self, root):
+        self.root = root
+        self.repo = root / "project with space"
+        self.repo.mkdir()
+        self.state = root / "receipt state"
+        self.codex_home = root / "codex"
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith((
+            "HARDEV_", "AUTORUN_", "ROTATION_", "CLAUDE_CODE_", "CODEX_", "GIT_",
+        ))}
+        self.env.update(PATH=f"{BIN}:{self.env['PATH']}", HOME=str(root),
+                        XDG_STATE_HOME=str(self.state), CODEX_HOME=str(self.codex_home),
+                        GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.com",
+                        GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.com")
+        self.run("git", "init", "-q")
+        self.run("git", "commit", "-q", "--allow-empty", "-m", "fixture")
+        self.run("hardev", "init")
+        self.log = self.repo / ".claude/rotation-state/events.jsonl"
+        self.conf = self.repo / ".claude/rotation/rotation.conf"
+        self.base_conf = self.conf.read_text()
+        self.claude = dict(CLAUDE_CODE_SESSION_ID=CLAUDE)
+        self.codex = dict(CODEX_THREAD_ID=CODEX)
+
+    def run(self, *command, rc=0, identity=None, cwd=None, input=None):
+        result = subprocess.run(command, text=True, input=input, capture_output=True,
+                                cwd=cwd or self.repo, env={**self.env, **(identity or {})}, timeout=20)
+        if rc is not None:
+            assert result.returncode == rc, (command, rc, result)
+        return result
+
+    def call(self, *args, **kwargs):
+        return self.run("hardev", *args, **kwargs)
+
+    def hook(self, args, *, raw=None, cwd=None, session=CLAUDE, subagent=False, use_id="tool-test"):
+        invocation = raw if raw is not None else shlex.join(("hardev", *args))
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                   "tool_input": {"command": invocation}, "session_id": session,
+                   "cwd": str(cwd or self.repo), "tool_use_id": use_id}
+        if subagent:
+            payload["agent_id"] = "fixture-child"
+        result = self.run(BIN / "manager_permit_hook.sh", input=json.dumps(payload))
+        assert result.stdout == result.stderr == "", result
+
+    def row(self):
+        return json.loads(self.log.read_text().splitlines()[-1])
+
+    def mode(self, mode):
+        settings = f"ROTATION_PLAN_MODE=bundles\nROTATION_BUNDLE_MODE={mode}\n" if mode else ""
+        self.conf.write_text(self.base_conf + "\n" + settings)
+
+    def receipt(self, args):
+        return (self.state / "rotation-kernel" / "permits" / CLAUDE
+                / digest(args, self.repo))
+
+    def rollout(self, identity, **details):
+        directory = self.codex_home / "sessions/2026/12/16"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"rollout-2026-12-16T00-00-00-{identity}.jsonl").write_text(json.dumps(
+            {"type": "session_meta", "payload": {"id": identity, **details}}) + "\n")
+
+
+def permits(f):
+    opts = ("manager", "start")
+    f.mode("enforce")
+    f.hook(opts, subagent=True)
+    before = f.log.read_bytes() if f.log.exists() else b""
+    assert "no permit" in f.call(*opts, rc=2, identity=f.claude).stderr
+    assert f.log.read_bytes() == before
+    f.hook(opts, use_id="tool-T1-top")
+    receipt = f.receipt(opts)
+    assert receipt.stat().st_mode & 0o777 == 0o600
+    assert receipt.parent.stat().st_mode & 0o777 == 0o700
+    f.call(*opts, identity=f.claude)
+    assert f.row()["managerProof"] == {"kind": "claude-permit", "toolUseId": "tool-T1-top"}
+    assert f.row()["managerStart"] == f.row()["id"]
+    check = ("manager", "check")
+    f.hook(check)
+    snapshot = f.log.read_bytes()
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(lambda _: f.call(*check, rc=None, identity=f.claude), range(20)))
+    assert sorted(res.returncode for res in results) == [0] + [2] * 19, results
+    assert next(res.stdout for res in results if res.returncode == 0) == f"MANAGER OK claude {CLAUDE}\n"
+    assert f.log.read_bytes() == snapshot
+    f.hook(check)
+    expired = f.receipt(check)
+    stale = json.loads(expired.read_text())
+    expired.write_text(json.dumps(dict(stale, at=stale["at"] - 601)))
+    f.call(*check, rc=2, identity=f.claude)
+    f.hook(check)
+    f.call(*check, rc=2, identity={"CLAUDE_CODE_SESSION_ID": "other"})
+    f.call(*check, rc=2, cwd=f.root, identity={**f.claude, "ROTATION_PROJECT_DIR": str(f.repo)})
+    for raw in ("hardev manager $V", "hardev manager check; true", "eval 'hardev manager check'",
+                "git commit -m 'fix: bundle close keeps the reading'", "cargo test bundle close",
+                "echo 'hardev bundle open b'", 'hardev manager stop "$HOME"', "bash x.sh",
+                "make manager-check", "python3 -c 'import subprocess'"):
+        f.hook((), raw=raw)
+    stop = ("manager", "stop", "$literal\n理由")
+    assert not f.receipt(stop).exists()
+    f.hook(stop)
+    assert f.receipt(stop).is_file()
+    f.call("manager", "stop", "$different", rc=2, identity=f.claude)
+    assert f.log.read_bytes() == snapshot
+
+
+def decisions(f):
+    desired = {
+        "bundle.open", "bundle.accept", "bundle.revise", "bundle.park", "bundle.close",
+        "rplan.accept", "rplan.start", "rplan.revise", "plan.revise", "round.unbundled", "round.attributed",
+        "step.ruling", "lane.accepted", "manager.start", "manager.verify", "manager.spawn", "manager.resume",
+        "manager.stop",
+    }
+    assert DECISIONS == desired
+    snapshot = f.log.read_bytes()
+    for kind in sorted(desired):
+        out = f.run("python3", "-B", BIN / "event_json.py", "kind=" + kind, rc=2,
+                    identity={**f.claude, "AUTORUN_APPEND_TO": str(f.log)})
+        assert "hardev command directly" in out.stderr, (kind, out)
+    f.run("bash", BIN / "manager_log.sh", "stop", rc=2, identity=f.claude)
+    f.call("event", "add", "manager.stop", f"managerSession={CLAUDE}", rc=2, identity=f.claude)
+    f.call("event", "add", "manager.stop", f"managerSession={CLAUDE}", "managerProof=raw:{}", rc=2)
+    assert f.log.read_bytes() == snapshot
+    page = f.repo / ".claude/bundles/main/fixture/bundle.md"
+    page.parent.mkdir(parents=True)
+    page.write_text("goal: Fixture\nkind: goal\npredicate: echo done\nexpect: done\nbaseline: pending\nrounds: 1\n")
+    open_args = ("bundle", "open", "fixture")
+    f.call(*open_args, rc=2, identity=f.claude)
+    f.hook(open_args)
+    f.call(*open_args, identity=f.claude)
+    rows = [json.loads(line) for line in f.log.read_text().splitlines()]
+    assert [row["kind"] for row in rows[-2:]] == ["bundle.open", "bundle.accept"]
+    assert rows[-2]["managerProof"] == rows[-1]["managerProof"]
+    plan = page.with_name("r1.plan.md")
+    bind = ("round", "bind", "fixture")
+    plan.write_text("# Not a round plan\n")
+    f.hook(bind)
+    f.call(*bind, rc=1, identity=f.claude)
+    assert f.receipt(bind).is_file()
+    plan.write_text("# Round 1\n- goal: Fixture\n- expect: done\n- budget: 1 round\n"
+                    "## step tool\n- intent: Check\n- claim: test/\n- accept: `echo done`\n"
+                    "- expect: done\n- baseline: pending\n")
+    f.call(*bind, identity=f.claude)
+    assert f.row()["kind"] == "rplan.start" and f.row()["managerProof"]["kind"] == "claude-permit"
+    f.call("bundle", "check", "fixture", identity={"CODEX_THREAD_ID": CHILD})
+    auto = f.row()
+    assert auto["kind"] == "bundle.close" and auto["bundle"]["auto"] is True and "managerProof" not in auto
+
+
+def takeover(f):
+    f.rollout(CODEX, source="exec")
+    f.rollout(CHILD, source={"subagent": {"thread_spawn": {"parent_thread_id": CODEX}}})
+    assert "takeover" in f.call("manager", "start", rc=2, identity=f.codex).stderr
+    assert "child thread" in f.call("manager", "start", "--takeover", "replacement",
+                                   rc=2, identity={"CODEX_THREAD_ID": CHILD}).stderr
+    before = f.row()["managerStart"] if "managerStart" in f.row() else json.loads(
+        f.log.read_text().splitlines()[0])["id"]
+    f.call("manager", "start", "--takeover", "quota", identity=f.codex)
+    row = f.row()
+    assert row["manager"]["replaces"] == before and row["manager"]["reason"] == "quota"
+    assert row["manager"]["threadKind"] == "root" and row["managerProof"]["kind"] == "codex-thread"
+    f.hook(("manager", "verify", "1=pass"))
+    f.call("manager", "verify", "1=pass", rc=2, identity=f.claude)
+    ambiguous = {**f.claude, **f.codex}
+    f.call("manager", "verify", "1=pass", rc=2, identity=ambiguous)
+    f.call("manager", "verify", "1=pass", identity={**ambiguous, "ROTATION_AGENT_FAMILY": "codex"})
+    f.call("agent", "start", "reserved", "research", "opus",
+           identity={"ROTATION_AGENT_ID": OTHER, **f.codex})
+    f.call("manager", "start", "--takeover", "reserved", rc=2, identity={"CODEX_THREAD_ID": OTHER})
+    f.call("manager", "spawn", "rotation-agent", identity=f.codex)
+    f.call("manager", "check", identity=f.codex)
+    restore = ("manager", "start", "--takeover", "resume")
+    f.hook(restore)
+    f.call(*restore, identity=f.claude)
+    assert f.row()["manager"]["replaces"] == row["id"]
+    f.call("manager", "check", rc=2, identity=f.codex)
+
+
+def compatibility(f):
+    check = ("manager", "check")
+    pin = f.root / "pinned kernel"
+    shutil.copytree(BIN.parent, pin)
+    (f.repo / ".claude/rotation/kernel.path").write_text(str(pin) + "\n")
+    link = f.root / "linked project"
+    link.symlink_to(f.repo, target_is_directory=True)
+    f.hook(check, cwd=link)
+    assert f.call(*check, cwd=link, identity=f.claude).stdout == f"MANAGER OK claude {CLAUDE}\n"
+    out = f.call("watch", "--once", rc=20, identity=f.codex)
+    assert f"MANAGER-CHANGED session={CLAUDE}" in out.stdout
+    f.mode("observe")
+    out = f.call("manager", "verify", "1=pass", identity=f.claude)
+    assert "MANAGER OBSERVE" in out.stderr and f.row()["managerProof"] is None
+    f.mode("")
+    f.run("bash", BIN / "manager_log.sh", "stop", identity=f.claude)
+    assert not ({"managerProof", "managerStart", "managerProofProblem"} & f.row().keys())
+    f.mode("enforce")
+    unknown = {"CODEX_THREAD_ID": "missing-rollout"}
+    out = f.call("manager", "start", "--takeover", "upgrade", identity=unknown)
+    assert "thread kind is unknown" in out.stderr
+    assert f.row()["manager"]["threadKind"] == "unknown" and f.row()["manager"]["warning"]
+
+
+with tempfile.TemporaryDirectory(prefix="hardev-manager-", dir="/tmp") as temp:
+    fixture = Fixture(Path(temp))
+    for group in (permits, decisions, takeover, compatibility):
+        group(fixture)
+        print(f"manager identity: {group.__name__} passed")

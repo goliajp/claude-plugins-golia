@@ -10,6 +10,7 @@ git commit -q --allow-empty -m fixture
 printf '.claude/\n*.log\n' >> .git/info/exclude
 bash "$BIN/init.sh" >/dev/null
 printf '\nROTATION_PLAN_MODE=bundles\nROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
+unset CLAUDE_CODE_SESSION_ID ROTATION_AGENT_FAMILY
 export CODEX_THREAD_ID=bundle-manager
 "$BIN/hardev" manager start >/dev/null
 mkdir -p .claude/bundles/main/{fix-tools,another}
@@ -82,6 +83,7 @@ PYTHON
 echo 'bundle_open_self_test: mechanical plan check and single binding passed'
 
 printf 'ROTATION_BUNDLE_MODE=enforce\n' >> .claude/rotation/rotation.conf
+"$BIN/hardev" manager start >/dev/null
 "$BIN/hardev" round prompt | grep -q '^## step tools$'
 CLAUDE_CODE_SESSION_ID=first-manager ROTATION_AGENT_ID=exec-first "$BIN/hardev" agent start first rotation opus >/dev/null
 ROTATION_MANAGER_IDLE=1 "$BIN/hardev" agent end first rotation opus >/dev/null

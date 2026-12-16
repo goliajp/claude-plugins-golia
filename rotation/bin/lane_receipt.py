@@ -75,6 +75,8 @@ def acceptance_problem(record, own):
         return "the replacement merge commit is absent from the verified merging head"
     def manager_verified(event):
         session = event.get("managerSession")
+        if environ.get("ROTATION_BUNDLE_MODE") == "enforce" and not event.get("managerProof"):
+            return False
         return session and session == manager_session(own[:own.index(event)])
 
     verify = latest(own[own.index(done) + 1:], "manager.verify",

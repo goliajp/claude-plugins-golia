@@ -31,16 +31,16 @@ derives the kernel role from the type.
 
 ## After a restart (first thing)
 
-1. `bash .claude/rotation/manager_log.sh start`
+1. `hardev manager start`
 2. `bash .claude/rotation/doctor.sh` — `DOCTOR PASS` or no round; FAIL lines verbatim to the operator
 3. `bash .claude/rotation/recover.sh` — act on the **last line**, never on memory:
-   - `RESUME <id>` — only when *this* session (or its `--resume`) spawned the executor: `SendMessage <id>` "Session restarted; run recover.sh, continue your round, report as before" → `manager_log.sh resume <id> restart <name>`. No answer → `ROTATION_AGENT_STATUS=abandoned agent_log.sh end <name> rotation <model>`, run `recover.sh` again
+   - `RESUME <id>` — only when *this* session (or its `--resume`) spawned the executor: `SendMessage <id>` "Session restarted; run recover.sh, continue your round, report as before" → `hardev manager resume <id> restart <name>`. No answer → `ROTATION_AGENT_STATUS=abandoned agent_log.sh end <name> rotation <model>`, run `recover.sh` again
    - `CLEAN main tree first` — the dirty files go into the next executor's `leftover:`; you do not touch them
    - `RESPAWN executor leftover=…` — a new executor with the page's leftovers; first `agent_log.sh end … abandoned` any executor it lists (else `MULTI-EXECUTOR`); run every `collect:` line the page offers before starting. A job marked `end unknown, collectable` keeps its process on the runner through every close until it is collected; one whose result will not be collected (the runner is gone, the gate is run again) is given up with `bash .claude/rotation/event.sh remote.abandon remote.log=<log> remote.reason=<why>`, and the next close ends it
    - `IDLE` — start
 4. Re-arm the watchdog
 
-**A subagent can be continued only by the session that spawned it, or that session after `--resume`.** From any other session `SendMessage <id>` returns `No transcript found`; `recover.sh` compares the registered `managerSession` with your `CLAUDE_CODE_SESSION_ID` and offers RESUME only on a match. Changing sessions means RESPAWN, always. Stopping on purpose: `manager_log.sh stop <reason>`.
+**A subagent can be continued only by the session that spawned it, or that session after `--resume`.** From any other session `SendMessage <id>` returns `No transcript found`; `recover.sh` compares the registered `managerSession` with your `CLAUDE_CODE_SESSION_ID` and offers RESUME only on a match. Changing sessions means RESPAWN, always. Stopping on purpose: `hardev manager stop <reason>`.
 
 ## Bundle decisions before dispatch
 
@@ -68,7 +68,7 @@ merging round closes and passes report verification.
 1. `git status --porcelain` empty; `bash .claude/rotation/log.sh --tail 1` → `prev:`
 2. The project's verification block, pasted verbatim into `verified:`
 3. Fill the executor prompt (`prev` / `verified` / `next` = the handoff's next-item section verbatim / `inbox` / `leftover`)
-4. `Agent` with `subagent_type` = `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" executor` (`rotation:executor`, or the project's own type), no `model` or `effort` (the definition sets both; a dispatch hook records the call and, in enforce mode, refuses `general-purpose` and a model or effort other than the type's), **no isolation**. On its id, at once: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"`, then `bash .claude/rotation/manager_log.sh spawn <id> <name>`
+4. `Agent` with `subagent_type` = `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" executor` (`rotation:executor`, or the project's own type), no `model` or `effort` (the definition sets both; a dispatch hook records the call and, in enforce mode, refuses `general-purpose` and a model or effort other than the type's), **no isolation**. On its id, at once: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"`, then `hardev manager spawn <id> <name>`
 5. `bash .claude/rotation/watchdog.sh` with `run_in_background: true` (long timeout). Then wait; nothing else runs. Never ask the executor to check in or report progress
 
 ## Watchdog first word → action (then re-arm)
@@ -77,21 +77,22 @@ merging round closes and passes report verification.
 |---|---|---|
 | `MULTI-EXECUTOR` | 15 | `ROTATION_AGENT_STATUS=abandoned agent_log.sh end <stale name> rotation <model>`; start nothing |
 | `DEVIATION` | 17 | an agent ran on another model or effort than its type's, or was dispatched as `general-purpose` (only with `ROTATION_DISPATCH_MODE=enforce`): report the line to the operator as is; nothing else changes |
-| `WAKE` | 10 | `SendMessage <id>` "What you were waiting for is done: <detail>. Continue." → `manager_log.sh resume <id> wake <name>` |
+| `WAKE` | 10 | `SendMessage <id>` "What you were waiting for is done: <detail>. Continue." → `hardev manager resume <id> wake <name>` |
 | `STALE` | 11 | `recover.sh`, act on its last line |
-| `QUOTA` | 12 | `SendMessage <id>` "Quota is restored; continue." → `manager_log.sh resume <id> quota <name>` |
+| `MANAGER-CHANGED` | 20 | Re-arm the watchdog in the registered manager session. |
+| `QUOTA` | 12 | `SendMessage <id>` "Quota is restored; continue." → `hardev manager resume <id> quota <name>` |
 | `DIRTY` | 13 | `SendMessage` the executor with the file list; it cleans, you do not |
 | `FOREIGN-COMMIT` | 14 | stop; operator decides |
 | `UNBOUND` | 19 | in bundle enforce mode, resolve the active round before dispatching another executor |
 | no output | — | the task's lifetime ended: re-arm |
 
-Without the `manager_log.sh resume`, the re-armed watchdog reports the same WAKE / QUOTA again. `SendMessage` is asynchronous: your turn ends when it is sent; the answer arrives as a new turn. After a `SendMessage` to a worktree-isolated subagent, check once that your cwd is still the main tree.
+Without the `hardev manager resume`, the re-armed watchdog reports the same WAKE / QUOTA again. `SendMessage` is asynchronous: your turn ends when it is sent; the answer arrives as a new turn. After a `SendMessage` to a worktree-isolated subagent, check once that your cwd is still the main tree.
 
 ## On the report — nine checks, each by a command
 
 1 `ROTATION-CLOSED rid=… head=… trigger_exit=0`, new row in `rotations.jsonl`, commit count and no `Agent-Origin:` in the range · 2 tree clean, HEAD = `head` · 3 a `gate.end` for this HEAD in `events.jsonl`; sweep / axis lines equal the commands' output now · 4 row id = `rid`, `prevHead` = HEAD, `confSha256` = `shasum -a 256 .claude/rotation/rotation.conf` · 5 stamps at HEAD (TRIG-6 line) · 6 runner clean (project probe) · 7 `git worktree list` main tree only, `recover.sh` says `IDLE` · 8 handoff has the trigger section, `gate:` F = 0 · 9 `close_plan.sh <prev> <HEAD>` → `close_verdict_fill.sh <rid>` → read the verdict: §1 gate events not **missing**, every §3 status "ran" or "carried from", no **red**, §4 the release form.
 
-Record: `bash .claude/rotation/manager_log.sh verify --rid <rid> 1=pass … 9=fail`. File: `bash .claude/rotation/report_save.sh <rid> <report file>` — `rid` is the round that **closed** (the verdict's), not the id the trigger just opened. Report three lines to the operator (`ROTATION-CLOSED` · readings · `verdict: <form> run=[…] carry=[…] red=N`); back to Start.
+Record: `hardev manager verify --rid <rid> 1=pass … 9=fail`. File: `bash .claude/rotation/report_save.sh <rid> <report file>` — `rid` is the round that **closed** (the verdict's), not the id the trigger just opened. Report three lines to the operator (`ROTATION-CLOSED` · readings · `verdict: <form> run=[…] carry=[…] red=N`); back to Start.
 
 ## Interruptions
 
@@ -99,7 +100,7 @@ Record: `bash .claude/rotation/manager_log.sh verify --rid <rid> 1=pass … 9=fa
 - A completion notice of an agent you did not dispatch (a worker of the executor whose foreground call Claude Code moved to the background): pass it on, verbatim, to the executor that dispatched it with `SendMessage`, then record `bash .claude/rotation/event.sh notice.relayed notice.agent=<the agent's id> notice.to=<the executor's id>`. A lane's executor is never messaged: for it, record the event with `notice.text=<the notice's result, verbatim>` and nothing more; the watchdog wakes you if it stays waiting.
 
 - Rate limit on the executor (`resets <time>` in the notification): `bash .claude/rotation/event.sh quota.hit quota.resets=<time> quota.agent=<id>`; the watchdog's QUOTA says when
-- A `<task-notification>` for an agent you did not start (a worker, reviewer or research agent the executor started in the background, against its protocol): Claude Code delivers it to you, and the executor never sees it. `SendMessage` it verbatim to the running executor (the id you registered it with; `recover.sh` lists it under `running rotation executors`), prefixed "A notification for your agent <task-id>, delivered to the manager:", then `bash .claude/rotation/manager_log.sh resume <executor id> wake <name>`. Do not act on its content yourself
+- A `<task-notification>` for an agent you did not start (a worker, reviewer or research agent the executor started in the background, against its protocol): Claude Code delivers it to you, and the executor never sees it. `SendMessage` it verbatim to the running executor (the id you registered it with; `recover.sh` lists it under `running rotation executors`), prefixed "A notification for your agent <task-id>, delivered to the manager:", then `hardev manager resume <executor id> wake <name>`. Do not act on its content yourself
 - `ROTATION-OPEN reason=…`: verbatim to the operator; `runner-down` is not restarted automatically; otherwise a new round from `leftover:`
 - A failed notification or a first line that is not `ROTATION-*`: `SendMessage` "report status"; no answer → checks 1 / 6 / 7 → new round
 - Operator interjections: about the current work → forward verbatim by `SendMessage`; about later → append to `.claude/autorun-inbox.md`; "stop" → forward, wait for `ROTATION-OPEN reason=operator-stop`

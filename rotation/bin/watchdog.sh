@@ -50,6 +50,7 @@
 #                             events do not count, for WAKE either)
 #   DIRTY          (exit 13)  the main tree has an uncommitted file written --dirty seconds or more
 #                             after the executor's last event, and still there --dirty seconds later
+#   MANAGER-CHANGED (exit 20) a different manager registered in bundle mode; re-arm from that session.
 #   FOREIGN-COMMIT (exit 14)  the manager marker is present, the base branch's HEAD moved past the
 #                             round's prevHead, and no rotation executor is registered as running —
 #                             or the HEAD commit is later than the last executor event and that
