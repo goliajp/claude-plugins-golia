@@ -117,15 +117,17 @@ def affected_problems(sid, affected, cls):
     return []
 
 
-def check_step(sid, f, repo, base):
+def check_step(sid, f, repo, base, bundle_v2=False):
     out = []
     cls = f.get('class', '').split()[0] if f.get('class') else ''
-    for k in REQUIRED:
+    required = ('intent', 'claim', 'accept', 'expect', 'baseline') if bundle_v2 else REQUIRED
+    for k in required:
         if not f.get(k):
             out.append(f'FAIL {sid} field {k} is empty or missing')
     if cls and cls not in ('mech', 'general', 'hard'):
         out.append(f"FAIL {sid} class '{cls}' is not mech | general | hard")
-    out += affected_problems(sid, f.get('affected'), cls)
+    if not bundle_v2 or f.get('affected'):
+        out += affected_problems(sid, f.get('affected'), cls)
     files = change_files(f.get('change', ''))
     if f.get('change') and not files:
         out.append(f'FAIL {sid} change names no file (write each path in backquotes)')
@@ -141,7 +143,7 @@ def check_step(sid, f, repo, base):
         for path, _ in files:
             if not any(fnmatch.fnmatch(path, g) or path.startswith(g.rstrip('*').rstrip('/') + '/') for g in claims):
                 out.append(f'FAIL {sid} claim does not cover {path}')
-    elif cls != 'mech':
+    elif cls != 'mech' and not bundle_v2:
         out.append(f'FAIL {sid} field claim is empty or missing')
     max_files, max_crates = bounds(cls) if cls else (None, None)
     if max_files is not None and len(files) > max_files:
@@ -162,7 +164,7 @@ def check_step(sid, f, repo, base):
     return out
 
 
-def check(text, repo, base=None):
+def check(text, repo, base=None, bundle_v2=False):
     head, steps = parse(text)
     out = []
     base = base or head.get('base', '').strip('`')
@@ -178,7 +180,7 @@ def check(text, repo, base=None):
         if sid in seen:
             out.append(f'FAIL {sid} step id repeated')
         seen.add(sid)
-        out += check_step(sid, f, repo, base)
+        out += check_step(sid, f, repo, base, bundle_v2=bundle_v2)
     return out
 
 

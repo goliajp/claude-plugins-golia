@@ -40,6 +40,12 @@ def frozen_page(page):
     page = Path(page)
     data = page.read_bytes()
     fields = page_fields(data)
+    digest, frozen = freeze_bytes(page, data)
+    return {**fields, "sha256": digest, "file": str(frozen)}
+
+
+def freeze_bytes(page, data):
+    page = Path(page)
     digest = hashlib.sha256(data).hexdigest()
     frozen = page.with_name(f"{page.stem}.{digest[:8]}{page.suffix}")
     try:
@@ -49,4 +55,4 @@ def frozen_page(page):
     except FileExistsError:
         if frozen.read_bytes() != data:
             raise PageError(f"the frozen page {frozen} has different content")
-    return {**fields, "sha256": digest, "file": str(frozen)}
+    return digest, frozen

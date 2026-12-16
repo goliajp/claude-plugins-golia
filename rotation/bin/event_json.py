@@ -56,7 +56,8 @@ elif out["kind"] == "bundle.open" and out.get("bundleProtocol") == 2:
     from bundle_append import open_bundle
 
     records, rc = open_bundle(out, dest)
-elif out["kind"] in ("round.unbundled", "round.attributed"):
+elif (out["kind"] in ("round.unbundled", "round.attributed")
+      or (out["kind"] == "rplan.start" and out.get("bundleProtocol") == 2)):
     sys.dont_write_bytecode = True
     from round_append import checked_round
 

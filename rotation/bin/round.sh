@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
 usage() {
-  echo 'usage: hardev round next | bind --none merge|repair|close-only [--for BUNDLE] TEXT | attribute RID BUNDLE --basis TEXT' >&2
+  echo 'usage: hardev round next | bind BUNDLE [--n N] | bind --none merge|repair|close-only [--for BUNDLE] TEXT | attribute RID BUNDLE --basis TEXT' >&2
   exit 2
 }
 payload() {
@@ -35,6 +35,8 @@ print(RoundState(read_events(sys.argv[2])).next_action(sys.argv[3]))
 PY
     ;;
   bind)
+    [ "$#" -gt 0 ] || usage
+    [ "$1" = --none ] || exec bash "$SCRIPT_DIR/bundle.sh" bind "$@"
     [ "$#" -ge 3 ] && [ "$1" = --none ] || usage
     kind=$2; shift 2
     case "$kind" in

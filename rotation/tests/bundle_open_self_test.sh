@@ -6,6 +6,7 @@ trap 'rm -rf "${scratch:?}"' EXIT
 unset ROTATION_PROJECT_DIR ROTATION_LANE
 cd "$scratch"
 git init -q
+git commit -q --allow-empty -m fixture
 bash "$BIN/init.sh" >/dev/null
 printf '\nROTATION_PLAN_MODE=bundles\nROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
 mkdir -p .claude/bundles/main/{fix-tools,another}
@@ -44,3 +45,33 @@ assert hashlib.sha256(frozen.read_bytes()).hexdigest() == accepted["bundle"]["sh
 assert accepted["bundle"]["rounds"] == 1
 PYTHON
 echo 'bundle_open_self_test: frozen page and paired events passed'
+cat > .claude/bundles/main/fix-tools/r1.plan.md <<'PAGE'
+# Round 1
+- goal: Update the fixture
+- expect: Fewer stale fixtures
+- budget: 1 round
+## step tools
+- intent: Update one fixture
+- claim: test/
+- accept: `make test`
+- expect: 2
+- baseline: 1
+PAGE
+"$BIN/hardev" round bind fix-tools --n 1 >/dev/null
+[ "$("$BIN/hardev" round next)" = 'BOUND fix-tools' ]
+if "$BIN/hardev" round bind fix-tools > refusal.log 2>&1; then
+  echo 'FAIL a round was bound twice' >&2
+  exit 1
+fi
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+state = Path(".claude/rotation-state")
+opened, accepted, plan, bound = map(json.loads, (state / "events.jsonl").read_text().splitlines())
+assert (plan["kind"], bound["kind"]) == ("rplan.accept", "rplan.start")
+assert plan["rotationId"] == bound["rotationId"] == (state / "rotation.current").read_text().strip()
+assert plan["rplan"] == bound["rplan"]
+assert plan["rplan"]["bundleVersion"] == accepted["bundle"]["sha256"]
+PYTHON
+echo 'bundle_open_self_test: mechanical plan check and single binding passed'

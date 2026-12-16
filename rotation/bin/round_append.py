@@ -5,7 +5,7 @@ import secrets
 import sys
 from pathlib import Path
 
-from review_append import current_round, observed_round
+from review_append import ancillary, current_round, observed_round
 from round_state import RoundState
 from step_lib import read_events
 
@@ -42,12 +42,22 @@ def checked_round(record, path):
     decision = state.next_action(active)
     if decision.startswith("DECIDE "):
         return refuse(decision)
-    body = record["round"]
-    if body["kind"] == "repair" and body.get("for") not in state.bundles:
-        return refuse("repair requires a recorded bundle from this lane")
+    if record["kind"] == "rplan.start":
+        plan = record["rplan"]
+        bundle = state.bundles.get(plan["bundle"])
+        if not bundle or bundle.status != "open" or bundle.version != plan["bundleVersion"]:
+            return refuse("the accepted bundle changed; run round next before retrying")
+        if decision != f"BIND {bundle.id} r{plan['n']}" or plan["head"] != record["head"]:
+            return refuse("the binding plan or lane HEAD changed; run round next before retrying")
+    else:
+        body = record["round"]
+        if body["kind"] == "repair" and body.get("for") not in state.bundles:
+            return refuse("repair requires a recorded bundle from this lane")
     if not active:
         active = f"r-{record['ts']}-{secrets.token_hex(2)}"
         marker = Path(os.environ["AUTORUN_EVENT_INITIAL"])
         marker.write_text(active + "\n", encoding="utf-8")
     record["rotationId"] = active
+    if record["kind"] == "rplan.start":
+        return [ancillary(record, "rplan.accept", "rplan", record["rplan"]), record], 0
     return [record], 0

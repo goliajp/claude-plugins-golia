@@ -246,6 +246,38 @@ def open_v2(args):
     record("bundle.open", bundle="raw:" + json.dumps(payload, ensure_ascii=False), bundleProtocol="int:2")
 
 
+def bind_v2(args, events):
+    from pathlib import Path
+
+    from bundle_page import freeze_bytes
+    from round_state import RoundState
+
+    if len(args) not in (1, 3) or (len(args) == 3 and args[1] != "--n"):
+        die("usage: hardev round bind BUNDLE [--n N]")
+    bundle = args[0]
+    directory = Path(bundle_dir(bundle))
+    state = RoundState(e for e in events if e["_lane"] == LANE)
+    current = state.bundles.get(bundle)
+    if not current or current.status != "open" or not current.version:
+        die(f"{bundle} is not an open accepted bundle in this lane")
+    number = current.next_number()
+    if len(args) == 3 and args[2] != str(number):
+        die(f"the next plan for {bundle} is r{number}")
+    page = directory / f"r{number}.plan.md"
+    head = os.environ["ROTATION_HEAD"]
+    try:
+        data = page.read_bytes()
+        problems = plan_check.check(data.decode("utf-8"), os.environ["ROTATION_REPO"], head, bundle_v2=True)
+        if problems:
+            die("\n".join(problems), 1)
+        digest, frozen = freeze_bytes(page, data)
+    except (OSError, ValueError) as exc:
+        die(str(exc), 1)
+    plan = dict(bundle=bundle, n=number, sha256=digest, version=digest[:8], file=rel(frozen),
+                stage="final", head=head, bundleVersion=current.version)
+    record("rplan.start", rplan="raw:" + json.dumps(plan, ensure_ascii=False), bundleProtocol="int:2")
+
+
 def main(argv):
     if not argv:
         die('usage: bundle.sh open|accept|revise|close <bundle> … | rplan … | plan revise … | account switch …')
@@ -254,6 +286,8 @@ def main(argv):
     v2 = os.environ.get("ROTATION_PLAN_MODE") == "bundles" and os.environ.get("ROTATION_BUNDLE_MODE") in ("observe", "enforce")
     if v2 and verb == "open":
         open_v2(rest)
+    elif v2 and verb == "bind":
+        bind_v2(rest, events)
     elif verb in ('open', 'accept', 'revise', 'close'):
         cmd_bundle(verb, rest, events)
     elif verb == 'rplan':
