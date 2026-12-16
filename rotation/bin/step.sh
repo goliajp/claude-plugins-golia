@@ -158,7 +158,7 @@ check_bound_plan() {
   [ -n "$PLAN" ] || { echo "step.sh: this round is bound to ${bound//$'\n'/,}: $CMD needs --plan <its r<n>.plan file>[#<section>]" >&2; exit 2; }
   root=$(cd "$CLAUDE_DIR/bundles" 2>/dev/null && pwd -P)
   file=${PLAN%%#*}
-  case "$file" in /*) ;; *) file="$(cd "$PROJECT_DIR" && pwd -P)/$file" ;; esac
+  file=$(python3 -c 'import os,sys; print(os.path.realpath(os.path.join(*sys.argv[1:])))' "$PROJECT_DIR" "$file") || exit 2
   if [ -n "$root" ] && [[ "$file" == "$root/"* ]]; then
     dir=${file#"$root/"}
     while IFS= read -r bundle; do

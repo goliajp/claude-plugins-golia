@@ -162,5 +162,21 @@ out=$(step replan b1 --plan ".claude/bundles/main/api/r2.plan.md#b1" 2>&1); rc=$
 expect_eq "61 bound round: a replan in the bound bundle is recorded" "$rc" 0
 expect_has "62 the accepted replan records the new plan" "$(last step.replan)" '/api/r2.plan.md#b1'
 
+# A linked lane resolves its plan relative to the worktree, but the bundle lives in the main tree.
+lane_tree="$TMP/lane"
+(cd "$REPO" && bash "$BIN/init.sh" >/dev/null && bash "$BIN/init.sh" --lane plan >/dev/null) || exit 1
+g worktree add -q -b lane/plan "$lane_tree" || exit 1
+lane_state="$REPO/.claude/rotation-state/lanes/plan"
+mkdir -p "$REPO/.claude/bundles/plan/alpha" || exit 1
+printf '## step p1\nchange it\n' > "$REPO/.claude/bundles/plan/alpha/r1.plan.md"
+printf 'r-200-aaaa\n' > "$lane_state/rotation.current"
+printf '%s\n' '{"kind":"rplan.start","rotationId":"r-200-aaaa","rplan":{"bundle":"alpha","n":1}}' > "$lane_state/events.jsonl"
+(cd "$lane_tree" && bash "$BIN/lane_enter.sh" plan >/dev/null) || exit 1
+out=$(cd "$lane_tree" && ROTATION_LANE=plan bash "$BIN/step.sh" add p1 --class mech \
+  --plan .claude/bundles/plan/alpha/r1.plan.md#p1 'change it' 2>&1); rc=$?
+expect_eq "63 bound lane worktree: the shared plan is admitted" "$rc" 0
+expect_has "64 bound lane worktree: plan stays relative to the lane root" \
+  "$(tail -n 1 "$lane_state/events.jsonl")" '"plan":"../src/api/.claude/bundles/plan/alpha/r1.plan.md#p1"'
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

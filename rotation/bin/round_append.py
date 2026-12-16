@@ -109,7 +109,9 @@ def cold_round(record):
 def executor_start(record, path):
     active = current_round()
     events = read_events(path)
-    if (record.get("rotationId") or "") != active or observed_round(events, active) != active:
+    moved = (record.get("rotationId") or "") != active or observed_round(events, active) != active
+    # The common admission check already warns in observe mode. Keep legacy registration available.
+    if moved and os.environ.get("ROTATION_BUNDLE_MODE") != "observe":
         return refuse("the current round changed before registration; run hardev recover")
     try:
         rid = active or cold_round(record)
