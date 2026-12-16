@@ -104,8 +104,8 @@ elif out["kind"] == "manager.verify" and (out.get("manager") or {}).get("rid") a
     from manager_auth import legacy_record_manager
     from step_lib import read_events
 
-    if problem := legacy_record_manager(out, read_events(dest)):
-        print(f"manager verify: {problem}", file=sys.stderr)
+    if legacy_problem := legacy_record_manager(out, read_events(dest)):
+        print(f"manager verify: {legacy_problem}", file=sys.stderr)
         sys.exit(2)
 elif out["kind"] == "lane.accepted":
     sys.dont_write_bytecode = True
