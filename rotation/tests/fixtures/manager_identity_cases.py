@@ -210,8 +210,8 @@ def compatibility(f):
     out = f.call("watch", "--once", rc=20, identity=f.codex)
     assert f"MANAGER-CHANGED session={CLAUDE}" in out.stdout
     f.mode("observe")
-    out = f.call("manager", "verify", "1=pass", identity=f.claude)
-    assert "MANAGER OBSERVE" in out.stderr and f.row()["managerProof"] is None
+    out = f.call("manager", "verify", "2=pass", identity=f.claude)
+    assert "MANAGER OBSERVE" in out.stderr and f.row()["managerProof"] is None, (out, f.row())
     f.mode("")
     f.run("bash", BIN / "manager_log.sh", "stop", identity=f.claude)
     assert not ({"managerProof", "managerStart", "managerProofProblem"} & f.row().keys())
