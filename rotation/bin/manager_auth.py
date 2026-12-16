@@ -85,8 +85,12 @@ def legacy_record_manager(record, events):
 
 def authorization(record, events):
     kind = record["kind"]
+    lane = environ.get("ROTATION_LANE")
+    start = f"hardev --lane {lane} manager start" if lane else "hardev manager start"
     if kind not in environ.get("HARDEV_MANAGER_EVENTS", "").split():
-        return "use the corresponding hardev command directly", None
+        return f"use the corresponding hardev command directly (register with {start})", None
+    if environ.get("ROTATION_AGENT_ID"):
+        return "a call carrying ROTATION_AGENT_ID cannot act as manager", None
     session = caller_session(strict=True)
     if not session:
         return ("a Claude or Codex session is required; set ROTATION_AGENT_FAMILY if both session IDs are present", None)
@@ -103,7 +107,7 @@ def authorization(record, events):
             return "a takeover needs a reason", None
         if active and active != session and not takeover:
             return (f"{active} has managed this lane since {current.get('at') or current.get('ts')}; "
-                    "use hardev manager start --takeover 'reason'", None)
+                    f"use {start} --takeover 'reason'", None)
         if codex:
             manager["threadKind"] = thread_kind(ident)
             if manager["threadKind"] == "child":
@@ -113,11 +117,12 @@ def authorization(record, events):
         if active and active != session:
             manager.update(replaces=current.get("id"), reason=takeover)
     elif not active or active != session:
-        return (f"requires the current manager session ({active or 'unregistered'}); use hardev manager start", None)
+        since = f" since {current.get('at') or current.get('ts')}" if active else ""
+        return (f"requires the current manager session ({active or 'unregistered'}{since}); use {start}", None)
     proof = {"kind": "codex-thread"} if codex else claim(session, environ.get("HARDEV_MANAGER_DIGEST"))
     if not proof:
         return ("no permit for this call; run a single hardev command from the manager session "
-                "with the current plugin loaded", None)
+                "with the current plugin loaded and single-quote literal arguments containing shell characters", None)
     record.update(managerSession=session, managerStart=record.get("id") if kind == "manager.start" else current.get("id"))
     if kind == "lane.accepted":
         record["acceptance"]["managerSession"] = session

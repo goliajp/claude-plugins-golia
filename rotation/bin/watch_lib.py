@@ -3,6 +3,7 @@
 a lane is idle by the manager's choice."""
 import os
 import subprocess
+import sys
 import time
 
 import kinds_lib
@@ -108,12 +109,15 @@ def worker_remote(o, now, bound):
 
 
 def manager_change(events, session):
-    if os.environ.get("ROTATION_BUNDLE_MODE") not in ("observe", "enforce") or not session:
+    mode = os.environ.get("ROTATION_BUNDLE_MODE")
+    if mode not in ("observe", "enforce") or not session:
         return None
     current = current_manager(events)
     if current.get("managerSession") not in (None, session):
-        return (f"MANAGER-CHANGED session={current['managerSession']} at {current.get('at')} "
-                "· restart the watchdog from the current manager")
+        message = f"MANAGER-CHANGED session={current['managerSession']} at {current.get('at')}"
+        if mode == "enforce":
+            return f"{message} · restart the watchdog from the current manager"
+        print(f"MANAGER OBSERVE: {message}", file=sys.stderr)
     return None
 
 

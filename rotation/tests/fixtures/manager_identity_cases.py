@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 
 BIN = Path(sys.argv[1]).resolve()
@@ -122,8 +123,23 @@ def permits(f):
     assert not f.receipt(stop).exists()
     f.hook(stop)
     assert f.receipt(stop).is_file()
+    assert "single-quote literal arguments" in f.call("manager", "stop", "$HOME", rc=2, identity=f.claude).stderr
     f.call("manager", "stop", "$different", rc=2, identity=f.claude)
     assert f.log.read_bytes() == snapshot
+
+
+def cleanup_receipts(f):
+    argv = ("status",)
+    f.hook(argv, session="ended")
+    f.hook(argv, session="live")
+    root = f.receipt(argv).parent.parent
+    ended = root / "ended"
+    old = time.time() - 601
+    os.utime(next(ended.iterdir()), (old, old))
+    os.utime(ended, (old, old))
+    f.hook(argv)
+    assert not ended.exists()
+    assert f.receipt(argv).is_file() and len(list((root / "live").iterdir())) == 1
 
 
 def decisions(f):
@@ -182,10 +198,16 @@ def takeover(f):
     assert row["manager"]["replaces"] == before and row["manager"]["reason"] == "quota"
     assert row["manager"]["threadKind"] == "root" and row["managerProof"]["kind"] == "codex-thread"
     f.hook(("manager", "verify", "1=pass"))
-    f.call("manager", "verify", "1=pass", rc=2, identity=f.claude)
+    old_manager = f.call("manager", "verify", "1=pass", rc=2, identity=f.claude)
+    assert f"since {row['at']}" in old_manager.stderr
     ambiguous = {**f.claude, **f.codex}
     f.call("manager", "verify", "1=pass", rc=2, identity=ambiguous)
     f.call("manager", "verify", "1=pass", identity={**ambiguous, "ROTATION_AGENT_FAMILY": "codex"})
+    inherited = {**ambiguous, "ROTATION_AGENT_FAMILY": "codex", "ROTATION_AGENT_ID": OTHER}
+    snapshot = f.log.read_bytes()
+    for command in (("manager", "verify", "1=pass"), ("manager", "start", "--takeover", "invalid")):
+        assert "carrying ROTATION_AGENT_ID" in f.call(*command, rc=2, identity=inherited).stderr
+    assert f.log.read_bytes() == snapshot
     f.call("agent", "start", "reserved", "research", "opus",
            identity={"ROTATION_AGENT_ID": OTHER, **f.codex})
     f.call("manager", "start", "--takeover", "reserved", rc=2, identity={"CODEX_THREAD_ID": OTHER})
@@ -210,6 +232,12 @@ def compatibility(f):
     out = f.call("watch", "--once", rc=20, identity=f.codex)
     assert f"MANAGER-CHANGED session={CLAUDE}" in out.stdout
     f.mode("observe")
+    watch = ("watch", "--once", "--stale", "99999999")
+    out = f.call(*watch, identity=f.codex)
+    assert "MANAGER OBSERVE: MANAGER-CHANGED" in out.stderr and out.stdout.startswith("OK ")
+    replacement = {"CLAUDE_CODE_SESSION_ID": "new-manager"}
+    f.call("manager", "start", identity=replacement)
+    assert "MANAGER OBSERVE: MANAGER-CHANGED" in f.call(*watch, identity=replacement).stderr
     out = f.call("manager", "verify", "2=pass", identity=f.claude)
     assert "MANAGER OBSERVE" in out.stderr and f.row()["managerProof"] is None, (out, f.row())
     f.mode("")
@@ -245,6 +273,6 @@ def concurrent_takeovers(f):
 
 with tempfile.TemporaryDirectory(prefix="hardev-manager-", dir="/tmp") as temp:
     fixture = Fixture(Path(temp))
-    for group in (permits, decisions, takeover, compatibility, concurrent_takeovers):
+    for group in (permits, cleanup_receipts, decisions, takeover, compatibility, concurrent_takeovers):
         group(fixture)
         print(f"manager identity: {group.__name__} passed")

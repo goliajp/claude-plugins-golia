@@ -56,6 +56,12 @@ The manager never does substrate work: no commits, no source changes, no builds,
 - A completion notice of an agent you did not dispatch (a worker of the executor whose foreground call Claude Code moved to the background): pass it on, verbatim, to the executor that dispatched it with `SendMessage`, then record `bash .claude/rotation/event.sh notice.relayed notice.agent=<the agent's id> notice.to=<the executor's id>`. A lane's executor is never messaged: for it, record the event with `notice.text=<the notice's result, verbatim>` and nothing more; the watchdog wakes you if it stays waiting.
 - Operator interjections: about the current work → `SendMessage` the text to the executor verbatim; about later → append to `.claude/autorun-inbox.md`; "stop" → forward it and wait for `ROTATION-OPEN reason=operator-stop`
 
+For a standalone executor launch, set `ROTATION_AGENT_FAMILY` to the
+target family. Remove `CODEX_THREAD_ID` before starting Claude. Remove
+`CLAUDE_CODE_SESSION_ID` and `CLAUDE_CODE_AGENT_ID` before starting Codex.
+Pass the executor's `ROTATION_AGENT_ID` when known. Native subagents use
+the identity supplied by their runtime.
+
 ## Lanes (only in a project that wired one: `.claude/rotation-lanes/<lane>/`)
 
-Everything above, once more for the lane, through the lane's shims: `bash .claude/rotation-lanes/<lane>/manager_log.sh start`, `doctor.sh`, `recover.sh`, `watchdog.sh` (its own background task), `agent_log.sh`, `report_save.sh`. The lane's executor is started with `isolation: worktree`, switches to the lane's branch and runs `lane_enter.sh <lane>` first (its prompt says so); it is never continued by `SendMessage` — after a restart or a stall, replace it from the lane's branch. The lane's handoff is `.claude/rotation-lanes/<lane>/handoff.md`; the hand-over of its closed rounds to the main lane is the project's protocol (the main lane's handoff names it). `docs/lanes.md` in the plugin directory has the layout.
+Register with `hardev --lane <lane> manager start`. Run the lane's checks through its shims: `doctor.sh`, `recover.sh`, `watchdog.sh` (its own background task), `agent_log.sh`, `report_save.sh`. The lane's executor is started with `isolation: worktree`, switches to the lane's branch and runs `lane_enter.sh <lane>` first (its prompt says so); it is never continued by `SendMessage` — after a restart or a stall, replace it from the lane's branch. The lane's handoff is `.claude/rotation-lanes/<lane>/handoff.md`; the hand-over of its closed rounds to the main lane is the project's protocol (the main lane's handoff names it). `docs/lanes.md` in the plugin directory has the layout.

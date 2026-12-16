@@ -173,6 +173,9 @@ verify "init repairs a broken pin" "$(dirname "$BIN")" "$(cat "$project/.claude/
 printf '%s\n' "$scratch/missing" > "$project/.claude/rotation/kernel.path"
 "$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
 verify "SessionStart repairs a broken pin" "$(dirname "$BIN")" "$(cat "$project/.claude/rotation/kernel.path")"
+printf '%s\n' "$pinned" > "$project/.claude/rotation/kernel.path"
+"$BIN/hardev" --project ../project hook session-start </dev/null >/dev/null
+verify "SessionStart keeps a usable source pin" "$pinned" "$(cat "$project/.claude/rotation/kernel.path")"
 mkdir -p "$project/local-release"
 : > "$project/local-release/.rotation-release"
 printf '%s\n' local-release > "$project/.claude/rotation/kernel.path"

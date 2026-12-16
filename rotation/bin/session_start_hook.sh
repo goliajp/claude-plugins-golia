@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# SessionStart hook (matchers: startup and resume). Every start records
-# where the kernel is: the plugin root goes into the project's
-# .claude/rotation/kernel.path, which the shims read, so a plugin update
-# (a new versioned install path) is picked up by the next session without
-# anyone editing a file, unless kernel.path names a release checkout. A session resumed while a rotation is being
-# managed also gets the recovery page; every other start prints nothing.
+# SessionStart initializes or repairs the kernel path. A session resumed
+# while a rotation is being managed also gets the recovery page.
 # The marker is written when a rotation executor is started and removed
 # when the manager goes idle on purpose.
 set -u
@@ -13,14 +9,12 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/hook_release.sh"
 . "$SCRIPT_DIR/lib.sh"
 input=$(cat)
-# only a project that adopted the kernel (init.sh ran) gets a kernel.path. One that names a release
-# (kernel_release.sh: a directory with .rotation-release, the pointer included) is left alone: it changes only
-# when a release is switched in. The file is replaced in one rename, since a shim may read it at any moment.
+# preserve valid pins, including source checkouts; the file is replaced in one rename
 if [ -d "$PROJECT_ROTATION_DIR" ]; then
   _kp="$PROJECT_ROTATION_DIR/kernel.path"
   _kdir=$(head -1 "$_kp" 2>/dev/null)
   case "$_kdir" in *[[:space:]]) _kdir="" ;; /*) ;; *) _kdir="" ;; esac
-  if [ -z "$_kdir" ] || [ ! -f "$_kdir/.rotation-release" ]; then
+  if [ -z "$_kdir" ] || { [ ! -f "$_kdir/.rotation-release" ] && [ ! -x "$_kdir/bin/hardev" ]; }; then
     printf '%s\n' "${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}" > "$_kp.tmp.$$" && mv -f "$_kp.tmp.$$" "$_kp"
   fi
 fi

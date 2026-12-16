@@ -105,8 +105,8 @@ kernel at their rotation boundaries. Publish the plugin update last, after
 the projects it serves use the new kernel. The skill fallback serves
 projects still on a kernel that predates `manager procedure`.
 
-Register the manager before changing a bundle or binding a round.
-The kernel records the manager session on each decision. The Claude Bash
-hook refuses ordinary subagent calls to these commands. Direct script
-execution can bypass the hook, so this is an operational guard while
-managed identity is being implemented.
+Register the manager before changing a bundle or binding a round. In
+enforce mode the kernel verifies the manager's proof when it writes a
+decision. On a lane use `hardev --lane <lane> manager start`, then
+`hardev --lane <lane> manager check`. Enable enforce after these checks
+succeed in a real manager session with the updated plugin.

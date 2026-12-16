@@ -42,6 +42,12 @@ derives the kernel role from the type.
 
 **A subagent can be continued only by the session that spawned it, or that session after `--resume`.** From any other session `SendMessage <id>` returns `No transcript found`; `recover.sh` compares the registered `managerSession` with your `CLAUDE_CODE_SESSION_ID` and offers RESUME only on a match. Changing sessions means RESPAWN, always. Stopping on purpose: `hardev manager stop <reason>`.
 
+For a standalone executor launch, set `ROTATION_AGENT_FAMILY` to the
+target family. Remove `CODEX_THREAD_ID` before starting Claude. Remove
+`CLAUDE_CODE_SESSION_ID` and `CLAUDE_CODE_AGENT_ID` before starting Codex.
+Pass the executor's `ROTATION_AGENT_ID` when known. Native subagents use
+the identity supplied by their runtime.
+
 ## Bundle decisions before dispatch
 
 In enforce mode, run `hardev manager check` after registration. Claude
@@ -115,4 +121,4 @@ Record: `hardev manager verify --rid <rid> 1=pass … 9=fail`. File: `bash .clau
 
 ## Lanes
 
-A project may run a second lane (`.claude/rotation-lanes/<lane>/`, `docs/lanes.md`): a second executor on its own branch in its own worktree, with its own handoff, gate, rules and state. Manage it through the lane's shims (same commands, prefixed with the lane directory), one watchdog per lane — or one for all: `watchdog.sh --all` prints `== lane <name> ==` above each hit, so the header says which lane's executor to act on. `lanes.sh` lists every lane (branch, rid, head, last event, running executors, marker), then the open windows and the path claims (`claim.sh list` names them; an overlap two lanes reported is yours to order); `doctor.sh --all` and `recover.sh --all` run each lane's check under its header. A lane's round ends with its `lane_close.sh` (tag + inbox `ready` row + `lane.ready`); the merging lane's executor takes the tag with `lane_merge.sh` — check for its `lane.merge.end` when verifying that round. A lane executor is never continued by `SendMessage` (it lives in a worktree); replace it from the lane's branch. The main lane's layout is unchanged by a lane; removing the lane is stopping its executor and merging or dropping its branch.
+A project may run a second lane (`.claude/rotation-lanes/<lane>/`, `docs/lanes.md`): a second executor on its own branch in its own worktree, with its own handoff, gate, rules and state. Register with `hardev --lane <lane> manager start`. Use `--lane <lane>` for other manager decisions. Run one watchdog per lane — or one for all: `watchdog.sh --all` prints `== lane <name> ==` above each hit, so the header says which lane's executor to act on. `lanes.sh` lists every lane (branch, rid, head, last event, running executors, marker), then the open windows and the path claims (`claim.sh list` names them; an overlap two lanes reported is yours to order); `doctor.sh --all` and `recover.sh --all` run each lane's check under its header. A lane's round ends with its `lane_close.sh` (tag + inbox `ready` row + `lane.ready`); the merging lane's executor takes the tag with `lane_merge.sh` — check for its `lane.merge.end` when verifying that round. A lane executor is never continued by `SendMessage` (it lives in a worktree); replace it from the lane's branch. The main lane's layout is unchanged by a lane; removing the lane is stopping its executor and merging or dropping its branch.
