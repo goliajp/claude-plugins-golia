@@ -3,11 +3,17 @@
 # prints the exec line instead of running it), the three global options, the project root lookup, self,
 # and the shims `init.sh --shims hardev` writes.
 set -u
+# Exercise the launcher under test even when the surrounding project pins another release.
+# The pin self-test covers delegation with this override unset.
+export HARDEV_KERNEL=self
+unset HARDEV_HANDOFF_DEPTH
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"; BIN="$ROOT/bin"; H="$BIN/hardev"
 pass=0; fail=0
 ok() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "ok   $1"; else fail=$((fail+1)); echo "FAIL $1: got [$2] want [$3]"; fi; }
 has() { if printf '%s\n' "$2" | grep -qE -- "$3"; then pass=$((pass+1)); echo "ok   $1"; else fail=$((fail+1)); echo "FAIL $1: [$2] lacks /$3/"; fi; }
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# The anonymous project-root case needs a directory outside the caller's project, even if TMPDIR is inside it.
+T=$(mktemp -d /tmp/hardev-cli.XXXXXXXX) || exit 1
+trap 'rm -rf "${T:?}"' EXIT
 T=$(cd "$T" && pwd)
 mkdir -p "$T/none"
 dry() { (cd "${CWD:-$T/none}" && env -u ROTATION_PROJECT_DIR -u ROTATION_LANE HARDEV_DRY_RUN=1 "$H" "$@" 2>&1); }
