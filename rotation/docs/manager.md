@@ -18,7 +18,10 @@ Start the prompt with `Read <role_file> first`, using the absolute path from
 the brief, then give the lane, bundle and task. For Claude, pass the returned
 `subagent_type` and let its definition choose the model and effort. For Codex,
 pass the returned `spawn_agent` settings. If the current family's best tier
-is out of quota, use the other family's best tier.
+is out of quota, use the other family's best tier. When registering the
+agent, pass `ROTATION_AGENT_TYPE` and `ROTATION_AGENT_BUNDLE` along with
+the returned agent ID and the model that actually ran. The registration
+derives the kernel role from the type.
 
 ## Red lines
 

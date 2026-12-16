@@ -34,4 +34,22 @@ PY
 rc=0
 "$BIN/hardev" agent brief designer > /dev/null 2>&1 || rc=$?
 [ "$rc" -eq 2 ]
+CODEX_THREAD_ID=manager ROTATION_AGENT_TYPE=designer ROTATION_AGENT_BUNDLE=tools ROTATION_AGENT_ID=design-id \
+  "$BIN/hardev" agent start design worker claude-fable-5-2 >/dev/null
+CLAUDE_CODE_SESSION_ID=manager ROTATION_AGENT_TYPE=reviewer-plan ROTATION_AGENT_BUNDLE=tools ROTATION_AGENT_ID=review-id \
+  "$BIN/hardev" agent start review manager gpt-6.2-sol >/dev/null
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+design, review, deviation = map(json.loads, Path(".claude/rotation-state/events.jsonl").read_text().splitlines())
+assert design["kind"] == review["kind"] == "agent.start"
+assert design["agent"]["role"] == "manager" and review["agent"]["role"] == "reviewer"
+assert design["agent"]["type"] == "designer" and review["agent"]["type"] == "reviewer-plan"
+assert design["agent"]["family"] == "claude" and review["agent"]["family"] == "codex"
+assert design["agent"]["bundle"] == review["agent"]["bundle"] == "tools"
+assert deviation["kind"] == "agent.deviation" and deviation["check"]["agentId"] == "review-id"
+assert deviation["check"]["source"] == "registration"
+assert deviation["check"]["actual"]["model"] == "gpt-6.2-sol"
+PYTHON
 echo 'procedure_self_test: pinned procedure and family briefs passed'

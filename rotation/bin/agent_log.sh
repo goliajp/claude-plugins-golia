@@ -27,6 +27,8 @@
 #                              one it cannot tell a running worker from a stopped one). Dispatch the
 #                              agent in the background (its completion notice comes back to the
 #                              session that dispatched it) and register it the moment the call returns
+#     ROTATION_AGENT_TYPE      the role type from roles.tsv; derives the kernel role on start
+#     ROTATION_AGENT_BUNDLE    the bundle this agent works on
 #     ROTATION_AGENT_WORKTREE  the worker's worktree path
 #     ROTATION_AGENT_SCRATCH   its scratch directory on the runner
 #     ROTATION_AGENT_GATE_LOG  the log of the gate it runs
@@ -67,6 +69,33 @@ case "$PHASE" in
   start|end) ;;
   *) echo "agent_log.sh: phase must be start or end, got '$PHASE'" >&2; exit 2 ;;
 esac
+agent_type=""
+agent_bundle=""
+agent_family=""
+off_tier=""
+if [ "$PHASE" = start ]; then
+  agent_type=${ROTATION_AGENT_TYPE:-}
+  agent_bundle=${ROTATION_AGENT_BUNDLE:-}
+  case "$MODEL" in
+    claude-*|opus|sonnet|haiku|fable) agent_family=claude ;;
+    gpt-*) agent_family=codex ;;
+  esac
+  if [ -n "$agent_type" ]; then
+    role_row=$(awk -F '\t' -v type="$agent_type" '
+      !/^#/ && $1 != "type" && $1 == type {print $2 "\t" $3; exit}
+    ' "$SCRIPT_DIR/../roles.tsv")
+    [ -n "$role_row" ] || { echo "agent_log.sh: unknown role type '$agent_type'" >&2; exit 2; }
+    ROLE=${role_row%%$'\t'*}
+    tier=${role_row#*$'\t'}
+    expected=$(awk -F '\t' -v tier="$tier" -v family="$agent_family" '
+      $2 == tier && $3 == family && ($6 == "active" || $6 == "canary") {model = $4}
+      END {if (model != "") print model}
+    ' "$SCRIPT_DIR/../tiers.tsv")
+    if [ "$MODEL" != "$expected" ]; then
+      case "$expected" in "claude-$MODEL-"*) ;; *) off_tier=${expected:-unavailable} ;; esac
+    fi
+  fi
+fi
 case "$ROLE" in
   rotation|worker|reviewer|research|manager) ;;
   *) echo "agent_log.sh: role must be rotation | worker | reviewer | research | manager, got '$ROLE'" >&2; exit 2 ;;
@@ -109,11 +138,12 @@ if [ "$ROLE" = rotation ]; then
 fi
 
 agent_json=$(python3 - "$PHASE" "$NAME" "$ROLE" "$MODEL" "$TASK" "$REPORT" "${ROTATION_AGENT_STATUS:-ok}" \
-  "${ROTATION_AGENT_ID:-}" "${ROTATION_AGENT_WORKTREE:-}" "${ROTATION_AGENT_SCRATCH:-}" "${ROTATION_AGENT_GATE_LOG:-}" <<'PY'
+  "${ROTATION_AGENT_ID:-}" "${ROTATION_AGENT_WORKTREE:-}" "${ROTATION_AGENT_SCRATCH:-}" "${ROTATION_AGENT_GATE_LOG:-}" \
+  "$agent_type" "$agent_family" "$agent_bundle" <<'PY'
 import json, sys
 phase, name, role, model, task, report, status = sys.argv[1:8]
 doc = {"name": name, "role": role, "model": model, "task": task or None, "report": report or None}
-for key, value in zip(("id", "worktree", "scratch", "gateLog"), sys.argv[8:12]):
+for key, value in zip(("id", "worktree", "scratch", "gateLog", "type", "family", "bundle"), sys.argv[8:]):
     if value:
         doc[key] = value
 if phase == "end":
@@ -124,14 +154,28 @@ PY
 if [ "$ROLE" = rotation ] && [ "$PHASE" = start ]; then
   # the session registering the executor: the only one whose SendMessage reaches it (null when not in a session)
   session_json=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "$session_id")
-  autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" "managerSession=raw:$session_json"
+  autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" "managerSession=raw:$session_json" || exit "$?"
   # a rotation executor starting is the round's active start: the wall the
   # active measure counts from (lib.sh autorun_round_measures) begins here,
   # not at the handover that opened the round
   autorun_record_event rotation.start "mode=subagent" "rotationAgent=$NAME" \
     "agent=raw:$(python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "id": sys.argv[2]}))' "$NAME" "$ROTATION_AGENT_ID")" \
-    "managerSession=raw:$session_json"
+    "managerSession=raw:$session_json" || exit "$?"
 else
-  autorun_record_event "agent.$PHASE" "agent=raw:$agent_json"
+  autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" || exit "$?"
+fi
+if [ -n "$off_tier" ]; then
+  deviation=$(python3 - "${ROTATION_AGENT_ID:-}" "$agent_type" "$MODEL" "$off_tier" <<'PYTHON'
+import json
+import sys
+import uuid
+
+agent_id, agent_type, actual, expected = sys.argv[1:]
+print(json.dumps(dict(dispatch="registration:" + uuid.uuid4().hex, source="registration",
+                      agentId=agent_id or None, type=agent_type, subagentType=agent_type,
+                      diff=["model"], expected={"model": expected}, actual={"model": actual})))
+PYTHON
+  )
+  autorun_record_event agent.deviation "check=raw:$deviation" || exit "$?"
 fi
 echo "agent_log: $PHASE $NAME ($ROLE, $MODEL) → $EVENTS_LOG"
