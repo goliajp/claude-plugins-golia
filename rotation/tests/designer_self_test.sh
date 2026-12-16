@@ -251,12 +251,12 @@ expect_not "…without a traceback" "$page" "Traceback"
 
 # ── protocol: background dispatch, the manager relays a stray notice ──
 KDIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-for f in roles/executor.md skills/rotation/SKILL.md docs/roles.md templates/rotation-agent-prompt.md; do
+for f in roles/executor.md docs/executor.md docs/roles.md templates/rotation-agent-prompt.md; do
   t=$(cat "$KDIR/$f")
   expect_not "protocol: $f no longer says workers run in the foreground" "$t" "run in the foreground, never with"
   expect_has "protocol: $f dispatches with run_in_background" "$t" "run_in_background: true"
 done
-for f in skills/rotation-manager/SKILL.md docs/roles.md templates/manager-start.md; do
+for f in docs/manager.md docs/roles.md templates/manager-start.md; do
   expect_has "protocol: $f relays a notice and records notice.relayed" "$(cat "$KDIR/$f")" "event.sh notice.relayed notice.agent="
 done
 
