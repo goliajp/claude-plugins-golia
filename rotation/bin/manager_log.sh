@@ -11,7 +11,8 @@
 #
 # usage:
 #   manager_log.sh procedure [executor]                     print the pinned procedure
-#   manager_log.sh start                                    manager.start
+#   manager_log.sh start [--takeover REASON]                manager.start
+#   manager_log.sh check                                    verify the current manager proof
 #   manager_log.sh spawn  <agentId> [<name>]                manager.spawn   manager.agent={id,name}
 #   manager_log.sh resume <agentId> <quota|restart|wake> [<name>]
 #                                                           manager.resume  manager.agent={id,name} manager.reason
@@ -21,11 +22,10 @@
 # exit: 0 recorded · 2 usage
 
 set -u
-session_id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:+codex:$CODEX_THREAD_ID}}
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 usage() {
-  echo "usage: manager_log.sh procedure [executor] | start | spawn <agentId> [<name>] | resume <agentId> <quota|restart|wake> [<name>] | verify <n>=pass|fail ... | stop [<reason>]" >&2
+  echo "usage: manager_log.sh procedure [executor] | start [--takeover REASON] | check | spawn <agentId> [<name>] | resume <agentId> <quota|restart|wake> [<name>] | verify <n>=pass|fail ... | stop [<reason>]" >&2
   exit 2
 }
 [ "$#" -ge 1 ] || usage
@@ -39,15 +39,26 @@ if [ "$VERB" = procedure ]; then
   esac
 fi
 
-session="managerSession=raw:$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "$session_id")"
+session="managerSession=raw:$(PYTHONPATH="$SCRIPT_DIR" python3 -B -c '
+import json
+from manager_auth import caller_session
+print(json.dumps(caller_session()))
+')"
 agent_json() {
   python3 -c 'import json,sys; d={"id": sys.argv[1]}; sys.argv[2] and d.update(name=sys.argv[2]); print(json.dumps(d))' "$1" "${2:-}"
 }
 
 case "$VERB" in
   start)
+    case "$#/${1:-}" in
+      0/) exec bash "$SCRIPT_DIR/event.sh" manager.start "$session" ;;
+      2/--takeover) exec bash "$SCRIPT_DIR/event.sh" manager.start "$session" "manager.takeover=$2" ;;
+      *) usage ;;
+    esac ;;
+  check)
     [ "$#" -eq 0 ] || usage
-    exec bash "$SCRIPT_DIR/event.sh" manager.start "$session" ;;
+    . "$SCRIPT_DIR/lib.sh"
+    exec python3 -B "$SCRIPT_DIR/manager_auth.py" "$EVENTS_LOG" ;;
   spawn)
     [ "$#" -ge 1 ] && [ "$#" -le 2 ] && [ -n "$1" ] || usage
     exec bash "$SCRIPT_DIR/event.sh" manager.spawn "$session" "manager.agent=raw:$(agent_json "$1" "${2:-}")" ;;

@@ -10,6 +10,7 @@ git commit -q --allow-empty -m fixture
 printf '.claude/\n*.log\n' >> .git/info/exclude
 bash "$BIN/init.sh" >/dev/null
 printf '\nROTATION_PLAN_MODE=bundles\nROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
+unset CLAUDE_CODE_SESSION_ID ROTATION_AGENT_FAMILY
 export CODEX_THREAD_ID=bundle-manager
 "$BIN/hardev" manager start >/dev/null
 mkdir -p .claude/bundles/main/{fix-tools,another}
@@ -82,6 +83,7 @@ PYTHON
 echo 'bundle_open_self_test: mechanical plan check and single binding passed'
 
 printf 'ROTATION_BUNDLE_MODE=enforce\n' >> .claude/rotation/rotation.conf
+"$BIN/hardev" manager start >/dev/null
 "$BIN/hardev" round prompt | grep -q '^## step tools$'
 CLAUDE_CODE_SESSION_ID=first-manager ROTATION_AGENT_ID=exec-first "$BIN/hardev" agent start first rotation opus >/dev/null
 ROTATION_MANAGER_IDLE=1 "$BIN/hardev" agent end first rotation opus >/dev/null
@@ -141,6 +143,11 @@ PYSTATE
 
 "$BIN/hardev" trigger gate > trigger.log 2>&1 || true
 grep -q '^TRIG-13 PASS' trigger.log
+rc=0
+"$BIN/hardev" bundle close fix-tools --next retry > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 2 ]
+grep -q 'already met; use hardev bundle revise' refusal.log
+
 
 "$BIN/hardev" bundle revise fix-tools --basis 'Review found a new requirement' --rounds 1 >/dev/null
 "$BIN/hardev" bundle revise fix-tools --basis 'Review found a new requirement' --rounds 1 >/dev/null
@@ -226,6 +233,21 @@ PAGE
 cp .claude/bundles/main/fix-tools/r1.plan.md .claude/bundles/main/another/r1.plan.md
 "$BIN/hardev" bundle open another >/dev/null
 "$BIN/hardev" round bind another >/dev/null
+cat > "$scratch/.claude/adapter.sh" <<'ADAPTER'
+echo 'incomplete adapter output'
+exit "$ADAPTER_EXIT"
+ADAPTER
+for code in 64 75 124 255; do
+  rc=0
+  ADAPTER_EXIT=$code ROTATION_BUNDLE_CHECK_CMD="$scratch/.claude/adapter.sh" \
+    "$BIN/hardev" bundle check another > refusal.log 2>&1 || rc=$?
+  [ "$rc" -eq 1 ]
+  grep -q "adapter exited $code without an admissible result" refusal.log
+done
+if grep -q '"kind":"bundle.reading"' .claude/rotation-state/events.jsonl; then
+  echo 'FAIL adapter interruption recorded a bundle reading' >&2
+  exit 1
+fi
 "$BIN/hardev" bundle check another >/dev/null
 grep -E '"kind":"bundle.reading".*"exit":1' .claude/rotation-state/events.jsonl
 AUTORUN_EVENT_HEAD_MODE=full "$BIN/hardev" event add rotation.end trigger=self next=r-300-aaaa >/dev/null

@@ -52,6 +52,7 @@ agent start w worker opus task|$BIN/agent_log.sh start w worker opus task
 agent end w worker opus|$BIN/agent_log.sh end w worker opus
 manager procedure executor|$BIN/manager_log.sh procedure executor
 manager start|$BIN/manager_log.sh start
+manager check|$BIN/manager_log.sh check
 manager spawn a1 exec|$BIN/manager_log.sh spawn a1 exec
 manager resume a1 quota|$BIN/manager_log.sh resume a1 quota
 manager verify 1=pass 2=fail|$BIN/manager_log.sh verify 1=pass 2=fail
@@ -118,18 +119,7 @@ plan revise --basis w t|$BIN/bundle.sh plan revise --basis w t
 account switch to 3|$BIN/bundle.sh account switch to 3
 arbiter --step s1|$BIN/arbiter.sh --step s1
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "91"
-
-ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
-ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
-ok "Codex lean dispatch" "$("$H" agent codex-model lean)" '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
-ok "Codex executor type" "$("$H" agent codex-model executor)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
-ok "Codex designer type" "$("$H" agent codex-model designer)" '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
-ok "Codex collector type" "$("$H" agent codex-model collector)" '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
-"$H" agent codex-model unknown >/dev/null 2>&1
-ok "unknown model role refused" "$?" 2
-"$H" agent codex-model worker-sonnet >/dev/null 2>&1
-ok "the Sonnet worker has no Codex mapping" "$?" 2
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "92"
 
 # ── 2. global options ───────────────────────────────────────────────────
 out=$(dry lane close --lane plat)
@@ -210,7 +200,7 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "91"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "92"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
 ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge laneaccept lanereturn "

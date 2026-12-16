@@ -85,7 +85,11 @@ eq 'configured Bash handlers deny ordinary subagent ruling commands' "$?" 0
 event_ok rotation.end next=r-after-hold trigger=hook
 out=$(run bash -c '. "$1/lib.sh"; ROTATION_CAPTURE_CLOSE_NEXT=1 autorun_record_event rotation.end next=r-duplicate trigger=hook' fixture "$BIN")
 eq 'a retried close reuses its destination and writes no second carry' "$out:$(num rotation.end):$(num step.carry)" r-after-hold:1:1
-denied 'a step cannot be added after its rotation closes' 'rotation closed or changed' event step.add step.id=after-close step.text=denied
+out=$(event step.add step.id=after-close step.text=planned 2>&1); rc=$?
+eq 'an add during an unfinished marker handoff preserves legacy admission' "$rc" 0
+eq 'the add points to the pending marker update' "$(printf '%s\n' "$out" | grep -c 'advance the round marker')" 1
+out=$(run bash "$BIN/recover.sh" --no-probe)
+eq 'recovery points to the pending marker update' "$(printf '%s\n' "$out" | grep -c 'round marker: advance r-rework to r-after-hold')" 1
 denied 'a completion cannot be written after its rotation closes' 'rotation closed or changed' event step.done step.id=held step.evidence=HEAD
 printf 'r-after-hold\n' > "$STATE/rotation.current"
 out=$(step_cmd list)

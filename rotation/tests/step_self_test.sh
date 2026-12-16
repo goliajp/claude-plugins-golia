@@ -175,8 +175,8 @@ printf '%s\n' '{"kind":"rplan.start","rotationId":"r-200-aaaa","rplan":{"bundle"
 out=$(cd "$lane_tree" && ROTATION_LANE=plan bash "$BIN/step.sh" add p1 --class mech \
   --plan .claude/bundles/plan/alpha/r1.plan.md#p1 'change it' 2>&1); rc=$?
 expect_eq "63 bound lane worktree: the shared plan is admitted" "$rc" 0
-expect_has "64 bound lane worktree: plan stays relative to the lane root" \
-  "$(tail -n 1 "$lane_state/events.jsonl")" '"plan":"../src/api/.claude/bundles/plan/alpha/r1.plan.md#p1"'
+expect_has "64 bound lane worktree: plan uses the shared configuration path" \
+  "$(tail -n 1 "$lane_state/events.jsonl")" '"plan":".claude/bundles/plan/alpha/r1.plan.md#p1"'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

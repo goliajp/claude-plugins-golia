@@ -3,9 +3,11 @@
 a lane is idle by the manager's choice."""
 import os
 import subprocess
+import sys
 import time
 
 import kinds_lib
+from manager_auth import current_manager
 
 
 def launcher_state(pid):
@@ -104,3 +106,36 @@ def worker_remote(o, now, bound):
     """a remote job a worker started and the executor recorded for it (remote.by=<worker>, remote.launcher=<the
     executor's waiting script>): the round's running job while that script is alive, for at most `bound` seconds"""
     return bool(o.get('by')) and o.get('local') == 'alive' and now - (o.get('startedTs') or 0) < bound
+
+
+def manager_change(events, session):
+    mode = os.environ.get("ROTATION_BUNDLE_MODE")
+    if mode not in ("observe", "enforce") or not session:
+        return None
+    current = current_manager(events)
+    if current.get("managerSession") not in (None, session):
+        message = f"MANAGER-CHANGED session={current['managerSession']} at {current.get('at')}"
+        if mode == "enforce":
+            return f"{message} · restart the watchdog from the current manager"
+        print(f"MANAGER OBSERVE: {message}", file=sys.stderr)
+    return None
+
+
+def pending_round_marker(events, marker):
+    if marker:
+        from review_append import round_end
+
+        if next_round := round_end(events, marker).get("next"):
+            return {"from": marker, "to": next_round}
+    return None
+
+
+def print_scene_header(s):
+    print(f"== rotation recover · {os.path.basename(os.path.realpath(s['repo']))} · {s['now']} ==")
+    print(f"head: {s['head']}  (branch {s['branch']})")
+    r = s['round']
+    if marker := s.get('pendingRoundMarker'):
+        print(f"round marker: advance {marker['from']} to {marker['to']} before restarting the round")
+    c = r['commits']
+    print(f"round: {r['rotationId'] or '—'} opened {r['at'] or '—'} prevHead={r['prevHead'] or '—'} · commits "
+      + (f"{c['all']} (main {c['main']} · agent {c['agent']})" if c else '— (range unknown)'))

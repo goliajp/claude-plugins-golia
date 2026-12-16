@@ -86,7 +86,8 @@ from transcript_lib import config_dirs, final_text, find_transcript, last_turn, 
 import dispatch_audit  # noqa: E402
 import kinds_lib  # noqa: E402
 from collect_lib import collect_commands, gate_collect_line, gate_collectable  # noqa: E402
-from watch_lib import idle_lane, launcher_state, live_processes, worker_remote  # noqa: E402,F401
+from manager_auth import caller_session  # noqa: E402
+from watch_lib import idle_lane, launcher_state, live_processes, manager_change, pending_round_marker, print_scene_header, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -116,11 +117,10 @@ ORIGIN = os.environ.get('ROTATION_AGENT_ORIGIN_PATTERN') or os.environ.get('HARD
 # the manager marker: while it exists a rotation is being managed, and every commit on the main tree must come
 # from a registered, running executor (FOREIGN-COMMIT checks only then)
 MANAGER_ACTIVE = os.environ.get('ROTATION_MANAGER_ACTIVE', '')
-CODEX_THREAD = os.environ.get('CODEX_THREAD_ID')
-CURRENT_SESSION = os.environ.get('CLAUDE_CODE_SESSION_ID') or (f'codex:{CODEX_THREAD}' if CODEX_THREAD else None)
+CURRENT_SESSION = caller_session()
 WINDOW_LOGS = [p for p in (os.environ.get('ROTATION_WINDOW_LOGS') or '').split(':') if p]
 EXIT = {'WAKE': 10, 'STALE': 11, 'QUOTA': 12, 'DIRTY': 13, 'FOREIGN-COMMIT': 14, 'MULTI-EXECUTOR': 15, 'WINDOW-OVERDUE': 16, 'DEVIATION': 17,
-        'CLOSE-OVERDUE': 18}
+        'CLOSE-OVERDUE': 18, 'MANAGER-CHANGED': 20}
 
 
 def read_jsonl(path):
@@ -911,6 +911,8 @@ def build_scene(probe):
     if unv:
         scene['unverifiedDispatches'] = [{k: d.get(k) for k in ('id', 'toolUseId', 'subagentType', 'step', 'attempt', 'ts')}
                                          | {'caller': (d.get('caller') or {}).get('agentId') or 'manager'} for d in unv]
+    if marker := pending_round_marker(events, os.environ.get('ROTATION_RECOVER_MARKER')):
+        scene['pendingRoundMarker'] = marker
     scene['action'] = decide(scene)
     return scene
 
@@ -922,12 +924,7 @@ def ago(ts, now):
 def print_scene(s):
     now = clock()
     p = print
-    p(f"== rotation recover · {os.path.basename(os.path.realpath(s['repo']))} · {s['now']} ==")
-    p(f"head: {s['head']}  (branch {s['branch']})")
-    r = s['round']
-    c = r['commits']
-    p(f"round: {r['rotationId'] or '—'} opened {r['at'] or '—'} prevHead={r['prevHead'] or '—'} · commits "
-      + (f"{c['all']} (main {c['main']} · agent {c['agent']})" if c else '— (range unknown)'))
+    print_scene_header(s)
     p(f"dirty files in the main tree: {len(s['dirty'])}")
     for d in s['dirty'][:40]:
         p(f"  {d['status']} {d['path']}  mtime={iso(d['mtime']) or '—'}")
@@ -1211,6 +1208,8 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
     stopped = wake if stopped is None else stopped
     now = clock()
     events, records = split_records(read_jsonl(EVENTS))
+    if changed := manager_change(events, CURRENT_SESSION):
+        return 'MANAGER-CHANGED', changed
     rnd = current_round(read_jsonl(ROTATIONS))
     agents = agents_of(events, rnd['ts'])
     ex = executor_of(agents)

@@ -41,6 +41,7 @@ from dispatch_holds import SONNET_WORKER, holds  # noqa: E402
 from dispatch_policy import SONNET_TYPE, deny_dispatch, in_force, sonnet_hold  # noqa: E402
 from review_identity import reviewer_type  # noqa: E402
 from review_lifecycle import late_stop, lifecycle, originating_round  # noqa: E402
+from manager_auth import manager_session  # noqa: E402,F401
 from permit_lib import claim, free_permits, model_matches, permit_fits  # noqa: E402
 from transcript_lib import actual, first_prompt, own_running_tasks, tool_use_id  # noqa: E402
 
@@ -87,18 +88,6 @@ def kernel_type(subagent_type, roles):
 
 def new_id(tool_use_id):
     return tool_use_id if isinstance(tool_use_id, str) and tool_use_id else f"d-{secrets.token_hex(8)}"
-
-
-def manager_session(events):
-    """the session the lane's manager runs in: the last manager.start / manager.spawn, unless a manager.stop followed"""
-    session = None
-    for e in events:
-        k = e.get("kind")
-        if k in ("manager.start", "manager.spawn"):
-            session = e.get("managerSession")
-        elif k == "manager.stop":
-            session = None
-    return session
 
 
 def own_tool_use_id(payload):

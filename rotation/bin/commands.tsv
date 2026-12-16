@@ -34,7 +34,8 @@ agent	type	agent_type.sh	-	no	env	conf	agent_type.sh	TYPE | --list	the subagent_
 agent	start	agent_log.sh	start	no	env	conf	agent_log.sh	NAME ROLE MODEL [TASK] [REPORT]	record an agent's start
 agent	end	agent_log.sh	end	no	env	conf	-	NAME ROLE MODEL [TASK] [REPORT]	record an agent's end
 manager	procedure	manager_log.sh	procedure	no	env	cwd	-	[executor]	print the manager or executor procedure from this kernel
-manager	start	manager_log.sh	start	no	env	conf	manager_log.sh		manager.start
+manager	start	manager_log.sh	start	no	env	conf	manager_log.sh	[--takeover REASON]	manager.start
+manager	check	manager_log.sh	check	no	env	conf	-		check the current manager's proof without writing an event
 manager	spawn	manager_log.sh	spawn	no	env	conf	-	AGENT_ID [NAME]	manager.spawn
 manager	resume	manager_log.sh	resume	no	env	conf	-	AGENT_ID quota|restart|wake [NAME]	manager.resume
 manager	verify	manager_log.sh	verify	no	env	conf	-	[--rid RID] N=pass|fail...	manager.verify

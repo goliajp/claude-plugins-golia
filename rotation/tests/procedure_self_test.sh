@@ -5,13 +5,30 @@ ROOT="$(dirname "$BIN")"
 scratch=$(mktemp -d)
 trap 'rm -rf "${scratch:?}"' EXIT
 unset ROTATION_PROJECT_DIR CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID
-cd "$scratch"
+mkdir "$scratch/project"
+cd "$scratch/project"
 git init -q
 bash "$BIN/init.sh" >/dev/null
 
 "$BIN/hardev" manager procedure | cmp - "$ROOT/docs/manager.md"
 "$BIN/hardev" manager procedure executor | cmp - "$ROOT/docs/executor.md"
 bash .claude/rotation/manager_log.sh procedure | cmp - "$ROOT/docs/manager.md"
+
+check_codex_model() {
+  local role=$1 want=$2
+  [ "$("$BIN/hardev" agent codex-model "$role")" = "$want" ]
+}
+check_codex_model fable '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
+check_codex_model opus '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
+check_codex_model lean '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
+check_codex_model executor '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
+check_codex_model designer '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
+check_codex_model collector '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
+for role in unknown worker-sonnet; do
+  rc=0
+  "$BIN/hardev" agent codex-model "$role" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ]
+done
 
 printf '\nROTATION_AGENT_TYPE_DESIGNER=local-designer\n' >> .claude/rotation/rotation.conf
 CLAUDE_CODE_SESSION_ID=manager "$BIN/hardev" agent brief designer > claude.json
@@ -58,4 +75,14 @@ assert deviation["kind"] == "agent.deviation" and deviation["check"]["agentId"] 
 assert deviation["check"]["source"] == "registration"
 assert deviation["check"]["actual"]["model"] == "gpt-6.2-sol"
 PYTHON
+git commit -q --allow-empty -m 'Fixture for the lane worktree'
+git worktree add -q --detach "$scratch/lane"
+old="$scratch/old kernel"
+for skill in rotation rotation-manager; do
+  mkdir -p "$old/skills/$skill"
+  printf '%s\n' "legacy $skill" > "$old/skills/$skill/SKILL.md"
+  fallback=$(sed -n '/^```sh$/,/^```$/p' "$ROOT/skills/$skill/SKILL.md" | sed '1d;$d')
+  printf '%s\n' "$old" > .claude/rotation/kernel.path
+  [ "$(cd "$scratch/lane" && bash -c "$fallback")" = "legacy $skill" ]
+done
 echo 'procedure_self_test: pinned procedure and family briefs passed'

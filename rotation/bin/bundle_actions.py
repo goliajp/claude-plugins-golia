@@ -42,6 +42,8 @@ def checked_reading(page, head, version):
     adapter = os.environ.get("ROTATION_BUNDLE_CHECK_CMD")
     command = ["bash", adapter, head, predicate] if adapter else ["bash", "-c", predicate]
     result = subprocess.run(command, cwd=worktree, text=True, stdout=subprocess.PIPE)
+    if adapter and result.returncode in (64, 75, 124, 255):
+        raise ValueError(f"the bundle check adapter exited {result.returncode} without an admissible result")
     reading = result.stdout.strip()
     if not reading or len(reading.splitlines()) != 1:
         raise ValueError("the bundle predicate must print one reading line even when it exits nonzero")

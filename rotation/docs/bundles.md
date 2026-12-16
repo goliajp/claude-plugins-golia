@@ -58,11 +58,21 @@ returns the recorded reading on stdout.
 
 Put `r<N>.plan.md` beside the bundle page. Its header has `goal`, `expect`
 and `budget`. Each `## step <id>` has `intent`, `claim`, `accept` (with the
-command in backquotes), `expect` and `baseline`. Add class, files, call-site
-evidence and implementation guidance when needed. A supplied file reference
+command in backquotes), `expect` and `baseline`. General and hard steps must include `affected` call-site
+evidence. Add file references and implementation guidance when needed. A supplied file reference
 must resolve at the lane HEAD. Run `hardev rplan check B N` before handing
 off the plan. In flight, update work using `step replan`, `step add` and
 `step drop`.
+
+## Manager decisions
+
+Enforce mode requires the manager to register with `hardev manager start`
+and check with `hardev manager check`. In Claude Code, issue each decision
+as one direct `hardev` tool call. In Codex, use the registered manager
+thread. Use `hardev manager start --takeover 'reason'` to replace an active
+manager. Observe records and reports missing proof while retaining its
+ordinary checks. These checks guard against workflow mistakes within a
+shared account.
 
 ## Recovery and returns
 
@@ -70,7 +80,7 @@ An active unbound round is `UNBOUND`. In enforce mode, executor registration
 and step admission exit 3 and TRIG-13 prevents self-close. Observe mode
 reports the same checks while keeping existing admission and close behavior.
 Bound rounds need a predicate reading from that round, at the current head
-and accepted version, before self-close.
+and accepted version, before self-close. Adapter exits 64, 75, 124 and 255 leave the reading absent.
 
 A returned tag reopens the bundle's integration state. A replacement ready
 tag remains pending until the merging lane's manager runs
@@ -95,8 +105,8 @@ kernel at their rotation boundaries. Publish the plugin update last, after
 the projects it serves use the new kernel. The skill fallback serves
 projects still on a kernel that predates `manager procedure`.
 
-Register the manager before changing a bundle or binding a round.
-The kernel records the manager session on each decision. The Claude Bash
-hook refuses ordinary subagent calls to these commands. Direct script
-execution can bypass the hook, so this is an operational guard while
-managed identity is being implemented.
+Register the manager before changing a bundle or binding a round. In
+enforce mode the kernel verifies the manager's proof when it writes a
+decision. On a lane use `hardev --lane <lane> manager start`, then
+`hardev --lane <lane> manager check`. Enable enforce after these checks
+succeed in a real manager session with the updated plugin.

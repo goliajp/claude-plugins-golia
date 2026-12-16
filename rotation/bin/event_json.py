@@ -34,6 +34,25 @@ registered = None
 fd = os.open(dest, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
 mode = os.environ.get("ROTATION_BUNDLE_MODE")
+decision = False
+proof = None
+problem = None
+if mode in ("observe", "enforce"):
+    sys.dont_write_bytecode = True
+    from manager_auth import DECISIONS, authorization, finish
+    from step_lib import read_events
+
+    decision = out["kind"] in DECISIONS
+    if decision:
+        import copy
+
+        candidate = copy.deepcopy(out)
+        problem, proof = authorization(candidate, read_events(dest))
+        if problem and mode == "enforce":
+            print(f"manager: {problem}", file=sys.stderr)
+            sys.exit(2)
+        if proof:
+            out = candidate
 if os.environ.get("ROTATION_PLAN_MODE") == "bundles" and mode in ("observe", "enforce"):
     if out["kind"] in ("agent.start", "rotation.start", "step.add"):
         sys.dont_write_bytecode = True
@@ -79,7 +98,15 @@ elif (out["kind"] in ("round.unbundled", "round.attributed")
     sys.dont_write_bytecode = True
     from round_append import checked_round
 
-    records, rc = checked_round(out, dest)
+    records, rc = checked_round(out, dest, defer_initial=decision)
+elif out["kind"] == "manager.verify" and (out.get("manager") or {}).get("rid") and not out.get("managerStart"):
+    sys.dont_write_bytecode = True
+    from manager_auth import legacy_record_manager
+    from step_lib import read_events
+
+    if legacy_problem := legacy_record_manager(out, read_events(dest)):
+        print(f"manager verify: {legacy_problem}", file=sys.stderr)
+        sys.exit(2)
 elif out["kind"] == "lane.accepted":
     sys.dont_write_bytecode = True
     from lane_receipt import checked_lane_acceptance
@@ -103,6 +130,30 @@ elif out["kind"] == "rotation.end":
                 print(f"TRIG-13 FAIL {detail}", file=sys.stderr)
                 sys.exit(5)
     records, close_next = close_with_carry(out, dest)
+if decision and rc == 0 and any(row is out for row in records):
+    if proof:
+        problem = finish(out, proof)
+    if problem:
+        if mode == "enforce":
+            print(f"manager: {problem}", file=sys.stderr)
+            sys.exit(2)
+        print(f"MANAGER OBSERVE: {problem}", file=sys.stderr)
+        out.update(managerProof=None, managerProofProblem=problem)
+        out.pop("managerStart", None)
+        if out["kind"] == "manager.start" and isinstance(out.get("manager"), dict):
+            for field in ("takeover", "replaces", "threadKind", "warning"):
+                out["manager"].pop(field, None)
+    initial = out.pop("_managerInitial", None)
+    for row in records:
+        row.pop("_managerInitial", None)
+        if row is not out and row.get("kind") in DECISIONS:
+            for key in ("managerSession", "managerStart", "managerProof", "managerProofProblem"):
+                if key in out:
+                    row[key] = out[key]
+    if initial:
+        from round_append import write_initial
+
+        write_initial(initial)
 data = "".join(map(encode, records)).encode()
 while data:
     data = data[os.write(fd, data):]

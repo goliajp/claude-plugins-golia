@@ -6,7 +6,7 @@ import secrets
 import sys
 from pathlib import Path
 
-from bundle_manager import record_manager
+from manager_auth import legacy_record_manager
 from review_append import ancillary, current_round, observed_round
 from round_context import state_for_log
 from step_lib import read_events
@@ -31,9 +31,9 @@ def annotate(record, events, state):
     return [record], 0
 
 
-def checked_round(record, path):
+def checked_round(record, path, defer_initial=False):
     events = read_events(path)
-    if problem := record_manager(record, events):
+    if not record.get("managerStart") and (problem := legacy_record_manager(record, events)):
         return refuse(problem)
     state = state_for_log(path, events)
     active = current_round()
@@ -62,7 +62,9 @@ def checked_round(record, path):
         if body["kind"] == "repair" and body.get("for") not in state.bundles:
             return refuse("repair requires a recorded bundle from this lane")
     try:
-        record["rotationId"] = active or cold_round(record)
+        record["rotationId"] = active or cold_round(record, write=not defer_initial)
+        if not active and defer_initial:
+            record["_managerInitial"] = record["rotationId"]
     except ValueError as error:
         return refuse(str(error))
     if active in state.starts:
@@ -97,13 +99,17 @@ def admission_problem(record, path):
     return None
 
 
-def cold_round(record):
+def cold_round(record, write=True):
     rid = os.environ.get("ROTATION_ROTATION_ID") or f"r-{record['ts']}-{secrets.token_hex(2)}"
     if not re.fullmatch(r"r-[0-9]+-[0-9a-f]{4}", rid):
         raise ValueError("ROTATION_ROTATION_ID must be r-<epoch>-<4 hex>")
-    marker = Path(os.environ["AUTORUN_EVENT_INITIAL"])
-    marker.write_text(rid + "\n", encoding="utf-8")
+    if write:
+        write_initial(rid)
     return rid
+
+
+def write_initial(rid):
+    Path(os.environ["AUTORUN_EVENT_INITIAL"]).write_text(rid + "\n", encoding="utf-8")
 
 
 def executor_start(record, path):

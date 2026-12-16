@@ -133,7 +133,8 @@ if [ "$handoff" -eq 1 ]; then
       depth=${HARDEV_HANDOFF_DEPTH:-0}
       case "$depth" in
         [0-7]) ;;
-        *) die "kernel handoff loop or invalid depth (limit: eight transfers)" ;;
+        *[!0-9]*) depth=0 ;;
+        *) die "kernel handoff loop (limit: eight transfers)" ;;
       esac
       HARDEV_HANDOFF_DEPTH=$((depth + 1)) exec "$pinned_hardev" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
     fi
@@ -264,5 +265,25 @@ fi
 if [ "$R_SCRIPT" = "-" ]; then
   self_cmd
   exit 0
+fi
+# Only direct decision routes carry these markers into the event writer.
+unset HARDEV_MANAGER_EVENTS HARDEV_MANAGER_DIGEST
+case "$LABEL" in
+  "bundle open"|"bundle accept"|"bundle revise"|"bundle park"|"bundle close"|\
+  "rplan accept"|"rplan start"|"rplan revise"|\
+  "manager start"|"manager check"|"manager spawn"|"manager resume"|"manager verify"|"manager stop")
+    HARDEV_MANAGER_EVENTS=${LABEL/ /.} ;;
+  "round bind") HARDEV_MANAGER_EVENTS="rplan.start round.unbundled" ;;
+  "round attribute") HARDEV_MANAGER_EVENTS=round.attributed ;;
+  "step rule") HARDEV_MANAGER_EVENTS=step.ruling ;;
+  "lane accept") HARDEV_MANAGER_EVENTS=lane.accepted ;;
+  "plan revise") HARDEV_MANAGER_EVENTS=plan.revise ;;
+esac
+if [ -n "${HARDEV_MANAGER_EVENTS:-}" ]; then
+  export HARDEV_MANAGER_EVENTS
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+    HARDEV_MANAGER_DIGEST=$(python3 -B "$BIN/manager_permit.py" digest ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}) || exit 2
+    export HARDEV_MANAGER_DIGEST
+  fi
 fi
 exec "$BIN/$R_SCRIPT" ${ARGS[@]+"${ARGS[@]}"}
