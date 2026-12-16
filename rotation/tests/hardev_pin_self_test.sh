@@ -65,6 +65,24 @@ verify "the main project's pin applies from an external worktree" "$pinned" "$(c
 verify "self version reports the distinct pinned version" 'hardev 9.8.7 (conf format 1)' \
   "$("$BIN/hardev" --project ../project self version)"
 
+# A fixture without the new handoff bookkeeping exercises nested PATH calls in every run.
+legacy_fixture="$scratch/legacy-fixture"
+mkdir -p "$legacy_fixture/bin"
+cat > "$legacy_fixture/bin/hardev" <<'LEGACY'
+#!/usr/bin/env bash
+case "$1" in
+  nested) exec hardev inner ;;
+  inner) exec hardev self path ;;
+  self) dirname "$(dirname "$0")" ;;
+esac
+LEGACY
+chmod +x "$legacy_fixture/bin/hardev"
+printf '%s\n' "$legacy_fixture" > "$project/.claude/rotation/kernel.path"
+verify "nested PATH calls work through a launcher without handoff bookkeeping" "$legacy_fixture" "$(
+  cd "$project" && PATH="$BIN:$PATH" "$BIN/hardev" nested
+)"
+printf '%s\n' "$pinned" > "$project/.claude/rotation/kernel.path"
+
 if [ -n "${HARDEV_TEST_LEGACY_KERNEL:-}" ]; then
   printf '%s\n' "$HARDEV_TEST_LEGACY_KERNEL" > "$project/.claude/rotation/kernel.path"
   expected=$("$HARDEV_TEST_LEGACY_KERNEL/bin/hardev" self version)
