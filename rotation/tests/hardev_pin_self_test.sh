@@ -77,10 +77,12 @@ if [ -n "${HARDEV_TEST_LEGACY_KERNEL:-}" ]; then
   printf '%s\n' "$pinned" > "$project/.claude/rotation/kernel.path"
   old="$scratch/old-kernel"
   cp -R "$HARDEV_TEST_LEGACY_KERNEL" "$old"
-  chmod u+w "$old/bin/commands.tsv"
+  chmod -R u+w "$old"
   printf 'nested\t-\tnested.sh\t-\tno\tenv\tconf\t-\t\tfixture\n' >> "$old/bin/commands.tsv"
-  printf '#!/usr/bin/env bash\nexec hardev self path\n' > "$old/bin/nested.sh"
-  chmod +x "$old/bin/nested.sh"
+  printf 'inner\t-\tinner.sh\t-\tno\tenv\tconf\t-\t\tfixture\n' >> "$old/bin/commands.tsv"
+  printf '#!/usr/bin/env bash\nexec hardev inner\n' > "$old/bin/nested.sh"
+  printf '#!/usr/bin/env bash\nexec hardev self path\n' > "$old/bin/inner.sh"
+  chmod +x "$old/bin/nested.sh" "$old/bin/inner.sh"
   printf '%s\n' "$old" > "$project/.claude/rotation/kernel.path"
   verify "an unpatched kernel child can call hardev by name" "$old" \
     "$(PATH="$BIN:$PATH" "$BIN/hardev" --project ../project nested)"
@@ -96,6 +98,15 @@ verify "an alias delegates to the pinned launcher" "$scratch/alias" "$(cd "$proj
 trace="$scratch/launches"
 (cd "$project" && TEST_LAUNCH_TRACE="$trace" "$pinned/bin/hardev" self path >/dev/null)
 verify "the same executable is entered once through an alias" entry "$(cat "$trace")"
+verify "the pinned launcher ignores inherited depth when it runs locally" "$pinned" "$(
+  HARDEV_HANDOFF_DEPTH=8 "$pinned/bin/hardev" --project "$project" self path
+)"
+verify "self override ignores an invalid inherited depth" "$(dirname "$BIN")" "$(
+  HARDEV_HANDOFF_DEPTH=invalid HARDEV_KERNEL=self "$BIN/hardev" --project "$project" self path
+)"
+out=$(HARDEV_HANDOFF_DEPTH=invalid HARDEV_DRY_RUN=1 "$BIN/hardev" --project "$project" init --force)
+case "$out" in *'exec '*'/init.sh --force') ;; *) printf 'FAIL init recovery: %s\n' "$out"; exit 1 ;; esac
+
 
 printf '%s\n%s\n' "$pinned" ignored > "$project/.claude/rotation/kernel.path"
 verify "only the first pin line is used" "$pinned" "$("$BIN/hardev" --project ../project self path)"
