@@ -22,3 +22,64 @@ def open_bundle(record, path):
         return refuse(f"close or park {', '.join(active)} first")
     accepted = {key: body[key] for key in ("id", "lane", "rounds", "sha256", "file")}
     return [record, ancillary(record, "bundle.accept", "bundle", accepted)], 0
+
+
+def current_reading(events, bundle, version, head):
+    for row in reversed(events):
+        body = row.get("bundle") or {}
+        if (row["kind"] == "bundle.reading" and body.get("id") == bundle
+                and body.get("sha256") == version and row.get("head") == head):
+            return body
+    return None
+
+
+def checked_bundle(record, path):
+    from review_append import current_round, observed_round
+
+    verb = record["kind"]
+    if verb == "bundle.open":
+        return open_bundle(record, path)
+    events = read_events(path)
+    state = RoundState(events)
+    body = record["bundle"]
+    current = state.bundles.get(body["id"])
+    if not current:
+        return refuse(f"{body['id']} is not recorded in this lane")
+    active = current_round()
+    if (record.get("rotationId") or "") != active or observed_round(events, active) != active:
+        return refuse("the round changed during the bundle operation")
+    if verb == "bundle.revise":
+        other = [bundle.id for bundle in state.bundles.values() if bundle.id != current.id and bundle.status == "open"]
+        if other:
+            return refuse(f"close or park {', '.join(other)} first")
+        return [record], 0
+    if verb == "bundle.park":
+        if current.status != "open" or (current.id in state.bound.get(active, {}) and active not in state.ends):
+            return refuse("only an open bundle between rounds can be parked")
+        return [record], 0
+    if body["sha256"] != current.version or body["head"] != record["head"]:
+        return refuse("the accepted bundle version or lane head changed")
+    if current.status == "met" and current_reading(events, current.id, current.version, record["head"]):
+        return [], 0
+    if current.status != "open":
+        return refuse(f"{current.id} is {current.status}; revise before checking or closing")
+    accepted = next((e["bundle"] for e in reversed(events) if e["kind"] in ("bundle.open", "bundle.revise")
+                     and (e.get("bundle") or {}).get("id") == current.id
+                     and (e.get("bundle") or {}).get("sha256") == current.version), {})
+    expected = accepted.get("expect")
+    if verb == "bundle.reading":
+        if current.id not in state.bound.get(active, {}):
+            return refuse("bundle check requires the current round to be bound to this bundle")
+        if body["reading"] != expected:
+            return [record], 0
+        close = {"id": current.id, "result": "met", "reading": body["reading"], "auto": True,
+                 "sha256": current.version}
+        return [record, ancillary(record, "bundle.close", "bundle", close)], 0
+    reading = current_reading(events, current.id, current.version, record["head"])
+    if reading is None:
+        return refuse("no bundle reading at this head and version; run hardev bundle check")
+    result = "met" if reading["reading"] == expected else "unmet"
+    if result == "unmet" and not body.get("next"):
+        return refuse("an unmet bundle needs --next retry, split, or drop")
+    body.update(result=result, reading=reading["reading"], auto=False)
+    return [record], 0

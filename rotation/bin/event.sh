@@ -256,6 +256,8 @@ if kind == 'permit.issue':
 if kinds_lib.row(kind) is None:
     print(f"event.sh: kind '{kind}' has no row in kinds.tsv: recorded, never counted as the executor's activity", file=sys.stderr)
 gone = kinds_lib.missing(kind, doc)
+if kind == "bundle.close" and doc.get("bundleProtocol") == 2:
+    gone = [field for field in gone if field != "bundle.result"]
 if gone:
     fail(f"{kind} needs " + ' '.join(f'{k}=' for k in gone))
 # an acceptance or a round's binding carries a sha256 bundle.sh computed after the mechanical check; written by hand
@@ -299,8 +301,10 @@ if kind == "step.ruling":
         "codex:" + os.environ["CODEX_THREAD_ID"] if os.environ.get("CODEX_THREAD_ID") else None
     )
     doc["managerAgent"] = os.environ.get("CLAUDE_CODE_AGENT_ID") or os.environ.get("CODEX_THREAD_ID")
-if "bundleProtocol" in doc and (kind not in ("bundle.open", "rplan.start") or os.environ.get("ROTATION_BUNDLE_WRITER") != "1"):
+if "bundleProtocol" in doc and (kind not in ("bundle.open", "bundle.reading", "bundle.close", "bundle.revise", "bundle.park", "rplan.start") or os.environ.get("ROTATION_BUNDLE_WRITER") != "1"):
     fail("bundleProtocol is recorded by hardev bundle or round")
+if kind in ("bundle.reading", "bundle.park") and doc.get("bundleProtocol") != 2:
+    fail(f"{kind} is recorded by hardev bundle")
 if kind in ('round.unbundled', 'round.attributed'):
     fail(f"{kind} is recorded by hardev round")
 if kind in ('rplan.accept', 'rplan.start', 'bundle.accept') and os.environ.get('ROTATION_BUNDLE_WRITER') != '1':

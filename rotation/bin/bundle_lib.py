@@ -288,6 +288,17 @@ def main(argv):
     v2 = os.environ.get("ROTATION_PLAN_MODE") == "bundles" and os.environ.get("ROTATION_BUNDLE_MODE") in ("observe", "enforce")
     if v2 and verb == "open":
         open_v2(rest)
+    elif v2 and verb in ("check", "close", "revise", "park"):
+        from bundle_actions import dispatch
+        from round_state import RoundState
+
+        if not rest:
+            die(f"bundle {verb} requires a bundle id")
+        state = RoundState(e for e in events if e["_lane"] == LANE)
+        current = state.bundles.get(rest[0])
+        if not current:
+            die(f"{rest[0]} is not a bundle in this lane")
+        dispatch(verb, rest, bundle_dir(rest[0]), current, os.environ["ROTATION_HEAD"], rel, record)
     elif v2 and verb == "bind":
         bind_v2(rest, events)
     elif verb in ('open', 'accept', 'revise', 'close'):

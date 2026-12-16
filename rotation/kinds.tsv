@@ -83,6 +83,8 @@ round.attributed	manager	no	round.rid round.bundle round.basis	historical attrib
 bundle.open	manager	no	bundle.id bundle.text	bundle.sh open
 bundle.accept	manager	no	bundle.id bundle.sha256 bundle.rounds	bundle.sh accept: the bundle page frozen by its sha256, with the rounds it plans
 bundle.revise	manager	no	bundle.id bundle.text bundle.basis	bundle.sh revise
+bundle.reading	executor	no	bundle.id bundle.reading bundle.sha256	hardev bundle check
+bundle.park	manager	no	bundle.id bundle.basis	hardev bundle park
 bundle.close	manager	no	bundle.id bundle.result	bundle.sh close: met | unmet
 rplan.accept	manager	no	rplan.bundle rplan.n rplan.sha256 rplan.stage	bundle.sh rplan accept: pre | final
 rplan.start	manager	no	rplan.bundle rplan.n rplan.version	bundle.sh rplan start: binds the round to the plan

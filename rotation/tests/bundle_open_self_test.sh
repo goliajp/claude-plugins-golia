@@ -83,6 +83,25 @@ ROTATION_MANAGER_IDLE=1 "$BIN/hardev" agent end first rotation opus >/dev/null
 ROTATION_AGENT_ID=exec-second "$BIN/hardev" agent start second rotation opus >/dev/null
 "$BIN/hardev" step add parsed --class mech --plan .claude/bundles/main/fix-tools/r1.plan.md 'test the binding' >/dev/null
 
+"$BIN/hardev" bundle check fix-tools >/dev/null
+"$BIN/hardev" bundle check fix-tools >/dev/null
+"$BIN/hardev" bundle close fix-tools >/dev/null
+python3 - <<'PYTHON'
+import json
+import subprocess
+from pathlib import Path
+
+rows = [json.loads(line) for line in Path(".claude/rotation-state/events.jsonl").read_text().splitlines()]
+reading, = [row for row in rows if row["kind"] == "bundle.reading"]
+closed, = [row for row in rows if row["kind"] == "bundle.close"]
+assert reading["head"] == subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+assert reading["rotationId"] == closed["rotationId"]
+assert reading["bundle"]["reading"] == closed["bundle"]["reading"] == "same=2 of 2"
+assert closed["bundle"]["auto"] is True and closed["bundle"]["result"] == "met"
+PYTHON
+"$BIN/hardev" bundle revise fix-tools --basis 'Review found a new requirement' --rounds 1 >/dev/null
+grep -q '"kind":"bundle.revise"' .claude/rotation-state/events.jsonl
+
 : > .claude/rotation-state/events.jsonl
 : > .claude/rotation-state/rotation.current
 rc=0

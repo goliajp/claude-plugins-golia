@@ -75,6 +75,8 @@ bundle	-	bundle.sh	-	no	env	conf	bundle.sh		legacy bundle and plan verbs (after 
 bundle	open	bundle.sh	open	no	env	conf	-	BUNDLE GOAL...	bundle.open
 bundle	accept	bundle.sh	accept	no	env	conf	-	BUNDLE	freeze the bundle page; bundle.accept with its sha256
 bundle	revise	bundle.sh	revise	no	env	conf	-	BUNDLE --basis WHY TEXT...	bundle.revise
+bundle	check	bundle.sh	check	no	env	conf	-	BUNDLE	run the accepted predicate and record its reading
+bundle	park	bundle.sh	park	no	env	conf	-	BUNDLE --basis TEXT	park the current bundle between rounds
 bundle	close	bundle.sh	close	no	env	conf	-	BUNDLE met|unmet READING...	bundle.close
 round	bind	round.sh	bind	no	env	conf	-	BUNDLE [--n N] | --none KIND [--for BUNDLE] TEXT	bind the current round or declare it out of bundle
 round	attribute	round.sh	attribute	no	env	conf	-	RID BUNDLE --basis TEXT	attribute a recorded round without changing its binding
