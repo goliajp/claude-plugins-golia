@@ -137,7 +137,7 @@ def decisions(f):
     snapshot = f.log.read_bytes()
     for kind in sorted(desired):
         out = f.run("python3", "-B", BIN / "event_json.py", "kind=" + kind, rc=2,
-                    identity={**f.claude, "AUTORUN_APPEND_TO": str(f.log)})
+                    identity={**f.claude, "AUTORUN_APPEND_TO": str(f.log), "ROTATION_BUNDLE_MODE": "enforce"})
         assert "hardev command directly" in out.stderr, (kind, out)
     f.run("bash", BIN / "manager_log.sh", "stop", rc=2, identity=f.claude)
     f.call("event", "add", "manager.stop", f"managerSession={CLAUDE}", rc=2, identity=f.claude)
@@ -175,8 +175,8 @@ def takeover(f):
     assert "takeover" in f.call("manager", "start", rc=2, identity=f.codex).stderr
     assert "child thread" in f.call("manager", "start", "--takeover", "replacement",
                                    rc=2, identity={"CODEX_THREAD_ID": CHILD}).stderr
-    before = f.row()["managerStart"] if "managerStart" in f.row() else json.loads(
-        f.log.read_text().splitlines()[0])["id"]
+    before = next(row["id"] for row in map(json.loads, f.log.read_text().splitlines())
+                  if row["kind"] == "manager.start")
     f.call("manager", "start", "--takeover", "quota", identity=f.codex)
     row = f.row()
     assert row["manager"]["replaces"] == before and row["manager"]["reason"] == "quota"
