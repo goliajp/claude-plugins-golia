@@ -104,8 +104,11 @@ def issue(path, tool_use):
     with (root / ".issue.lock").open("a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
         path.parent.mkdir(mode=0o700, exist_ok=True)
-        expire_sessions(root, path.parent)
         write_permit(path, tool_use)
+        try:
+            expire_sessions(root, path.parent)
+        except OSError:
+            pass
 
 
 def write_permit(path, tool_use):

@@ -118,6 +118,22 @@ while [ "$#" -gt 0 ]; do
 done
 : "${STOPPED:=$WAKE}"
 
+watch_observations() {
+  local line seen=$'\n'
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      'MANAGER OBSERVE: MANAGER-CHANGED '*)
+        case "$seen" in *$'\n'"$line"$'\n'*) continue ;; esac
+        seen+="$line"$'\n' ;;
+    esac
+    printf '%s\n' "$line" >&2
+  done
+}
+
+if [ "$ONCE" -eq 0 ] && { [ "$ALL" -eq 1 ] || [ "${ROTATION_BUNDLE_MODE:-}" = observe ]; }; then
+  exec 2> >(watch_observations)
+fi
+
 if [ "$ALL" -eq 1 ]; then
   . "$SCRIPT_DIR/lane_lib.sh"
   # one floor for every lane, taken now, handed to each one-pass child (ROTATION_WATCH_FLOOR)

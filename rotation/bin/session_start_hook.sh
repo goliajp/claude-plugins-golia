@@ -14,8 +14,15 @@ if [ -d "$PROJECT_ROTATION_DIR" ]; then
   _kp="$PROJECT_ROTATION_DIR/kernel.path"
   _kdir=$(head -1 "$_kp" 2>/dev/null)
   case "$_kdir" in *[[:space:]]) _kdir="" ;; /*) ;; *) _kdir="" ;; esac
-  if [ -z "$_kdir" ] || { [ ! -f "$_kdir/.rotation-release" ] && [ ! -x "$_kdir/bin/hardev" ]; }; then
-    printf '%s\n' "${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}" > "$_kp.tmp.$$" && mv -f "$_kp.tmp.$$" "$_kp"
+  _plugin_root=${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}
+  _cached=${_kdir##*/plugins/cache/}
+  _refresh=0
+  [ -x "$_kdir/bin/hardev" ] || _refresh=1
+  if [[ "$_cached" =~ ^[^/]+/rotation/[^/]+/?$ ]] && [ "${_kdir%/}" != "${_plugin_root%/}" ]; then
+    _refresh=1
+  fi
+  if [ -z "$_kdir" ] || { [ "$_refresh" -eq 1 ] && [ ! -f "$_kdir/.rotation-release" ]; }; then
+    printf '%s\n' "$_plugin_root" > "$_kp.tmp.$$" && mv -f "$_kp.tmp.$$" "$_kp"
   fi
 fi
 source=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1] or "{}").get("source") or "")' "$input" 2>/dev/null)

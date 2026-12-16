@@ -52,7 +52,7 @@ In a session whose working directory is inside the project's git or alt reposito
 
 | Path | What |
 |---|---|
-| `.claude/rotation/kernel.path` | the selected kernel root. SessionStart initializes a missing or unusable path. To move to a new plugin install while the old path is still usable, use `hardev init --force`. Release pins also survive initialization; manage them with the [release commands](#update). |
+| `.claude/rotation/kernel.path` | the selected kernel root. SessionStart initializes a missing or unusable path and refreshes stale plugin-cache installs. To change a source pin, invoke the desired kernel's `bin/hardev init --force`. Release pins also survive initialization; manage them with the [release commands](#update). |
 | `.claude/rotation/<script>` | two-line shims for every kernel entry point (`trigger.sh`, `doctor.sh`, `recover.sh`, `watchdog.sh`, `agent_log.sh`, `event.sh`, `close_plan.sh`, …): `exec "$(cat kernel.path)/bin/<script>" "$@"`. Documents and adapter scripts keep calling `.claude/rotation/<script>`; `lib.sh` is a one-line source shim |
 | `.claude/rotation/project.sh` | from `templates/project.sh.example`, written once, never overwritten: directories and the adapter commands |
 | `.claude/rotation/rotation.conf` | from `templates/rotation.conf.example`, written once: thresholds, axes, stamp list, switches |
@@ -94,7 +94,7 @@ Last line `DOCTOR PASS kernel=<x.y.z> conf=<sha256 prefix>` means the project ca
 `hooks/hooks.json` registers four hooks; all run in the session's working directory and find the project root with `git rev-parse --show-toplevel`. Claude Code starts them from the plugin root; when the project's `kernel.path` names a release that holds the same script, each hook first execs the release's copy with the same arguments, environment and stdin (`bin/hook_release.sh`), so the hooks run the code the shims run.
 
 - `Stop` → `bin/stop_hook.sh`: runs the project's after-write hook, then the INV-1..6 gate while an intent is pending. Always exits 0.
-- `SessionStart` (`startup` and `resume`) → `bin/session_start_hook.sh`: initializes or repairs `kernel.path`, preserving usable source and release pins; on `resume`, while `manager.active` exists, prints the recovery page into the session.
+- `SessionStart` (`startup` and `resume`) → `bin/session_start_hook.sh`: initializes or repairs `kernel.path` and refreshes stale plugin-cache installs, preserving usable source and release pins; on `resume`, while `manager.active` exists, prints the recovery page into the session.
 - `PreToolUse` on `Agent` → `bin/dispatch_hook.sh`: records an `Agent` call of the round (from the manager session or an agent of its chain) as `agent.dispatch` with the model and effort its type's tier expects; with `ROTATION_DISPATCH_MODE=enforce` it refuses `general-purpose` and a model or effort other than the tier's. Calls from other sessions are left alone.
 - `SubagentStop` → `bin/subagent_stop_hook.sh`: when the stopping subagent's id is one the session registered through `agent_log.sh`, records `agent.stop` for the round's executor or one `agent.end` for a worker — the mechanical event the watchdog's WAKE reads — with the model and effort read from its transcript; when it answers a recorded dispatch, one check event (`agent.verified`, `agent.deviation`, `agent.unverified`). Unknown ids write nothing.
 
@@ -144,6 +144,7 @@ claude plugin uninstall rotation
 
 ## Changelog
 
+- **2.7.2** — Manager receipts remain available when old receipt cleanup fails. Observe watchdogs report each manager change once per run. SessionStart refreshes superseded plugin-cache pins and preserves source and release pins.
 - **2.7.1** — Bundle decisions in enforce mode require a registered manager and proof from the current session. Observe mode reports manager mismatches while the watchdog continues. SessionStart preserves usable source and release pins. Install the launcher first, pin projects at their round boundaries, and publish the plugin before enabling enforce.
 - **2.7.0** — Bundle v2 adds a shared manager procedure, explicit round binding, versioned readings, and receipts for returned lane work. The launcher follows each project's pinned kernel. Start with observe mode and follow the [bundle rollout order](docs/bundles.md).
 

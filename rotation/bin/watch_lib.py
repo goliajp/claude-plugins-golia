@@ -117,7 +117,8 @@ def manager_change(events, session):
         message = f"MANAGER-CHANGED session={current['managerSession']} at {current.get('at')}"
         if mode == "enforce":
             return f"{message} · restart the watchdog from the current manager"
-        print(f"MANAGER OBSERVE: {message}", file=sys.stderr)
+        lane = os.environ.get("ROTATION_LANE_LABEL", "main")
+        print(f"MANAGER OBSERVE: {message} lane={lane}", file=sys.stderr)
     return None
 
 

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -140,6 +141,12 @@ def cleanup_receipts(f):
     f.hook(argv)
     assert not ended.exists()
     assert f.receipt(argv).is_file() and len(list((root / "live").iterdir())) == 1
+    obstacle = root / "cannot-expire" / ("a" * 64)
+    obstacle.mkdir(parents=True)
+    os.utime(obstacle, (old, old))
+    os.utime(obstacle.parent, (old, old))
+    f.hook(("help",))
+    assert f.receipt(("help",)).is_file() and obstacle.is_dir()
 
 
 def decisions(f):
@@ -199,7 +206,7 @@ def takeover(f):
     assert row["manager"]["threadKind"] == "root" and row["managerProof"]["kind"] == "codex-thread"
     f.hook(("manager", "verify", "1=pass"))
     old_manager = f.call("manager", "verify", "1=pass", rc=2, identity=f.claude)
-    assert f"since {row['at']}" in old_manager.stderr
+    assert f"since {row['at']}" in old_manager.stderr and "--takeover 'reason'" in old_manager.stderr
     ambiguous = {**f.claude, **f.codex}
     f.call("manager", "verify", "1=pass", rc=2, identity=ambiguous)
     f.call("manager", "verify", "1=pass", identity={**ambiguous, "ROTATION_AGENT_FAMILY": "codex"})
@@ -238,6 +245,17 @@ def compatibility(f):
     replacement = {"CLAUDE_CODE_SESSION_ID": "new-manager"}
     f.call("manager", "start", identity=replacement)
     assert "MANAGER OBSERVE: MANAGER-CHANGED" in f.call(*watch, identity=replacement).stderr
+    with subprocess.Popen(["hardev", "watch", "--interval", "1", "--stale", "99999999"], cwd=f.repo,
+                          env={**f.env, **replacement}, text=True, stderr=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL, start_new_session=True) as loop:
+        try:
+            loop.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(loop.pid, signal.SIGTERM)
+            _, warnings = loop.communicate(timeout=5)
+        else:
+            raise AssertionError("observe watchdog exited before the timeout")
+    assert warnings.count("MANAGER OBSERVE: MANAGER-CHANGED") == 1, warnings
     out = f.call("manager", "verify", "2=pass", identity=f.claude)
     assert "MANAGER OBSERVE" in out.stderr and f.row()["managerProof"] is None, (out, f.row())
     f.mode("")
