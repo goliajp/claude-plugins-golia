@@ -223,8 +223,10 @@ autorun_project_name() {
 # a lane driven from the main tree is judged at its branch, not at the main tree's HEAD
 autorun_git_head() {
   local ref=HEAD
+  local -a opts=()
+  [ "${1:-}" = full ] || opts=(--short)
   [ -n "$ROTATION_LANE" ] && [ -n "${ROTATION_BASE_BRANCH:-}" ] && ref="$ROTATION_BASE_BRANCH"
-  "$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --short "$ref" 2>/dev/null || echo unknown
+  "$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse ${opts[@]+"${opts[@]}"} "$ref" 2>/dev/null || echo unknown
 }
 
 # Returns mtime-age in seconds, or empty string if file missing.
@@ -343,13 +345,13 @@ autorun_record_event() {
   local now_ts
   now_ts=$(date +%s)
   AUTORUN_APPEND_TO="$EVENTS_LOG" AUTORUN_EVENT_INTENT="$INTENT_FILE" AUTORUN_EVENT_PROJECT="$PROJECT_DIR" \
-    AUTORUN_EVENT_ROTATIONS="$ROTATIONS_LOG" AUTORUN_EVENT_INITIAL="$STATE_DIR/rotation.current" autorun_emit_jsonl \
+    AUTORUN_EVENT_LANE="${lane_name:-main}" AUTORUN_EVENT_ROTATIONS="$ROTATIONS_LOG" AUTORUN_EVENT_INITIAL="$STATE_DIR/rotation.current" autorun_emit_jsonl \
     "at=$(autorun_now_iso)" \
     "ts=int:$now_ts" \
     "id=$now_ts-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" \
     "kind=$kind" \
     "rotationId=${ROTATION_REVIEW_ROUND-$(autorun_current_rotation_id)}" \
-    "head=$(autorun_git_head)" \
+    "head=$(autorun_git_head "${AUTORUN_EVENT_HEAD_MODE:-}")" \
     ${lane_kv[@]+"${lane_kv[@]}"} \
     "$@" \
     ${run_kv[@]+"${run_kv[@]}"} || return

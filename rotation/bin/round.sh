@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
 usage() {
-  echo 'usage: hardev round next | bind BUNDLE [--n N] | bind --none merge|repair|close-only [--for BUNDLE] TEXT | attribute RID BUNDLE --basis TEXT' >&2
+  echo 'usage: hardev round next | prompt | bind BUNDLE [--n N] | bind --none merge|repair|close-only [--for BUNDLE] TEXT | attribute RID BUNDLE --basis TEXT' >&2
   exit 2
 }
 payload() {
@@ -21,18 +21,9 @@ verb=${1:-}
 [ "$#" -gt 0 ] || usage
 shift
 case "$verb" in
-  next)
+  next|prompt)
     [ "$#" -eq 0 ] || usage
-    exec python3 - "$SCRIPT_DIR" "$EVENTS_LOG" "$(autorun_current_rotation_id)" <<'PY'
-import sys
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, sys.argv[1])
-from round_state import RoundState
-from step_lib import read_events
-
-print(RoundState(read_events(sys.argv[2])).next_action(sys.argv[3]))
-PY
+    exec python3 "$SCRIPT_DIR/round_view.py" "$verb" "$EVENTS_LOG" "$(autorun_current_rotation_id)" "$(dirname "$CLAUDE_DIR")"
     ;;
   bind)
     [ "$#" -gt 0 ] || usage

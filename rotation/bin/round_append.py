@@ -61,3 +61,28 @@ def checked_round(record, path):
     if record["kind"] == "rplan.start":
         return [ancillary(record, "rplan.accept", "rplan", record["rplan"]), record], 0
     return [record], 0
+
+
+def admission_problem(record, path):
+    kind = record["kind"]
+    if kind == "agent.start" and (record.get("agent") or {}).get("role") != "rotation":
+        return None
+    if kind not in ("agent.start", "rotation.start", "step.add"):
+        return None
+    events = read_events(path)
+    state = RoundState(events)
+    rid = current_round()
+    if (record.get("rotationId") or "") != rid or observed_round(events, rid) != rid:
+        return "the round changed; run hardev round next before retrying"
+    bound = state.bound.get(rid)
+    if not bound and rid not in state.unbundled:
+        return f"bind the round before registration or step add; run hardev round next ({state.next_action(rid)})"
+    plan = (record.get("step") or {}).get("plan")
+    if bound and plan:
+        project = Path(os.environ["AUTORUN_EVENT_PROJECT"])
+        lane = os.environ["AUTORUN_EVENT_LANE"]
+        allowed = [(project / ".claude" / "bundles" / lane / bundle).resolve() for bundle in bound]
+        plan_path = (project / plan.partition("#")[0]).resolve()
+        if not any(root in plan_path.parents for root in allowed):
+            return "step plan is outside this round's bound bundle"
+    return None

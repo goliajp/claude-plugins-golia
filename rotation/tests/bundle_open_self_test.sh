@@ -75,3 +75,27 @@ assert plan["rplan"] == bound["rplan"]
 assert plan["rplan"]["bundleVersion"] == accepted["bundle"]["sha256"]
 PYTHON
 echo 'bundle_open_self_test: mechanical plan check and single binding passed'
+
+printf 'ROTATION_BUNDLE_MODE=enforce\n' >> .claude/rotation/rotation.conf
+"$BIN/hardev" round prompt | grep -q '^## step tools$'
+ROTATION_AGENT_ID=exec-first "$BIN/hardev" agent start first rotation opus >/dev/null
+ROTATION_MANAGER_IDLE=1 "$BIN/hardev" agent end first rotation opus >/dev/null
+ROTATION_AGENT_ID=exec-second "$BIN/hardev" agent start second rotation opus >/dev/null
+"$BIN/hardev" step add parsed --class mech --plan .claude/bundles/main/fix-tools/r1.plan.md 'test the binding' >/dev/null
+
+: > .claude/rotation-state/events.jsonl
+: > .claude/rotation-state/rotation.current
+rc=0
+ROTATION_AGENT_ID=exec-refused "$BIN/hardev" agent start third rotation opus > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 3 ]
+grep -Fq 'bind the current round before dispatch' refusal.log
+[ ! -s .claude/rotation-state/events.jsonl ]
+rc=0
+"$BIN/hardev" step add refused 'check early admission' > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 3 ]
+grep -Fq 'BUNDLE REFUSED' refusal.log
+[ ! -s .claude/rotation-state/events.jsonl ]
+printf 'ROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
+"$BIN/hardev" step add observed 'check nonblocking admission' > observation.log 2>&1
+grep -Fq 'BUNDLE OBSERVE' observation.log
+echo 'bundle_open_self_test: observe, enforce and same-round handoff passed'

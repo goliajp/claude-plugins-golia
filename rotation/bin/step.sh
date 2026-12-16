@@ -85,7 +85,11 @@ IFS=$'\037' read -r STATE TRY ATTEMPT CUR_TIER PLANVER PLANFILE STEPCLASS _BASE 
 $(view info "$ID")
 EOF
 # event.sh nests the dotted keys and validates the kind
-rec() { bash "$SCRIPT_DIR/event.sh" "$@" >/dev/null || exit 2; }
+rec() {
+  local rc=0
+  bash "$SCRIPT_DIR/event.sh" "$@" >/dev/null || rc=$?
+  case "$rc" in 0) ;; 3) exit 3 ;; *) exit 2 ;; esac
+}
 # need <state>...: the step is in one of these states, else exit 2
 need() {
   local s

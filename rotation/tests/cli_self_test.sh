@@ -99,6 +99,7 @@ bundle revise b1 --basis w t|$BIN/bundle.sh revise b1 --basis w t
 bundle close b1 met r|$BIN/bundle.sh close b1 met r
 round bind --none merge trunks|$BIN/round.sh bind --none merge trunks
 round attribute r-1 b1 --basis repair|$BIN/round.sh attribute r-1 b1 --basis repair
+round prompt|$BIN/round.sh prompt
 round next|$BIN/round.sh next
 rplan check b1 1|$BIN/bundle.sh rplan check b1 1
 rplan accept b1 1 --pre|$BIN/bundle.sh rplan accept b1 1 --pre
@@ -108,7 +109,7 @@ plan revise --basis w t|$BIN/bundle.sh plan revise --basis w t
 account switch to 3|$BIN/bundle.sh account switch to 3
 arbiter --step s1|$BIN/arbiter.sh --step s1
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "87"
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "88"
 
 ok "Codex Fable dispatch" "$("$H" agent codex-model fable)" '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
 ok "Codex Opus dispatch" "$("$H" agent codex-model opus)" '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
@@ -200,7 +201,7 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "87"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "88"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
 ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge lanereturn "

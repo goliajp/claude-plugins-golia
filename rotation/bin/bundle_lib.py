@@ -75,8 +75,10 @@ def freeze(path):
 
 def record(kind, **fields):
     args = [f'{k}={v}' for k, v in fields.items() if v is not None]
-    r = subprocess.run(['bash', os.environ['ROTATION_EVENT_SH'], kind] + args, capture_output=True, text=True,
-                       env={**os.environ, 'ROTATION_BUNDLE_WRITER': '1'})
+    env = {**os.environ, 'ROTATION_BUNDLE_WRITER': '1'}
+    if fields.get("bundleProtocol") == "int:2":
+        env["AUTORUN_EVENT_HEAD_MODE"] = "full"
+    r = subprocess.run(['bash', os.environ['ROTATION_EVENT_SH'], kind] + args, capture_output=True, text=True, env=env)
     sys.stderr.write(r.stderr)
     if r.returncode:
         raise SystemExit(r.returncode)

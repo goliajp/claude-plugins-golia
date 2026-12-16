@@ -117,6 +117,10 @@ if [ "$ROLE" != manager ] && [ "$PHASE" = start ] && [ "${ROTATION_AGENT_ID:-}" 
   exit 2
 fi
 
+if [ "$PHASE/$ROLE" = start/rotation ] && [ "${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-}" = bundles/enforce ]; then
+  bash "$SCRIPT_DIR/round.sh" prompt > /dev/null || exit "$?"
+fi
+
 # a rotation executor starting or ending moves the manager marker the
 # resume hook reads: present while a round is being managed
 if [ "$ROLE" = rotation ]; then
@@ -154,7 +158,9 @@ PY
 if [ "$ROLE" = rotation ] && [ "$PHASE" = start ]; then
   # the session registering the executor: the only one whose SendMessage reaches it (null when not in a session)
   session_json=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1] or None))' "$session_id")
-  autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" "managerSession=raw:$session_json" || exit "$?"
+  rc=0
+  autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" "managerSession=raw:$session_json" || rc=$?
+  if [ "$rc" -eq 5 ]; then exit 3; elif [ "$rc" -ne 0 ]; then exit "$rc"; fi
   # a rotation executor starting is the round's active start: the wall the
   # active measure counts from (lib.sh autorun_round_measures) begins here,
   # not at the handover that opened the round

@@ -78,6 +78,7 @@ bundle	revise	bundle.sh	revise	no	env	conf	-	BUNDLE --basis WHY TEXT...	bundle.r
 bundle	close	bundle.sh	close	no	env	conf	-	BUNDLE met|unmet READING...	bundle.close
 round	bind	round.sh	bind	no	env	conf	-	BUNDLE [--n N] | --none KIND [--for BUNDLE] TEXT	bind the current round or declare it out of bundle
 round	attribute	round.sh	attribute	no	env	conf	-	RID BUNDLE --basis TEXT	attribute a recorded round without changing its binding
+round	prompt	round.sh	prompt	no	env	conf	-		print the current round's frozen executor plan
 round	next	round.sh	next	no	env	conf	round.sh		show the next bundle action for this lane
 rplan	check	bundle.sh	rplan check	no	env	conf	-	BUNDLE N [--base SHA]	the mechanical check of a round plan
 rplan	accept	bundle.sh	rplan accept	no	env	conf	-	BUNDLE N [--pre]	check, freeze, rplan.accept

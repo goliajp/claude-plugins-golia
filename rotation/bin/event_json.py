@@ -32,6 +32,16 @@ review_receipt = None
 close_next = None
 fd = os.open(dest, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
+mode = os.environ.get("ROTATION_BUNDLE_MODE")
+if os.environ.get("ROTATION_PLAN_MODE") == "bundles" and mode in ("observe", "enforce"):
+    if out["kind"] in ("agent.start", "rotation.start", "step.add"):
+        sys.dont_write_bytecode = True
+        from round_append import admission_problem
+
+        if problem := admission_problem(out, dest):
+            print(f"BUNDLE {'REFUSED' if mode == 'enforce' else 'OBSERVE'}: {problem}", file=sys.stderr)
+            if mode == "enforce":
+                sys.exit(5)
 records = [out]
 if origin := out.pop("reviewHookRound", None):
     sys.dont_write_bytecode = True

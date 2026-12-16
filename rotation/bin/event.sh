@@ -321,6 +321,7 @@ $pairs
 EOF
 rec_rc=0
 autorun_record_with_review_receipt "$KIND" ${args[@]+"${args[@]}"} || rec_rc=$?
+if [ "$rec_rc" -eq 5 ]; then exit 3; fi
 if [ "$rec_rc" -eq 3 ]; then
   autorun_after_write
   exit 2
