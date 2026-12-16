@@ -18,6 +18,7 @@ lane	list	lanes.sh	-	yes	env	conf	lanes.sh		every lane on one line
 lane	enter	lane_enter.sh	-	no	env	cwd	-	NAME [--share DIR]...	inside a lane's worktree: link the main tree's .claude/
 lane	close	lane_close.sh	-	no	env	conf	lane_close.sh		close the lane's round: merge the base, hook, trigger, tag, inbox row, lane.ready
 lane	merge	lane_merge.sh	-	no	env	conf	lane_merge.sh	TAG | --returned TAG REASON [REVERT]	merge a lane's tag (or hand it back)
+lane	accept	lane_accept.sh	-	no	env	conf	-	TAG --replaces TAG --rid ROUND	sign off a verified replacement of a returned tag
 lane	return	lane_merge.sh	--returned	no	env	conf	-	TAG REASON [REVERT]	hand a lane's tag back (lane.returned)
 window	open	window.sh	open	no	env	conf	window.sh	NAME --until T [--host H] [--reason R]	open a window on a host (window.open; an open window is extended)
 window	extend	window.sh	extend	no	env	conf	-	NAME --until T [--host H] [--reason R]	move an open window's end (window.extend)

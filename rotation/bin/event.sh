@@ -305,6 +305,8 @@ if "bundleProtocol" in doc and (kind not in ("bundle.open", "bundle.reading", "b
     fail("bundleProtocol is recorded by hardev bundle or round")
 if kind in ("bundle.reading", "bundle.park") and doc.get("bundleProtocol") != 2:
     fail(f"{kind} is recorded by hardev bundle")
+if kind == "lane.accepted":
+    fail("lane.accepted is recorded by hardev lane accept")
 if kind in ('round.unbundled', 'round.attributed'):
     fail(f"{kind} is recorded by hardev round")
 if kind in ('rplan.accept', 'rplan.start', 'bundle.accept') and os.environ.get('ROTATION_BUNDLE_WRITER') != '1':

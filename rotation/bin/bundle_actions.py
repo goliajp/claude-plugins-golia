@@ -67,6 +67,7 @@ def fields(verb, args, directory, current, head, rel):
     if budget < 1 or (page["kind"] == "batch" and budget != 1):
         raise ValueError("rounds must be positive and a batch is limited to one round")
     body.update(page, text=page["goal"], basis=op.basis, file=rel(page["file"]), rounds=budget)
+    body["resetBudget"] = op.rounds is not None
     del body["goal"]
     return body
 

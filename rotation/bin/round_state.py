@@ -8,6 +8,8 @@ class Bundle:
     rounds: int = 0
     version: str = ""
     status: str = "open"
+    protocol: int = 1
+    returned: str = ""
     budget_start: int = 0
     bindings: dict = field(default_factory=dict)
 
@@ -42,13 +44,14 @@ class RoundState:
                     bundle.bindings.setdefault(rid, (index, number))
                     self.bound.setdefault(rid, {})[bundle_id] = plan
             elif kind in ("bundle.open", "bundle.accept", "bundle.revise", "bundle.close", "bundle.park"):
-                self.apply_bundle(kind, event.get("bundle") or {}, index)
+                self.apply_bundle(kind, event.get("bundle") or {}, index, event.get("bundleProtocol", 1))
 
-    def apply_bundle(self, kind, data, index):
+    def apply_bundle(self, kind, data, index, protocol):
         bundle_id = data.get("id")
         if not bundle_id:
             return
         bundle = self.bundles.setdefault(bundle_id, Bundle(bundle_id))
+        bundle.protocol = max(bundle.protocol, protocol)
         if kind == "bundle.close":
             bundle.status = data.get("result") or "closed"
         elif kind == "bundle.park":
@@ -58,12 +61,34 @@ class RoundState:
                 bundle.version = data.get("sha256") or ""
             rounds = data.get("rounds")
             if isinstance(rounds, int) and rounds > 0:
+                if kind == "bundle.accept" or data.get("resetBudget") or rounds > bundle.rounds:
+                    bundle.budget_start = index
                 bundle.rounds = rounds
-                bundle.budget_start = index
             if kind == "bundle.revise" and (data.get("reopen") or data.get("sha256")):
                 if bundle.status != "open":
                     bundle.budget_start = index
                 bundle.status = "open"
+
+    def apply_returns(self, events, lane):
+        ready = {e["tag"]: (e.get("ready") or {}).get("rid") for e in events
+                 if e.get("kind") == "lane.ready" and e.get("_lane") == lane and e.get("tag")}
+        pending = {}
+        for event in events:
+            tag = event.get("tag")
+            if event.get("kind") == "lane.returned" and tag in ready:
+                pending[event.get("id")] = (tag, ready[tag])
+            elif event.get("kind") == "lane.accepted":
+                receipt = event.get("acceptance") or {}
+                link = pending.get(receipt.get("returned"))
+                if (link and ready.get(tag) == receipt.get("sourceRound") and tag != link[0]
+                        and receipt.get("replaces") == link[0]
+                        and receipt.get("bundle") in self.bound.get(ready[tag], {})):
+                    pending.pop(receipt["returned"])
+        for tag, rid in pending.values():
+            for name in self.bound.get(rid, {}):
+                bundle = self.bundles[name]
+                if bundle.protocol == 2:
+                    bundle.returned = tag
 
     def next_action(self, rid):
         if rid and rid not in self.ends:
@@ -73,6 +98,12 @@ class RoundState:
                 return f"UNBUNDLED {self.unbundled[rid]['kind']}"
             if rid in self.starts:
                 return "UNBOUND"
+        returned = [bundle for bundle in self.bundles.values() if bundle.returned]
+        if len(returned) == 1:
+            bundle = returned[0]
+            return f"BIND {bundle.id} r{bundle.next_number()} (returned {bundle.returned})"
+        if returned:
+            return "DECIDE " + " ".join(bundle.id for bundle in returned)
         active = [bundle for bundle in self.bundles.values()
                   if bundle.status == "open" and bundle.version and bundle.rounds]
         if len(active) > 1:

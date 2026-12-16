@@ -3,7 +3,7 @@
 import sys
 
 from review_append import ancillary
-from round_state import RoundState
+from round_context import state_for_log
 from step_lib import read_events
 
 
@@ -13,11 +13,11 @@ def refuse(reason):
 
 
 def open_bundle(record, path):
-    state = RoundState(read_events(path))
+    state = state_for_log(path)
     body = record["bundle"]
     if body["id"] in state.bundles:
         return refuse(f"{body['id']} already exists in this lane")
-    active = [bundle.id for bundle in state.bundles.values() if bundle.status == "open"]
+    active = [bundle.id for bundle in state.bundles.values() if bundle.status == "open" or bundle.returned]
     if active:
         return refuse(f"close or park {', '.join(active)} first")
     accepted = {key: body[key] for key in ("id", "lane", "rounds", "sha256", "file")}
@@ -41,7 +41,7 @@ def checked_bundle(record, path):
     if verb == "bundle.open":
         return open_bundle(record, path)
     events = read_events(path)
-    state = RoundState(events)
+    state = state_for_log(path, events)
     body = record["bundle"]
     current = state.bundles.get(body["id"])
     if not current:
@@ -50,7 +50,7 @@ def checked_bundle(record, path):
     if (record.get("rotationId") or "") != active or observed_round(events, active) != active:
         return refuse("the round changed during the bundle operation")
     if verb == "bundle.revise":
-        other = [bundle.id for bundle in state.bundles.values() if bundle.id != current.id and bundle.status == "open"]
+        other = [bundle.id for bundle in state.bundles.values() if bundle.id != current.id and (bundle.status == "open" or bundle.returned)]
         if other:
             return refuse(f"close or park {', '.join(other)} first")
         return [record], 0
@@ -60,9 +60,9 @@ def checked_bundle(record, path):
         return [record], 0
     if body["sha256"] != current.version or body["head"] != record["head"]:
         return refuse("the accepted bundle version or lane head changed")
-    if current.status == "met" and current_reading(events, current.id, current.version, record["head"]):
+    if current.status == "met" and not current.returned and current_reading(events, current.id, current.version, record["head"]):
         return [], 0
-    if current.status != "open":
+    if current.status != "open" and not current.returned:
         return refuse(f"{current.id} is {current.status}; revise before checking or closing")
     accepted = next((e["bundle"] for e in reversed(events) if e["kind"] in ("bundle.open", "bundle.revise")
                      and (e.get("bundle") or {}).get("id") == current.id

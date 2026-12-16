@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from review_append import ancillary, current_round, observed_round
-from round_state import RoundState
+from round_context import state_for_log
 from step_lib import read_events
 
 
@@ -31,7 +31,7 @@ def annotate(record, events, state):
 
 def checked_round(record, path):
     events = read_events(path)
-    state = RoundState(events)
+    state = state_for_log(path, events)
     active = current_round()
     if (record.get("rotationId") or "") != active or observed_round(events, active) != active:
         return refuse("the current round changed; run round next before retrying")
@@ -45,9 +45,11 @@ def checked_round(record, path):
     if record["kind"] == "rplan.start":
         plan = record["rplan"]
         bundle = state.bundles.get(plan["bundle"])
-        if not bundle or bundle.status != "open" or bundle.version != plan["bundleVersion"]:
+        if not bundle or (bundle.status != "open" and not bundle.returned) or bundle.version != plan["bundleVersion"]:
             return refuse("the accepted bundle changed; run round next before retrying")
-        if decision != f"BIND {bundle.id} r{plan['n']}" or plan["head"] != record["head"]:
+        intent = f"BIND {bundle.id} r{plan['n']}"
+        valid = decision == intent or (bundle.returned and decision == f"{intent} (returned {bundle.returned})")
+        if not valid or plan["head"] != record["head"]:
             return refuse("the binding plan or lane HEAD changed; run round next before retrying")
     else:
         body = record["round"]
@@ -70,7 +72,7 @@ def admission_problem(record, path):
     if kind not in ("agent.start", "rotation.start", "step.add"):
         return None
     events = read_events(path)
-    state = RoundState(events)
+    state = state_for_log(path, events)
     rid = current_round()
     if (record.get("rotationId") or "") != rid or observed_round(events, rid) != rid:
         return "the round changed; run hardev round next before retrying"

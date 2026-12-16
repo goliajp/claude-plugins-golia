@@ -7,13 +7,12 @@ import sys
 sys.dont_write_bytecode = True
 
 from recover_lib import build_scene, print_scene
-from round_state import RoundState
-from step_lib import read_events
+from round_context import state_for_log
 
 
 def main(rid, args):
     scene = build_scene(probe="--no-probe" not in args)
-    action = RoundState(read_events(os.environ["ROTATION_EVENTS_LOG"])).next_action(rid)
+    action = state_for_log(os.environ["ROTATION_EVENTS_LOG"]).next_action(rid)
     scene["bundleAction"] = action
     ordinary = scene["action"]
     ready = ordinary == "IDLE" or (ordinary.startswith("RESPAWN") and not scene["remotes"] and not scene["executor"]

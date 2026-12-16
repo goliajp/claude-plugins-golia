@@ -92,6 +92,8 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
+export ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}"
+
 INTERVAL=60; STALE=1800; WAKE=300; DIRTY=600; ONCE=0; STOPPED=
 usage() { echo "usage: watchdog.sh [--all] [--interval 60] [--stale 1800] [--wake 300] [--stopped <wake>] [--dirty 600] [--once]" >&2; exit 2; }
 ALL=0

@@ -259,8 +259,9 @@ def bind_v2(args, events):
     bundle = args[0]
     directory = Path(bundle_dir(bundle))
     state = RoundState(e for e in events if e["_lane"] == LANE)
+    state.apply_returns(events, LANE)
     current = state.bundles.get(bundle)
-    if not current or current.status != "open" or not current.version:
+    if not current or (current.status != "open" and not current.returned) or not current.version:
         die(f"{bundle} is not an open accepted bundle in this lane")
     number = current.next_number()
     if len(args) == 3 and args[2] != str(number):

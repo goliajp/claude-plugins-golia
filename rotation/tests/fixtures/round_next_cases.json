@@ -27,7 +27,7 @@
       {"kind":"bundle.accept","bundle":{"id":"tools","sha256":"version-one","rounds":1}},
       {"kind":"rplan.start","rotationId":"r-100-aaaa","rplan":{"bundle":"tools","n":1}},
       {"kind":"rotation.end","rotationId":"r-100-aaaa"},
-      {"kind":"bundle.revise","bundle":{"id":"tools","basis":"one more round","text":"Update tools","rounds":1}}
+      {"kind":"bundle.revise","bundle":{"id":"tools","basis":"one more round","text":"Update tools","rounds":1,"resetBudget":true}}
     ]
   },
   {

@@ -5,13 +5,13 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-from round_state import RoundState
+from round_context import state_for_log
 from step_lib import read_events
 
 
 def main(argv):
     verb, log, rid, project = argv
-    state = RoundState(read_events(log))
+    state = state_for_log(log)
     if verb == "next":
         print(state.next_action(rid))
         return 0

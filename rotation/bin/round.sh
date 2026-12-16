@@ -4,6 +4,9 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
+export ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}"
+export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
+
 usage() {
   echo 'usage: hardev round next | prompt | bind BUNDLE [--n N] | bind --none merge|repair|close-only [--for BUNDLE] TEXT | attribute RID BUNDLE --basis TEXT' >&2
   exit 2

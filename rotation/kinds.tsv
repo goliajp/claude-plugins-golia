@@ -48,6 +48,7 @@ claim.drop	executor	yes	-	claim.sh
 window.open	executor	yes	window.name window.until	window.sh
 window.extend	executor	yes	window.name window.until	window.sh
 window.close	executor	yes	window.name	window.sh
+lane.accepted	manager	no	tag acceptance.replaces acceptance.rid	moving a returned bundle back to met after verified integration
 lane.*	executor	yes	-	lane_close.sh / lane_merge.sh
 step.add	executor	yes	step.id	step.sh
 step.start	executor	yes	step.id	step.sh
