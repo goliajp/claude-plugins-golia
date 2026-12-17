@@ -80,6 +80,19 @@ for end in stopped gone; do
     "$rc $(py 'last("agent.end")["agent"]["status"], hold, len(checks), len(of("design.review"))') $(flat "$out")" \
     "^[14] \('(fail|abandoned)', 'redesign', 0, 0\) .*result=-"
 done
+for end in stopped gone; do
+  fresh claude
+  redesign
+  started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+  plant
+  sha=$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$STATE/results/$ID.md")
+  event x.note check.dispatch="$ID" check.via=helper check.resultSha="$sha" >/dev/null 2>&1
+  if [ "$end" = gone ]; then echo '[]' > "$STANDIN/helpers.json"; else standin patch 1701 '{"state":"stopped"}'; fi
+  collected
+  has "a planted copy vouched for by a handwritten event of another kind is not the helper's, $end" \
+    "$rc $(py 'last("agent.end")["agent"]["status"], hold, len([c for c in checks if c["kind"] != "x.note"]), len(of("design.review"))') $(flat "$out")" \
+    "^[14] \('(fail|abandoned)', 'redesign', 0, 0\) .*result=-"
+done
 fresh claude
 redesign
 started reviewer-plan --step s1 --try 1 --task-file "$TASK"

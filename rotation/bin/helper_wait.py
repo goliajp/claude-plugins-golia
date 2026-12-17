@@ -9,7 +9,7 @@ import re
 import sys
 import time
 
-from dispatch_audit import checked_ids, read_events
+from dispatch_audit import CHECK_KINDS, checked_ids, read_events
 from dispatch_lib import compare
 from helper_lib import STOP, MarspotError, find_dispatch, find_start, listed, marspot, outcome, record, \
     result_of, verdict_in, vouched_copy
@@ -193,7 +193,7 @@ def report(log, saved, origin, dispatch):
         say(f"the end of {ident} could not be recorded; run the same command again")
         return 6
     print(f"COLLECTED dispatch={ident} type={dispatch['type']} status={ended} result={saved if kept else '-'}")
-    check = next((e for e in events if (e.get("check") or {}).get("dispatch") == ident), None)
+    check = next((e for e in events if e.get("kind") in CHECK_KINDS and (e.get("check") or {}).get("dispatch") == ident), None)
     if check:
         c = check["check"]
         ran = f"{c['actual'].get('model')} {c['actual'].get('effort')}"

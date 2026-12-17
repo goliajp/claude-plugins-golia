@@ -95,11 +95,21 @@ def outcome(events, ident):
     return None
 
 
+# the kinds only the kernel writes (writer=hook, or refused by event.sh): an event of any other kind is anybody's
+CHECK_KINDS = ("agent.verified", "agent.deviation", "agent.unverified")
+
+
 def vouched_copy(events, ident, saved):
     """the bytes of rotation-state/results/<id>.md when the kernel's own record of the dispatch carries their sha256,
     else None: anybody can put a file there"""
-    shas = {fields(e.get(key)).get("resultSha") for e in events for key in ("check", "reviewRejection")
-            if fields(e.get(key)).get("dispatch") == ident} - {None}
+    shas = set()
+    for e in events:
+        check, rejection = fields(e.get("check")), fields(e.get("reviewRejection"))
+        if e.get("kind") in CHECK_KINDS and check.get("via") == "helper" and check.get("dispatch") == ident:
+            shas.add(check.get("resultSha"))
+        elif e.get("kind") == "review.rejected" and rejection.get("class") == "late-end" and rejection.get("dispatch") == ident:
+            shas.add(rejection.get("resultSha"))
+    shas.discard(None)
     if not shas or not os.path.isfile(saved):
         return None
     with open(saved, "rb") as f:
