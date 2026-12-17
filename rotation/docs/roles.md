@@ -82,7 +82,7 @@ The plugin ships one agent definition per kernel role and kind of work, dispatch
 
 ### Published tables
 
-`~/.config/rotation/tiers.tsv` and `~/.config/rotation/tasks.tsv`, when that directory exists, replace the kernel's copies of the two files for every lookup at run time: `hardev agent brief`, `agent codex-model`, `agent launch`, the dispatch hook and the arbiter. A machine can so move to another model without a new kernel. The two files are read together: one missing, empty or short of a column is an error that names the file, never a reason to use the kernel's copy. The row in force for a tier and family is the last `active` or `canary` row whose `scope` is `-` or lists the project (the name of the project directory, comma-separated); a `canary` row with scope `-` counts only when its `since` is before 2026-12-17.
+`~/.config/rotation/tiers.tsv` and `~/.config/rotation/tasks.tsv`, when that directory exists, replace the kernel's copies of the two files for every lookup at run time: `hardev agent brief`, `agent codex-model`, `agent launch`, the dispatch hook and the arbiter. A machine can so move to another model without a new kernel. The two files are read together: one missing, empty or short of a column is an error that names the file, as is a `~/.config/rotation` that is a plain file or a link to nothing; neither is a reason to use the kernel's copy. Only a registration (`agent_log.sh start`) goes on without the tables: it records the tier as `unavailable` and adds a line to `rotation-state/hook-errors.log`. The row in force for a tier and family is the last `active` or `canary` row whose `scope` is `-` or lists the project (the name of the project directory, comma-separated); a `canary` row with scope `-` counts only when its `since` is before 2026-12-17.
 
 A Claude subagent takes its model and effort from the plugin's definition, which is generated from the kernel's copies. While a published table says otherwise, `doctor.sh` prints `WARN agents.model` with the type, the model and effort of the definition, those of the table, and the table's path and checksums: that type follows the table only after a plugin release. `doctor.sh` also prints the tables in force as `PASS tables <directory> tiers=<checksum> tasks=<checksum>`.
 
@@ -110,7 +110,7 @@ hardev agent launch reviewer-plan --step s3 --try 1 --task-file task.md [--bundl
 hardev agent wait h-0123456789abcdef
 ```
 
-`launch` runs in the round's manager session, its executor, or a registered Codex executor. It writes `agent.dispatch` (`via=helper`, an id `h-<16 hex digits>`), starts the helper with the model and effort of the table in force, registers it as `marspot-<id>` and prints the `wait` command. The helper's task is the role file's path, the task file and, for a `reviewer-plan` with `--step` and `--try`, the `design.review` command that records its verdict. Without them a review is advisory. When no account of the caller's family can take the model, that dispatch ends as `abandoned` `reason=no_account` and the other family's best tier is started; `--family` says which to try first.
+`launch` runs in the round's manager session, its executor, or a registered Codex executor. It writes `agent.dispatch` (`via=helper`, an id `h-<16 hex digits>`), starts the helper with the model and effort of the table in force, registers it as `marspot-<id>` and prints the `wait` command. The helper's task is the role file's path, the task file and, for a `reviewer-plan` with `--step` and `--try`, where its verdict is read from. Without them a review is advisory. When no account of the caller's family can take the model, that dispatch ends as `abandoned` `reason=no_account` and the other family's best tier is started; `--family` says which to try first.
 
 | `launch` exit | |
 |---|---|
@@ -119,8 +119,9 @@ hardev agent wait h-0123456789abcdef
 | 2 | usage, configuration or tables |
 | 3 | refused: the caller is not of the round, no round is open, or a hold in enforce mode |
 | 4 | no account in either family; nothing is running |
+| 6 | marspot did not answer within a minute and the helper may be running: the `wait` command it prints finds out |
 
-`wait` polls the helper every 15 seconds and extends its budget when less than 10 minutes are left, up to 6 hours in all. It copies the result to `rotation-state/results/<dispatch id>.md`, compares the model and effort the helper ran on with the dispatch (`agent.verified`, `agent.deviation`, or `agent.unverified` when they cannot be read), writes `agent.end`, stops the helper and prints the path. Run it in a background shell (Claude) or poll its shell session (Codex), and read the result file when it ends. It can be interrupted and run again, and after the end is on record it only repeats the report.
+`wait` polls the helper every 15 seconds and extends its budget when less than 10 minutes are left, up to 6 hours in all. It copies the result to `rotation-state/results/<dispatch id>.md`, compares the model and effort the helper ran on with the dispatch (`agent.verified`, `agent.deviation`, or `agent.unverified` when they cannot be read), records a review's verdict, writes `agent.end`, stops the helper and prints the path. A helper that left no result gets an `agent.end` and no check. Run it in a background shell (Claude) or poll its shell session (Codex), and read the result file when it ends. It can be interrupted and run again, and after the end is on record it only repeats the report.
 
 | `wait` exit | |
 |---|---|
@@ -130,9 +131,9 @@ hardev agent wait h-0123456789abcdef
 | 3 | the helper is stopped at a prompt, which is printed; nothing is recorded: have it answered, then wait again |
 | 4 | abandoned: the helper is gone and left no result, or its launch was cut off |
 | 5 | the round closed first: the result is kept, the review does not count |
-| 6 | marspot does not answer, or the launch is still under way: wait again |
+| 6 | marspot does not answer, the launch is still under way, or the end could not be recorded (the helper is then left running): wait again |
 
-A verdict the helper records is pending until `wait` has written the helper's end; only then can a passing `design.review` clear a redesign. Only `launch` and `wait` write these records: `event.sh` refuses `agent.dispatch`, the check events, and any `agent.start` or `agent.end` of a helper or its dispatch. In enforce mode the dispatch hook refuses an `Agent` call of the three types (hold `best-via`) and names the `launch` command; in observe mode it records the hold. Permits and `ROTATION_AGENT_TYPE_<TYPE>` do not apply to a helper: it runs on the table's row with the kernel's role file.
+The verdict is the first line of the result, `REVIEW pass n=0` or `REVIEW changes n=<findings>`: `wait` records it as `design.review` with `hook.event=HelperStop`. Any other first line records no verdict, and the review does not count. Only `launch` and `wait` write these records: `event.sh` refuses `agent.dispatch`, the check events, any `agent.start` or `agent.end` of a helper or its dispatch, and a `design.review` for a helper from anyone, the helper included. In enforce mode the dispatch hook refuses an `Agent` call of the three types (hold `best-via`) and names the `launch` command; in observe mode it records the hold. Permits and `ROTATION_AGENT_TYPE_<TYPE>` do not apply to a helper: it runs on the table's row with the kernel's role file.
 
 `debug` is read-only unless `--worktree` names a worktree the caller made for it; the caller also lands its commits and removes the worktree. `recover.sh` lists every helper dispatch without an end and the command that collects it.
 

@@ -72,7 +72,7 @@ def caller_of(events):
 
 
 def task_text(a, role, ident, task):
-    """what the helper reads: its role file first, the task, and last the command that records a review's verdict"""
+    """what the helper reads: its role file first, the task, and for a review where its verdict is taken from"""
     where = [f"Dispatch {ident}."]
     if a.step:
         where.append(f"Step {a.step}, try {a.attempt}.")
@@ -84,12 +84,9 @@ def task_text(a, role, ident, task):
         where.append("You have no worktree: read-only.")
     parts = [f"Read {KDIR}/roles/{a.type}.md first and follow it.", " ".join(where), task.strip()]
     if role["kernel_role"] == "reviewer" and a.step:
-        command = shlex.join(hardev("event", "add", "design.review", f"design.step={a.step}", f"design.try=int:{a.attempt}",
-                                    f"design.reviewer={ident}", f"design.dispatch={ident}"))
-        parts.append("Before your final message, record your verdict once with this command, completed with "
-                     "`design.verdict=pass` or `design.verdict=fail` and `design.points=int:<number of findings>`. The "
-                     f"kernel puts your registered id in place of design.reviewer:\n\n{command} design.verdict=<pass|fail> "
-                     "design.points=int:<n>")
+        parts.append("Your verdict is read from the first line of your result file, so that line is `REVIEW pass n=0` or "
+                     "`REVIEW changes n=<number of findings>`, with nothing before it. Record no design.review yourself: "
+                     "it is refused.")
     return "\n\n".join(parts) + "\n"
 
 
@@ -153,6 +150,8 @@ def launch(a, tables, family, caller, held, round_id, task):
     try:
         started = start(a, role, row, ident, title, text)
     except MarspotError as e:
+        if e.code == "timeout":  # it may have started all the same: `wait` finds it by its label, or ends the dispatch
+            die(f"{e}; the helper may be running. Find out with: {shlex.join(hardev('agent', 'wait', ident))}", 6)
         abandon(a, role, row, ident, round_id, e.code)
         if e.code == "no_account":
             return None, f"{family} {row['model']}: {e}"

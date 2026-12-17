@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from dispatch_audit import CHECK_KINDS
-from review_identity import (KINDS, TYPES, attempt_number, eligible_reviewers, fields, lifecycle_ids,
+from review_identity import (KINDS, TYPES, attempt_number, eligible_reviewers, fields, helper_verdict_problem, lifecycle_ids,
                              reviewer_type, subject, trusted_reviewers, witnessed)
 from review_results import legacy_mismatch, matching_legacy
 
@@ -138,9 +138,10 @@ class Reviews:
                 row = self.dispatches.get(ident or self.trusted.get(aid) or self.declared.get(aid))
                 if not ident and (kind == "agent.start" or (row and not witnessed(row))):
                     continue
-                if (row and row["via"] == "helper" and a.get("status") == "abandoned"
+                if (row and row["via"] == "helper" and a.get("status") in ("abandoned", "fail")
                         and fields(event.get("hook")).get("event") == "HelperStop"):
-                    row["state"] = "abandoned"  # one that never started has no reviewer id to match
+                    # neither has a check to name its reviewer. a failed one is a review that ended without a result
+                    row["state"] = "abandoned" if a["status"] == "abandoned" else "completed"
                     continue
                 if row and aid in eligible_reviewers(row) and row["state"] != "abandoned":
                     if kind == "agent.end" and witnessed(row) and a.get("status") != "abandoned":
@@ -222,7 +223,8 @@ class Reviews:
                 if not original_issue:
                     self.effective.append(event)
                 continue
-            issue = self.linked_problem(verdict, role)
+            issue = (self.linked_problem(verdict, role)
+                     or helper_verdict_problem(self.dispatches.get(verdict["dispatch"]), event))
             if legacy := matching_legacy(self, event["kind"], verdict):
                 issue = f"legacy result {legacy.get('id')} already applies to this reviewer, step and try"
             if issue:

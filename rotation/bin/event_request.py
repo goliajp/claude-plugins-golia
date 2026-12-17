@@ -50,8 +50,8 @@ if kind in ('agent.start', 'agent.end', 'agent.stop'):
     from helper_lib import forged
     if problem := forged(doc, events_log):
         fail(problem)
-if kind == 'agent.end' and 'hook' in doc:
-    fail('agent.end hook evidence is recorded only by the kernel')
+if kind in ('agent.end', 'review.result', 'design.review') and 'hook' in doc:
+    fail(f'{kind} hook evidence is recorded only by the kernel')
 if kind == 'remote.start' and not (remote.get('kind') and remote.get('log')):
     fail('remote.start needs remote.kind= and remote.log=')
 if kind == 'remote.end' and not (remote.get('log') or (remote.get('kind') and remote.get('sha'))):

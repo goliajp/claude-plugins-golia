@@ -10,16 +10,18 @@
 #           abandoned and the other family is tried once.
 #   wait    asks for the helper's state every SECONDS (default 15) until it has finished; extends its budget while it
 #           works; then copies its result to rotation-state/results/<dispatch id>.md, records the check
-#           (agent.verified | agent.deviation | agent.unverified) and agent.end, and stops the helper. An interrupted
+#           (agent.verified | agent.deviation | agent.unverified), for a review the verdict in the result's first line
+#           (design.review), and agent.end, and stops the helper. An interrupted
 #           wait is run again with the same id.
 #
 # Needs ROTATION_BEST_VIA=helper in rotation.conf and marspot-peer on PATH; there is no fallback to a subagent.
 #
 # exit, launch: 0 started · 1 marspot could not start it · 2 usage, configuration or a table error · 3 refused (the
-#               caller is not of this round, or a hold) · 4 neither family has an account for its model
+#               caller is not of this round, or a hold) · 4 neither family has an account for its model · 6 marspot did not
+#               answer in time, the helper may be running (the wait command it prints finds out)
 # exit, wait:   0 result collected · 1 the helper finished without a result file · 2 usage · 3 it is stopped at a prompt
 #               (nothing recorded: answer it, then wait again) · 4 the helper is gone and left no result · 5 the round had
-#               closed: the result is kept, the review does not count · 6 marspot does not answer (wait again)
+#               closed: the result is kept, the review does not count · 6 marspot does not answer, or the end could not be recorded (wait again)
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

@@ -3,11 +3,13 @@
 
 State in $STANDIN: helpers.json (the list), <id>/result.md, <id>/screen, starts.jsonl (argv and task of every start),
 calls (the first three words of every call). no_account lists the families without an account; while `down` exists
-nothing is answered. Every `list` call first applies one line of steps.jsonl, {"<id>": {<row fields>} | null}, so a
+nothing is answered, while `hang` exists nothing is answered for 5 seconds (with `hang_start`, a start has
+happened by then). Every `list` call first applies one line of steps.jsonl, {"<id>": {<row fields>} | null}, so a
 helper can change while it is waited for."""
 import json
 import os
 import sys
+import time
 
 STATE = os.environ["STANDIN"]
 EFFECTIVE = {"source": "claude status line", "at_ms": 1797490000000, "after_task_delivered": True}
@@ -61,6 +63,8 @@ def start(argv, rows):
                  "launched": launched, "effective_differs": None if family == "codex" else False,
                  "effective": None if family == "codex" else dict(EFFECTIVE, model=model, effort=effort)})
     save("helpers.json", rows)
+    if os.path.exists(path("hang_start")):
+        time.sleep(5)
     answer({"name": name, "id": ident, "state": "running", "agent": family, "account": "P2", "model": model, "mode": "auto",
             "class": "bypass", "isolation": "host", "result_path": path(ident, "result.md"), "others_in_cwd": [],
             "stop_at": 50, "requested": {"model": model, "effort": effort}, "launched": launched, "effective": None,
@@ -87,6 +91,8 @@ def main(argv):
     if os.path.exists(path("down")):
         print("marspot-peer: the app is not running", file=sys.stderr)
         sys.exit(3)
+    if os.path.exists(path("hang")):
+        time.sleep(5)
     if argv[:2] == ["helper", "start"]:
         start(argv, rows)
     if argv[:2] == ["helper", "list"]:

@@ -80,8 +80,8 @@ to link the result even when the result is recorded after completion. One real a
 round across both families. Continuing a paused call reuses that recorded identity. For a distinct review assignment
 use an independently dispatched reviewer; a new display name or generation string is not a new execution.
 
-A `reviewer-plan` started with `hardev agent launch` is registered by the kernel, and its task carries the complete
-`design.review` command. Its verdict is pending until `hardev agent wait` has recorded the helper's end
+A `reviewer-plan` started with `hardev agent launch` is registered by the kernel, and `hardev agent wait` records its
+`design.review` from the first line of its result. Nobody records one by hand, not the helper either
 ([roles.md](roles.md#best-tier-roles-as-helpers)).
 
 A second result for the same dispatch is refused and logged with its reason. Separate reviewers on one try each

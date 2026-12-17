@@ -109,10 +109,33 @@ finish() {
     > "$dir/rollout-2026-12-17T09-00-00-01a28265-f4b9-71f0-b09b-$(printf '%012d' "$1").jsonl"
 }
 
-# the verdict command of the helper's task, run as the helper would: another session, another directory
-submit() {
-  local cmd
-  cmd=$(standin text | grep 'design.review' | tail -1 | sed "s/<pass|fail>/$1/; s/<n>/0/")
-  (cd "$TMP" && env -u CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID=helper-session HARDEV_KERNEL=self ROTATION_STATE_DIR="$STATE" \
-    ROTATION_CONF="$CONF" ROTATION_PROJECT_SH=/dev/null bash -c "$cmd")
+# somebody answers for the helper through event.sh
+submit() { event design.review design.step=s1 design.try=int:1 "design.reviewer=${2:-marspot-1701}" "design.dispatch=$ID" \
+  "design.verdict=$1" design.points=int:0; }
+# …or past it, straight into the log: <verdict> [hook event]
+inject() {
+  python3 - "$EV" "$ID" "$1" "${2:-}" <<'PY'
+import json, sys
+log, ident, verdict, hook = sys.argv[1:]
+with open(log) as f:
+    agent = next(e["agent"]["id"] for e in map(json.loads, f) if e["kind"] == "agent.start" and (e.get("dispatch") or {}).get("id") == ident)
+event = {"id": "injected", "ts": 1, "at": "x", "kind": "design.review", "rotationId": "r-1", "design": {
+    "step": "s1", "try": 1, "reviewer": agent, "dispatch": ident, "verdict": verdict, "points": 0}}
+if hook:
+    event["hook"] = {"event": hook}
+with open(log, "a") as f:
+    f.write(json.dumps(event) + "\n")
+PY
+}
+# the step's implementation fails two reviews, so it is back to design
+redesign() {
+  run bash "$BIN/step.sh" add s1 --class general test >/dev/null || exit 1
+  run bash "$BIN/step.sh" start s1 >/dev/null || exit 1
+  local r
+  for r in a b; do
+    event agent.start agent.name=rev-$r agent.id=rev-$r agent.role=reviewer agent.review.dispatch=gen-$r \
+      agent.review.family=codex agent.review.type=reviewer agent.review.step=s1 agent.review.attempt=int:1 >/dev/null || exit 1
+    event review.result review.step=s1 review.try=int:1 review.reviewer=rev-$r review.dispatch=gen-$r review.verdict=fail \
+      review.points=int:1 review.sha=HEAD >/dev/null 2>&1 || exit 1
+  done
 }

@@ -7,6 +7,7 @@ agent.id `marspot-<helper id>` and agent.via=helper; the agent.end carries hook.
 kernel saw itself, as SubagentStop is for a Claude subagent."""
 import json
 import os
+import re
 import subprocess
 
 from review_identity import fields
@@ -14,6 +15,8 @@ from review_identity import fields
 BIN = os.path.dirname(os.path.abspath(__file__))
 KDIR = os.path.dirname(BIN)
 STOP = {"event": "HelperStop"}
+VERDICT = re.compile(r"REVIEW (pass|changes) n=(\d+)\s*")
+TIMEOUT = 60  # seconds one marspot-peer call may take
 WRITER = ('SCRIPT_DIR=$0; . "$SCRIPT_DIR/lib.sh"; . "$SCRIPT_DIR/review_effects.sh"; '
           'autorun_record_with_review_receipt "$@" || exit "$?"; autorun_arbitrate_review')
 
@@ -27,9 +30,11 @@ class MarspotError(Exception):
 def marspot(*args, text=None):
     """the `result` of one marspot-peer call, or MarspotError with the error code of its answer"""
     try:
-        done = subprocess.run(["marspot-peer", *args], input=text, capture_output=True, text=True)
+        done = subprocess.run(["marspot-peer", *args], input=text, capture_output=True, text=True, timeout=TIMEOUT)
     except FileNotFoundError:
         raise MarspotError("not_installed", "marspot-peer is not on PATH") from None
+    except subprocess.TimeoutExpired:
+        raise MarspotError("timeout", f"marspot-peer {' '.join(args[:2])} did not answer within {TIMEOUT} s") from None
     try:
         answer = json.loads(done.stdout)
     except ValueError:
@@ -87,6 +92,16 @@ def outcome(events, ident):
                 and rejection.get("dispatch") == ident):
             return "late"
     return None
+
+
+def verdict_in(path):
+    """(verdict, findings) from the first line of a review's result, None when it is not the fixed form"""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        first = next((line for line in f if line.strip() and not line.startswith("```")), "")
+    found = VERDICT.fullmatch(first)
+    if not found or (found[1] == "pass") != (int(found[2]) == 0):
+        return None
+    return "pass" if found[1] == "pass" else "fail", int(found[2])
 
 
 def uncollected(events):
