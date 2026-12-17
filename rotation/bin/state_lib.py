@@ -191,6 +191,8 @@ def bundle_view(events, b):
     if v2:
         planned = bundle.rounds
         state = "returned" if bundle.returned else f"closed:{bundle.status}" if bundle.status in ("met", "unmet") else bundle.status
+    elif bundle is not None and bundle.status == "parked":
+        state = "parked"
     readings = [{**e["bundle"], "id": e.get("id"), "head": e.get("head"), "rotationId": e.get("rotationId")}
                 for e in evs if e["kind"] == "bundle.reading"]
     attribution = [e["round"] for e in mine if e["kind"] == "round.attributed" and

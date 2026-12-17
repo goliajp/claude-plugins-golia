@@ -309,5 +309,14 @@ for who in main biz; do
   expect_has "state plan from $who: the bundle biz accepted with no bundle.open in lane biz" "$out" "| b8 | biz | accepted |"
 done
 
+# ── a park does not convert a legacy bundle: it shows as parked, not as a returned v2 bundle ──
+now=$(date +%s)
+printf '%s\n' \
+  "{\"at\":\"x\",\"ts\":$now,\"id\":\"$now-0000b7b7\",\"kind\":\"bundle.accept\",\"lane\":\"biz\",\"bundle\":{\"id\":\"b7\",\"sha256\":\"$SHA\",\"rounds\":2}}" \
+  "{\"at\":\"x\",\"ts\":$now,\"id\":\"$now-0000b7b8\",\"kind\":\"bundle.park\",\"lane\":\"biz\",\"bundleProtocol\":2,\"bundle\":{\"id\":\"b7\",\"basis\":\"later\"}}" \
+  >> "$REPO/.claude/rotation-state/lanes/biz/events.jsonl"
+view=$(lrun bash "$BIN/state.sh" bundle b7 --json 2>&1)
+expect_eq "B: a parked legacy bundle shows parked" "$(printf '%s' "$view" | python3 -c 'import json,sys; v=json.load(sys.stdin); print(v["state"], v["returnedTag"], v["roundsPlanned"])')" "parked None 2"
+
 echo "bundles_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

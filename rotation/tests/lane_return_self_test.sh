@@ -219,3 +219,70 @@ for kind in lane.return.withdrawn lane.return.moved; do
   grep -Fq "$kind is recorded by hardev lane" out.log || fail "event add $kind"
 done
 echo 'lane_return_self_test: event add refuses the corrections'
+
+# the torajs upgrade order on a reconstructed log: a legacy bundle parked by a v2 park, a tag it shared with
+# another legacy bundle returned, a legacy bundle open with two rounds bound
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+state = Path(".claude/rotation-state")
+
+
+def put(log, rows):
+    log.write_text("".join(json.dumps(dict(id=row.pop("id", f"{row['ts']}-{i:08x}"), **row)) + "\n"
+                           for i, row in enumerate(rows)))
+
+
+put(state / "lanes/biz/events.jsonl", [
+    dict(kind="bundle.accept", ts=200, bundle=dict(id="fnctor", rounds=6, sha256="fnctor-page")),
+    dict(kind="bundle.accept", ts=201, bundle=dict(id="small", rounds=1, sha256="small-page")),
+    dict(kind="rplan.start", ts=210, rotationId="r-210-44e4", rplan=dict(bundle="fnctor", n=4)),
+    dict(kind="rplan.start", ts=210, rotationId="r-210-44e4", rplan=dict(bundle="small", n=1)),
+    dict(kind="lane.ready", ts=211, tag="lane/biz/r-210-44e4", ready=dict(rid="r-210-44e4", head="0")),
+    dict(kind="rotation.end", ts=212, rotationId="r-210-44e4", trigger="self"),
+    dict(kind="bundle.close", ts=230, bundle=dict(id="small", result="unmet", reading="split")),
+    dict(kind="bundle.park", ts=240, bundleProtocol=2, bundle=dict(id="fnctor", basis="later")),
+    dict(kind="bundle.open", ts=250, bundle=dict(id="captured", lane="biz", text="captured stack")),
+    dict(kind="bundle.accept", ts=251, bundle=dict(id="captured", rounds=5, sha256="captured-page")),
+    dict(kind="rplan.start", ts=260, rotationId="r-260-1d6d", rplan=dict(bundle="captured", n=1)),
+    dict(kind="lane.ready", ts=261, tag="lane/biz/r-260-1d6d", ready=dict(rid="r-260-1d6d", head="0")),
+    dict(kind="rotation.end", ts=262, rotationId="r-260-1d6d", trigger="self"),
+    dict(kind="rplan.start", ts=270, rotationId="r-270-2bb6", rplan=dict(bundle="captured", n=2)),
+    dict(kind="lane.ready", ts=271, tag="lane/biz/r-270-2bb6", ready=dict(rid="r-270-2bb6", head="0")),
+    dict(kind="rotation.end", ts=272, rotationId="r-270-2bb6", trigger="self"),
+])
+put(state / "events.jsonl", [
+    dict(kind="lane.merge.end", ts=215, tag="lane/biz/r-210-44e4", merge=dict(status="ok", commit="0")),
+    dict(kind="lane.returned", ts=220, id="220-0722488e", tag="lane/biz/r-210-44e4"),
+    dict(kind="lane.returned", ts=263, id="263-3f28af4f", tag="lane/biz/r-260-1d6d"),
+])
+folder = Path(".claude/bundles/biz/captured")
+folder.mkdir(parents=True)
+(folder / "bundle.md").write_text("# Captured stack\ngoal: Own the captured stack\npredicate: echo pending\n"
+                                  "expect: owned\nbaseline: shared\nrounds: 5\n")
+(folder / "r3.plan.md").write_text("# Round 3\n- goal: Own the captured stack\n- expect: Fewer shared frames\n"
+                                   "- budget: 1 round\n## step tools\n- intent: Update one fixture\n- claim: test/\n"
+                                   "- accept: `make test`\n- expect: 2\n- baseline: 1\n")
+PYTHON
+printf '%s\n' r-300-aaaa > .claude/rotation-state/lanes/biz/rotation.current
+as manager "$BIN/hardev" --lane biz manager start >/dev/null 2>&1
+as merger "$BIN/hardev" manager start >/dev/null 2>&1
+next() { "$BIN/hardev" --lane biz round next; }
+[ "$(next)" = 'BIND captured r3' ] || fail "torajs step 2: $(next)"
+expect_rc 0 as manager "$BIN/hardev" --lane biz bundle revise captured --basis 'convert to the v2 page'
+[ "$(next)" = 'BIND captured r3 (returned lane/biz/r-260-1d6d)' ] || fail "torajs step 5: $(next)"
+expect_rc 0 as merger "$BIN/hardev" lane withdraw lane/biz/r-260-1d6d --basis 'an intermediate tag, never meant to merge'
+[ "$(next)" = 'BIND captured r3' ] || fail "torajs step 6: $(next)"
+expect_rc 0 as manager "$BIN/hardev" --lane biz lane move-return lane/biz/r-210-44e4 --to captured --basis 'the defect belongs to captured'
+[ "$(next)" = 'BIND captured r3 (returned lane/biz/r-210-44e4)' ] || fail "torajs step 7: $(next)"
+expect_rc 0 as manager "$BIN/hardev" --lane biz round bind captured --n 3
+"$BIN/hardev" --lane biz state bundle fnctor --json > state.log
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+view = json.loads(Path("state.log").read_text())
+assert view["state"] == "parked" and view["returnedTag"] is None, view
+PYTHON
+echo 'lane_return_self_test: the torajs upgrade order'

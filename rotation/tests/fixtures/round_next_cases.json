@@ -1,5 +1,37 @@
 [
   {
+    "name": "a v2 park does not convert a legacy bundle, so a return of its tag binds nothing",
+    "rid": "r-300-ffff",
+    "action": "BIND beta r2",
+    "events": [
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"a-page","rounds":5}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"bundle.park","ts":112,"bundleProtocol":2,"bundle":{"id":"alpha","basis":"later"}},
+      {"kind":"lane.returned","ts":113,"id":"113-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"bundle.accept","ts":120,"bundle":{"id":"beta","sha256":"b-page","rounds":5}},
+      {"kind":"rplan.start","ts":121,"rotationId":"r-121-0002","rplan":{"bundle":"beta","n":1}},
+      {"kind":"lane.ready","ts":122,"tag":"lane/main/r-121-0002","ready":{"rid":"r-121-0002","head":"0"}},
+      {"kind":"rotation.end","ts":122,"rotationId":"r-121-0002","trigger":"self"}
+    ]
+  },
+  {
+    "name": "a v2 revise converts a legacy bundle with bound rounds and keeps its budget and numbering",
+    "rid": "r-300-ffff",
+    "action": "BIND captured r3 (returned lane/main/r-110-0001)",
+    "events": [
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"captured","sha256":"c-page","rounds":5}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"captured","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"lane.returned","ts":112,"id":"112-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"rplan.start","ts":120,"rotationId":"r-120-0002","rplan":{"bundle":"captured","n":2}},
+      {"kind":"rotation.end","ts":121,"rotationId":"r-120-0002","trigger":"self"},
+      {"kind":"bundle.revise","ts":130,"bundleProtocol":2,"bundle":{"id":"captured","sha256":"v2-page","rounds":5,"resetBudget":false,"basis":"convert","text":"goal"}}
+    ]
+  },
+  {
     "name": "a return without corrections binds the returned bundle's replacement round",
     "rid": "r-200-ffff",
     "action": "BIND alpha r2 (returned lane/main/r-110-0001)",

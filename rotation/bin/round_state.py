@@ -66,7 +66,9 @@ class RoundState:
         if not bundle_id:
             return
         bundle = self.bundles.setdefault(bundle_id, Bundle(bundle_id))
-        bundle.protocol = max(bundle.protocol, protocol)
+        # only an event carrying the page can convert a bundle
+        if kind in ("bundle.open", "bundle.revise"):
+            bundle.protocol = max(bundle.protocol, protocol)
         if kind == "bundle.close":
             bundle.status = data.get("result") or "closed"
         elif kind == "bundle.park":
