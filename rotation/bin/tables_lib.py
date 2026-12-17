@@ -6,9 +6,9 @@
   source  <kernel dir>                           `<directory> tiers=<sha> tasks=<sha>` of the tables in force
   drift   <kernel dir>                           one line per Claude type whose row differs from the shipped agents/
 
-roles.tsv is the kernel's. tiers.tsv and tasks.tsv are read from ~/.config/rotation/ when that directory exists, both
-of them, else from the kernel: the two copies are never mixed, and a file there that is missing, empty or short of a
-column is an error, not a reason to fall back. The row in force for a tier, family and project is the last active or
+roles.tsv is the kernel's. tiers.tsv and tasks.tsv are read from ~/.config/rotation/ when that path exists, both of
+them, else from the kernel: the two copies are never mixed, and a path there that is no directory, or a file that is
+missing, empty or short of a column, is an error, not a reason to fall back. The row in force for a tier, family and project is the last active or
 canary one whose scope is `-` or names the project; a canary row with scope `-` counts only when it predates scoped
 canaries. The project is the name of the project's root directory.
 
@@ -32,7 +32,11 @@ class TableError(Exception):
 
 def table_dir(kdir):
     published = os.path.expanduser("~/.config/rotation")
-    return published if os.path.isdir(published) else kdir
+    if not os.path.lexists(published):
+        return kdir
+    if not os.path.isdir(published):
+        raise TableError(f"{published}: not a directory (a file, or a link to nothing)")
+    return published
 
 
 def read(directory, name, required):

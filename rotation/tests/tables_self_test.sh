@@ -3,13 +3,20 @@
 # else the kernel's tables; a broken table there is an error, never a reason to fall back. The shipped agents/*.md follow
 # the kernel's own tables only.
 #
-# ROTATION_TIER_MODEL=<a tier-model command> also compares every role with `<command> --task <task> --family <family>`.
+# Every role is also compared with `tier-model --task <task> --family <family>` when ROTATION_TIER_MODEL or PATH has that
+# command; without it a SKIP line says so.
 #
 # exit: 0 every case passed · 1 otherwise
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/fixtures/best_helper_lib.sh"
 
+TIER_MODEL=${ROTATION_TIER_MODEL:-$(command -v tier-model)}
+skipped=""
+if [ -z "$TIER_MODEL" ]; then
+  skipped=', SKIPPED the comparison with tier-model (not on PATH, ROTATION_TIER_MODEL not set)'
+  echo "SKIP no tier-model command: the roles are compared with the rows of this file only"
+fi
 brief() {
   (cd "$REPO" && env -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID ROTATION_AGENT_FAMILY="$1" ROTATION_PROJECT_DIR="$REPO" \
     ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/none" ROTATION_CONF=/dev/null bash "$BIN/agent_brief.sh" "$2" 2>&1)
@@ -21,10 +28,10 @@ compare_roles() {
   while read -r ty task cm ce xm xe; do
     eq "$1: $ty, claude" "$(short claude "$ty")" "$task $cm $ce"
     eq "$1: $ty, codex" "$(short codex "$ty")" "$task $xm $xe"
-    [ -n "${ROTATION_TIER_MODEL:-}" ] || continue
+    [ -n "$TIER_MODEL" ] || continue
     for fam in claude codex; do
       eq "$1: $ty, $fam, as the tier-model command says" "$(short "$fam" "$ty")" \
-        "$task $(cd "$REPO" && "$ROTATION_TIER_MODEL" --task "$task" --family "$fam" | cut -f2,3 | tr '\t' ' ')"
+        "$task $(cd "$REPO" && "$TIER_MODEL" --task "$task" --family "$fam" | cut -f2,3 | tr '\t' ' ')"
     done
   done
 }
@@ -97,7 +104,25 @@ for broken in empty short missing; do
   has "a published table that is $broken: launch stops" "$rc $out" "^2 agent launch: $PUB/t"
   has "a published table that is $broken: doctor fails" "$(doctor)" "^FAIL tables $PUB/t"
 done
+# a registration goes on: the agent is already running
+register() { run env ROTATION_AGENT_ID="$1" ROTATION_AGENT_TYPE="$2" bash "$BIN/agent_log.sh" start "$1-name" worker claude-fable-5-2 2>&1; }
+out=$(register a1 debug); rc=$?
+has 'a broken table: the agent is registered, with a warning' "$rc $(flat "$out")" "^0 .*registered without its tier: $PUB/tasks.tsv"
+eq '…under the role of its type, its tier unavailable' \
+  "$(py 'last("agent.start")["agent"]["id"], last("agent.start")["agent"]["role"], checks[-1]["expected"]')" "('a1', 'worker', {'model': 'unavailable'})"
+has '…and the table is in the hook error log' "$(cat "$STATE/hook-errors.log")" "agent_log.*$PUB/tasks.tsv"
+out=$(register a2 nosuch); rc=$?
+has 'an unknown type is still refused' "$rc $out" "^2 .*unknown role type 'nosuch'"
+
+# ── a published path that is no directory ───────────────────────────────
+rm -rf "${PUB:?}"
+for broken in link file; do
+  if [ "$broken" = link ]; then ln -s "$TMP/nowhere" "$PUB"; else rm -f "${PUB:?}"; echo x > "$PUB"; fi
+  out=$(brief claude designer); rc=$?
+  has "~/.config/rotation is a $broken: agent brief stops" "$rc $out" "^2 agent brief: $PUB: not a directory"
+  has "~/.config/rotation is a $broken: doctor fails" "$(doctor)" "^FAIL tables $PUB: not a directory"
+done
 
 echo
-echo "tables_self_test: $pass passed, $fail failed"
+echo "tables_self_test: $pass passed, $fail failed$skipped"
 [ "$fail" -eq 0 ]

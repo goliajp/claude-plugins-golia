@@ -85,23 +85,34 @@ if [ "$PHASE" = start ]; then
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from tables_lib import TableError, Tables
+from tables_lib import ROLE_COLUMNS, TableError, Tables, read
 
-kind, family = sys.argv[2:]
+kdir, (kind, family) = sys.argv[1] + "/..", sys.argv[2:]
+role, model, problem = "", "", ""
 try:
-    tables = Tables(sys.argv[1] + "/..")
-    if kind not in tables.roles:
-        raise TableError(f"unknown role type '{kind}'")
+    roles = {r["type"]: r["kernel_role"] for r in read(kdir, "roles.tsv", ROLE_COLUMNS)[0]}
+    if kind not in roles:
+        print(f"agent_log.sh: unknown role type '{kind}'", file=sys.stderr)
+        sys.exit(2)
+    role = roles[kind]
+    tables = Tables(kdir)
+    row = tables.row(tables.roles[kind]["tier"], family)
+    model = row["model"] if row else ""
 except TableError as e:
-    print(f"agent_log.sh: {e}", file=sys.stderr)
-    sys.exit(2)
-role = tables.roles[kind]
-row = tables.row(role["tier"], family)
-print(role["kernel_role"] + "\t" + (row["model"] if row else ""))
+    problem = " ".join(str(e).split())
+print(role, model, problem, sep="\t")
 PY
 ) || exit 2
+    table_problem=${role_row##*$'\t'}
+    role_row=${role_row%$'\t'*}
     ROLE=${role_row%%$'\t'*}
+    [ -n "$ROLE" ] || ROLE=$3
     expected=${role_row#*$'\t'}
+    if [ -n "$table_problem" ]; then
+      # the agent is already running: an unregistered one is worse than one whose tier is not known
+      echo "agent_log.sh: warning: $NAME registered without its tier: $table_problem" >&2
+      autorun_hook_error agent_log "$NAME: $table_problem"
+    fi
     if [ "$MODEL" != "$expected" ]; then
       case "$expected" in "claude-$MODEL-"*) ;; *) off_tier=${expected:-unavailable} ;; esac
     fi
