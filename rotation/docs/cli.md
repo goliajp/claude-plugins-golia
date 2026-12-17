@@ -75,7 +75,7 @@ For every command marked `conf` below, in this order:
 | `trigger self` | | `trigger.sh self` | — | conf | as above |
 | `trigger gate` | | `trig_gate.sh` | — | conf | 0 · 1 FAIL · 2 configuration |
 | `trigger check` | `[RID]` | `check.sh` | — | conf | 0 · 1 · 2 |
-| `reap` | | `kill_stray_shells.sh` | — | conf | 0 · 1 no Claude Code ancestor found |
+| `reap` | | `kill_stray_shells.sh` | — | conf | 0 (`REUSED` and `REFUSED` lines name registrations left alone) · 1 no Claude Code ancestor found |
 | `watch` | `[--all] [--interval S] [--stale S] [--wake S] [--dirty S] [--once]` | `watchdog.sh` | — | conf | 10–17 the reason · 0 only with `--once` · 1 · 2 usage |
 | `recover` | `[--all] [--no-probe]` | `recover.sh` | yes | conf | 0 · 2 usage |
 | `log` | `[--tail N]` | `log.sh` | yes | conf | 0 · 2 usage |
