@@ -702,6 +702,49 @@ expect_eq "reaper: manager mode did not run the remote reap command" "$([ -e "$R
 expect_eq "reaper: manager mode exits 0" "$(cat "$RT/reaper2.rc")" "rc=0"
 expect_has "reaper: an empty registry is CLEAN" "$(cat "$RT/reaper3.out")" "CLEAN: no registered process"
 expect_not "reaper: an empty registry kills nothing" "$(cat "$RT/reaper3.out")" "KILL"
+# the check itself cannot run (a `ps` first on PATH answers lstart with nothing, or with text that is no date):
+# the reaper says so, ends nothing and exits 3, never CLEAN
+mkdir -p "$RT/ps-empty" "$RT/ps-junk" "$RT/ps-nosession"
+printf '#!/bin/sh\ncase "$*" in *lstart=*) exit 0 ;; esac\nexec /bin/ps "$@"\n' > "$RT/ps-empty/ps"
+printf '#!/bin/sh\ncase "$*" in *lstart=*) echo "not a date"; exit 0 ;; esac\nexec /bin/ps "$@"\n' > "$RT/ps-junk/ps"
+printf '#!/bin/sh\ncase "$*" in *comm=*) echo bash; exit 0 ;; esac\nexec /bin/ps "$@"\n' > "$RT/ps-nosession/ps"
+chmod +x "$RT/ps-empty/ps" "$RT/ps-junk/ps" "$RT/ps-nosession/ps"
+cat > "$RT/tree3.sh" <<EOF
+/bin/zsh -c 'true shell-snapshots; sleep 300; :' >/dev/null 2>&1 & mine=\$!
+printf '{"at":"x","ts":%s,"kind":"process.start","rotationId":"r-test","head":"x","process":{"pid":%s,"what":"t"}}\n' "\$(date +%s)" "\$mine" > "$REV"
+sleep 1
+alive() { kill -0 "\$1" 2>/dev/null && echo alive || echo dead; }
+for v in empty junk; do
+  PATH="$RT/ps-\$v:\$PATH" ROTATION_EVENTS_LOG="$REV" ROTATION_REAP_ROTATION_ID=r-test \
+    bash "$RT/kernel/kill_stray_shells.sh" > "$RT/reaper-\$v.out" 2>&1
+  echo "\$v rc=\$? mine=\$(alive \$mine)"
+done
+down() { local c; for c in \$(pgrep -P "\$1"); do down "\$c"; done; kill "\$1" 2>/dev/null; }
+down "\$mine"
+EOF
+tree3=$("$RT/claude-sim" "$RT/tree3.sh" 2>/dev/null)
+expect_eq "L: no start time for a live pid, or one that is no date: exit 3, nothing ended" "$tree3" \
+  "$(printf 'empty rc=3 mine=alive\njunk rc=3 mine=alive')"
+for v in empty junk; do
+  expect_has "L: the check that did not run says so ($v)" "$(cat "$RT/reaper-$v.out")" "REAP CHECK FAILED"
+  expect_not "L: and is not CLEAN ($v)" "$(cat "$RT/reaper-$v.out")" "CLEAN"
+done
+# the operator's terminal (no session ancestor: a `ps` that names every command bash) prints REUSED and REFUSED
+# too; a registration without a label keeps its fields in place
+sleep 300 & opd=$!
+sleep 1
+{
+  printf '{"at":"then","ts":%s,"kind":"process.start","rotationId":"r-test","head":"x","process":{"pid":%s}}\n' "$(( $(date +%s) - 3600 ))" "$opd"
+  printf '{"at":"x","ts":%s,"kind":"process.start","rotationId":"r-test","head":"x","process":{"pid":1,"what":"t"}}\n' "$(date +%s)"
+} > "$REV"
+out=$(PATH="$RT/ps-nosession:$PATH" ROTATION_REAP_OPERATOR=1 ROTATION_EVENTS_LOG="$REV" ROTATION_REAP_ROTATION_ID=r-test \
+  bash "$RT/kernel/kill_stray_shells.sh" 2>&1); rc=$?
+kill "$opd" 2>/dev/null
+expect_eq "L: operator mode exits 0" "$rc" 0
+expect_eq "L: operator mode prints REUSED, a label-less registration with its fields in place" \
+  "$(printf '%s\n' "$out" | grep -cE "^REUSED $opd \(registered then, now started [A-Z][a-z]{2} [A-Z][a-z]{2} [0-9]+ [0-9:]{8} [0-9]{4}\): registered as ''")" 1
+expect_has "L: operator mode prints REFUSED" "$out" "REFUSED 1: registered as 't'"
+expect_has "L: operator mode still ends nothing" "$out" "OPERATOR — outside a CLI session: nothing reaped, 0 registered"
 # the registration itself: event.sh accepts process.start / process.end with a pid and refuses them without
 run "$BIN/event.sh" process.start process.pid=int:4242 process.what=gate >/dev/null 2>&1; expect_eq "event.sh records process.start with a pid" "$?" "0"
 expect_eq "process.start row carries the pid" "$(tail -1 "$EV" | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["kind"], r["process"]["pid"], r["process"]["what"])')" "process.start 4242 gate"

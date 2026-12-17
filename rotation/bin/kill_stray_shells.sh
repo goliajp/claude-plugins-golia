@@ -54,7 +54,10 @@
 # name a process of this session. Exit 1 only when no supported CLI ancestor is
 # found (not run from within a session — refuse rather than guess), unless
 # ROTATION_REAP_OPERATOR=1 (the operator's manual close): then LEFT lines for the
-# registrations still alive, nothing killed, exit 0.
+# registrations still alive, nothing killed, exit 0. Exit 3 + "REAP CHECK FAILED"
+# when the check could not run (its Python failed, or a live pid has no start
+# time `ps` will give): nothing killed, in either mode. REUSED and REFUSED lines
+# are printed in both modes.
 
 set -u
 
@@ -95,13 +98,28 @@ if [ -z "$session_pid" ]; then
   operator=1
 fi
 
-# this round's registrations: process.start pids without a process.end, as `<state><TAB><pid><TAB><what>…`:
-# ok (alive and still the registered process), refused (not a usable pid), reused (<registered at>, <started>)
+# this round's registrations: process.start pids without a process.end, as `<state>␟<pid>␟<what>…` (unit
+# separator: a tab is IFS white space, and two in a row would merge an empty label away):
+# ok (alive and still the registered process), refused (not a usable pid), reused (<registered at>, <started>).
+# A live pid whose start time cannot be read stops the check: nothing is ended on a check that did not run.
 registered=$(python3 - "$events" "$rid" "$(dirname "$0")" <<'PY'
 import json, os, sys
 path, rid = sys.argv[1], sys.argv[2]
 sys.path.insert(0, sys.argv[3])
 from proc_lib import same_process, started_text
+SEP = "\x1f"
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 if not os.path.isfile(path):
     sys.exit(0)
 live, refused = {}, []
@@ -129,20 +147,35 @@ for line in open(path, encoding="utf-8"):
         live[pid] = (what, e.get("ts") or 0, e.get("at") or e.get("ts"))
     elif e.get("kind") == "process.end" and usable:
         live.pop(pid, None)
-for pid, what in refused:
-    print("refused\t%s\t%s" % (pid, what))
+out = [SEP.join(("refused", pid, what)) for pid, what in refused]
 for pid, (what, ts, at) in live.items():
     same = same_process(pid, ts)
+    if same is None and alive(pid):
+        sys.exit(f"pid {pid} is alive but ps gives no start time for it")
     if same:
-        print("ok\t%d\t%s" % (pid, what))
+        out.append(SEP.join(("ok", str(pid), what)))
     elif same is False:
-        print("reused\t%d\t%s\t%s\t%s" % (pid, what, at, started_text(pid)))
+        out.append(SEP.join(("reused", str(pid), what, str(at), started_text(pid) or "?")))
+print("\n".join(out))
 PY
-)
+) || {
+  echo "REAP CHECK FAILED: the check of this round's registrations did not complete; nothing ended"
+  exit 3
+}
+
+# both modes: the registrations left alone by the check
+while IFS=$'\x1f' read -r state pid what at started; do
+  case "$state" in
+    refused) echo "REFUSED $pid: registered as '$what'; not a process id (empty, not a number, 0 or 1), nothing ended" ;;
+    reused) echo "REUSED $pid (registered $at, now started $started): registered as '$what', another process has the pid now, left alone" ;;
+  esac
+done <<EOF_CHECK
+$registered
+EOF_CHECK
 
 if [ "$operator" -eq 1 ]; then
   left=0
-  while IFS=$'\t' read -r state pid what _; do
+  while IFS=$'\x1f' read -r state pid what _; do
     [ "$state" = ok ] || continue
     kill -0 "$pid" 2>/dev/null || continue
     echo "LEFT $pid: registered as '$what', alive; not reaped from the operator's terminal"
@@ -174,13 +207,8 @@ under_session() {
 
 # check: every registration, and the processes to end listed once; nothing is ended yet
 victims=""
-while IFS=$'\t' read -r state pid what at started; do
-  case "$state" in
-    refused) echo "REFUSED $pid: registered as '$what'; not a process id (empty, not a number, 0 or 1), nothing ended"; continue ;;
-    reused) echo "REUSED $pid (registered $at, now started $started): registered as '$what', another process has the pid now, left alone"; continue ;;
-    ok) ;;
-    *) continue ;;
-  esac
+while IFS=$'\x1f' read -r state pid what _; do
+  [ "$state" = ok ] || continue
   case "$ancestors" in *" $pid "*) continue ;; esac
   kill -0 "$pid" 2>/dev/null || continue
   if ! under_session "$pid"; then
