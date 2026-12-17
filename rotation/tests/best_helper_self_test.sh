@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# The best-tier roles as marspot helpers: `hardev agent launch` and `hardev agent wait`, and what the review accounting
+# makes of them. marspot-peer is the stand-in of fixtures/, first on PATH.
+#
+#   combos   a Claude and a Codex manager × a Claude and a Codex helper: the design review is pending until `wait` has
+#            recorded the end, then it clears the redesign
+#   launch   the arguments, the task text and the records
+#   refusals handwritten helper events, a launch from outside the round, the subagent dispatch of these roles
+#   account  no_account moves to the other family; neither having one is a stop
+#   check    another model or effort is a deviation, none reported is unverified
+#   wait     an interrupted wait, a prompt, no result, a helper that is gone, a closed round, marspot down: each its own
+#
+# exit: 0 every case passed · 1 otherwise
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/fixtures/best_helper_lib.sh"
+
+# ── four combinations ───────────────────────────────────────────────────
+# the step's implementation fails two reviews, so it is back to design
+redesign() {
+  run bash "$BIN/step.sh" add s1 --class general test >/dev/null || exit 1
+  run bash "$BIN/step.sh" start s1 >/dev/null || exit 1
+  local r
+  for r in a b; do
+    event agent.start agent.name=rev-$r agent.id=rev-$r agent.role=reviewer agent.review.dispatch=gen-$r \
+      agent.review.family=codex agent.review.type=reviewer agent.review.step=s1 agent.review.attempt=int:1 >/dev/null || exit 1
+    event review.result review.step=s1 review.try=int:1 review.reviewer=rev-$r review.dispatch=gen-$r review.verdict=fail \
+      review.points=int:1 review.sha=HEAD >/dev/null 2>&1 || exit 1
+  done
+}
+for manager in claude codex; do
+  for helper in claude codex; do
+    c="$manager manager, $helper helper"
+    fresh "$manager"
+    redesign
+    eq "$c: the step is held for a redesign" "$(py hold)" redesign
+    started reviewer-plan --step s1 --try 1 --task-file "$TASK" --family "$helper"
+    eq "$c: launched" "$rc" 0
+    submit pass >/dev/null 2>&1
+    eq "$c: the helper's own command records its verdict" "$?" 0
+    eq "$c: under its registered id" "$(py 'last("design.review")["design"]["reviewer"]')" marspot-1701
+    eq "$c: pending, the hold stands" "$(py 'hold, row["status"]')" "('redesign', 'pending')"
+    if [ "$helper" = codex ]; then finish 1701 gpt-6.3-astra medium; else finish 1701; fi
+    collected
+    has "$c: wait collects" "$rc $out" "^0 COLLECTED dispatch=$ID type=reviewer-plan status=ok result=$STATE/results/$ID.md"
+    eq "$c: the result is kept in the state directory" "$(cat "$STATE/results/$ID.md")" 'REVIEW pass n=0'
+    eq "$c: the review counts and clears the hold" "$(py 'hold, row["status"], row["state"]')" "('clear', 'linked', 'completed')"
+    eq "$c: verified against the table row" "$(py 'checks[-1]["kind"], checks[-1]["expected"]["row"]')" \
+      "('agent.verified', '$([ "$helper" = codex ] && echo t7 || echo t1)')"
+    eq "$c: the helper is stopped" "$(cat "$STANDIN/helpers.json")" '[]'
+    collected
+    eq "$c: waiting again reports the same and records nothing more" "$rc $(py 'len(of("agent.end")), len(checks)')" '0 (1, 1)'
+  done
+done
+
+# ── what launch passes and records ──────────────────────────────────────
+fresh claude
+started reviewer-plan --step s3 --try 2 --task-file "$TASK" --bundle b1
+argv=$(standin argv)
+has 'a claude reviewer-plan starts without the project settings' "$argv" '"--setting-sources", "", "--strict-mcp-config"'
+has 'model, effort, budget and title are explicit' "$argv" \
+  '"--model", "claude-fable-5-2", "--effort", "medium", "--budget", "60", .*"--title", "plan-review: s3#2"'
+text=$(standin text)
+eq 'the task starts with the role file' "$(head -1 <<<"$text")" "Read $KDIR/roles/reviewer-plan.md first and follow it."
+has 'the task carries the task file' "$text" '^Review the plan at plan.md.$'
+has 'launch prints the wait command' "$out" "^wait: .*hardev --project $REPO agent wait $ID$"
+eq 'the dispatch record' \
+  "$(py '[last("agent.dispatch")["dispatch"][k] for k in ("via","family","type","step","attempt","decision")] + [last("agent.dispatch")["dispatch"]["caller"]["session"]]')" \
+  "['helper', 'claude', 'reviewer-plan', 's3', 2, 'allow', 's1']"
+eq 'the dispatch is written before the start' "$(py '[e["kind"] for e in events][-2:]')" "['agent.dispatch', 'agent.start']"
+mkdir -p "$TMP/wt"
+started debug --step s3 --try 2 --task-file "$TASK" --worktree "$TMP/wt"
+argv=$(standin argv)
+has 'debug runs in the worktree it is given' "$argv" "\"--cwd\", \"$TMP/wt\""
+eq 'debug keeps the default settings' "$(grep -c setting-sources <<<"$argv")" 0
+has 'debug is told the name of its commit trailer' "$(standin text)" "your agent name is debug-$ID"
+out=$(launch worker --task-file "$TASK" 2>&1); rc=$?
+has 'a role that is not best tier is refused' "$rc $out" '^2 .*dispatch it as a subagent'
+out=$(launch reviewer-plan --step s3 --task-file "$TASK" 2>&1); rc=$?
+has '--step without --try is refused' "$rc $out" '^2 .*go together'
+printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
+out=$(launch designer --task-file "$TASK" 2>&1); rc=$?
+has 'without ROTATION_BEST_VIA=helper launch stops' "$rc $out" '^2 .*ROTATION_BEST_VIA=helper'
+
+# ── refusals ────────────────────────────────────────────────────────────
+fresh claude
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+before=$(wc -l < "$EV")
+refused() { out=$(event "$@" 2>&1); rc=$?; has "handwritten: ${*/$ID/<id>}" "$rc $out" '^2 event.sh: '; }
+refused agent.dispatch dispatch.id=h-0000000000000000 dispatch.via=helper dispatch.decision=allow
+refused agent.verified check.dispatch="$ID" check.agentId=marspot-1701
+refused agent.unverified check.dispatch="$ID" check.agentId=marspot-1701
+refused agent.start agent.name=x agent.id=marspot-9 agent.role=reviewer agent.via=helper
+refused agent.start agent.name=x agent.id=x agent.role=reviewer agent.review.family=claude agent.review.type=reviewer-plan \
+  agent.review.dispatch="$ID" agent.review.step=s1 agent.review.attempt=int:1
+refused agent.end agent.name=x agent.id=marspot-1701 agent.status=ok
+refused agent.end agent.name=x dispatch.id="$ID" agent.status=ok
+refused agent.end agent.name=x dispatch.id="$ID" hook.event=HelperStop
+eq 'none of them reached the log' "$(wc -l < "$EV")" "$before"
+out=$(cd "$REPO" && env -u CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID=stranger HARDEV_KERNEL=self ROTATION_PROJECT_DIR="$REPO" \
+  ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$CONF" ROTATION_PROJECT_SH=/dev/null "$BIN/hardev" agent launch designer --task-file "$TASK" 2>&1); rc=$?
+has 'a session outside the round cannot launch' "$rc $out" '^3 .*neither this round'
+event agent.start agent.name=ex agent.id="$THREAD" agent.role=rotation >/dev/null
+MANAGER=codex
+started designer --task-file "$TASK"
+MANAGER=claude
+has 'a registered codex executor can, and takes its own family' "$rc $out" '^0 LAUNCHED .* family=codex '
+hook() {
+  printf '{"session_id":"s1","tool_name":"Agent","tool_use_id":"tu-%s","cwd":"%s","tool_input":{"subagent_type":"rotation:%s","description":"s1#1 x","prompt":"p"}}' \
+    "$1" "$REPO" "$1" | run bash "$BIN/dispatch_hook.sh"
+}
+for ty in designer reviewer-plan debug; do
+  has "the hook refuses an Agent call of $ty and names launch" "$(hook "$ty")" "\"deny\".*hardev agent launch $ty"
+done
+eq 'a main-tier role is dispatched as before' "$(hook worker)" ''
+printf 'ROTATION_DISPATCH_MODE=observe\nROTATION_BEST_VIA=helper\n' > "$CONF"
+eq 'observe mode records the hold and refuses nothing' "$(hook designer)$(py 'last("agent.dispatch")["dispatch"]["held"][0]["hold"]')" best-via
+printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
+eq 'the default, subagent: the Agent call passes' "$(hook debug)" ''
+
+# ── no account ──────────────────────────────────────────────────────────
+fresh claude
+echo '["claude"]' > "$STANDIN/no_account"
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+has 'no claude account: the codex helper is started' "$rc $(flat "$out")" '^0 .*family=codex model=gpt-6.3-astra'
+eq 'the first dispatch is abandoned for it' "$(py '[(e["agent"]["status"], e["agent"]["reason"]) for e in of("agent.end")]')" "[('abandoned', 'no_account')]"
+eq 'two dispatches, two families' "$(py '[e["dispatch"]["family"] for e in of("agent.dispatch")]')" "['claude', 'codex']"
+submit pass >/dev/null 2>&1
+finish 1701 gpt-6.3-astra medium
+collected
+eq 'the abandoned dispatch is no review without a result' \
+  "$(py '[(r["state"], r["status"]) for r in ledger.report()["dispatches"]], ledger.report()["completed"]')" \
+  "([('abandoned', 'pending'), ('completed', 'linked')], 1)"
+eq 'the close adds no agent.unverified for it' "$(PYTHONDONTWRITEBYTECODE=1 python3 "$BIN/dispatch_audit.py" unverified "$EV" r-1)" ''
+fresh codex
+echo '["claude","codex"]' > "$STANDIN/no_account"
+started designer --task-file "$TASK"
+has 'no account in either family: exit 4 with both reasons' "$rc $(flat "$out")" '^4 .*nothing is running.*gpt-6.3-astra.*2026-12-18.*claude-fable-5-2'
+eq 'both dispatches are closed' "$(py '[(e["dispatch"]["family"]) for e in of("agent.dispatch")], len(of("agent.end"))')" "(['codex', 'claude'], 2)"
+eq 'recover has none to collect' "$(run bash "$BIN/recover.sh" --no-probe 2>&1 | grep -c 'not collected')" 0
+touch "$STANDIN/down"
+started designer --task-file "$TASK"
+has 'marspot down: exit 1, the other family is not tried' "$rc $(py 'len(of("agent.dispatch"))') $(flat "$out")" '^1 3 .*did not start'
+
+# ── what it ran on ──────────────────────────────────────────────────────
+checked() { py '(checks[-1]["kind"], checks[-1]["diff"], checks[-1]["actual"]["model"], checks[-1]["actual"]["effort"])'; }
+fresh claude
+started designer --task-file "$TASK"
+standin patch 1701 '{"effective":{"model":"claude-opus-5-5","effort":"medium"}}'
+finish 1701; collected
+eq 'a claude helper on another model is a deviation' "$(checked)" "('agent.deviation', ['model'], 'claude-opus-5-5', 'medium')"
+started designer --task-file "$TASK"
+standin patch 1702 '{"effective":{"model":"claude-fable-5-2","effort":"high"}}'
+finish 1702; collected
+eq 'another effort too' "$(checked)" "('agent.deviation', ['effort'], 'claude-fable-5-2', 'high')"
+started designer --task-file "$TASK"
+standin patch 1703 '{"effective":null}'
+finish 1703; collected
+eq 'no effective model reported is unverified' "$(checked)" "('agent.unverified', [], None, None)"
+started designer --task-file "$TASK" --family codex
+finish 1704 gpt-6.2-sol medium; collected
+eq 'a codex helper on another model is a deviation' "$(checked)" "('agent.deviation', ['model'], 'gpt-6.2-sol', 'medium')"
+started designer --task-file "$TASK" --family codex
+finish 1705; collected
+eq 'a codex helper without a rollout is unverified' "$(checked)" "('agent.unverified', [], None, None)"
+
+# ── how a wait ends ─────────────────────────────────────────────────────
+fresh claude
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+wait_for "$ID" >/dev/null 2>&1 &
+job=$!
+until grep -q "helper wait $ID" "$EV"; do kill -0 "$job" 2>/dev/null || break; sleep 0.1; done
+kill "$(py 'last("process.start")["process"]["pid"]')"
+wait "$job" 2>/dev/null
+eq 'a wait that is killed leaves the dispatch open' "$(py 'len(of("agent.end"))')" 0
+out=$(run bash "$BIN/recover.sh" --no-probe 2>&1)
+has 'recover lists it with the command' "$out" "^  $ID reviewer-plan step=s1#1 helper=repo#1701 .*: hardev agent wait $ID$"
+has 'its state comes from the helper list' "$out" "reviewer-plan-$ID .*transcript=alive"
+printf '{"1701":{"budget_left_s":300,"running_s":3300}}\n{}\n{"1701":{"state":"stopped"}}\n' > "$STANDIN/steps.jsonl"
+echo 'REVIEW pass n=0' > "$STANDIN/1701/result.md"
+collected
+has 'the next wait collects it' "$rc $(flat "$out")" "^0 .*COLLECTED dispatch=$ID"
+eq 'a short budget was extended once' "$(grep -c '^helper extend' "$STANDIN/calls")" 1
+has 'a review that recorded no verdict is pointed out with the command' "$out" "design.review design.step=s1 .*design.dispatch=$ID design.verdict="
+eq 'recover no longer lists it' "$(run bash "$BIN/recover.sh" --no-probe 2>&1 | grep -c 'not collected')" 0
+
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+standin patch 1702 '{"state":"stopped"}'
+printf 'Bash command\n\n  make clean\n\nDo you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n\n Esc to cancel · Tab to amend\n' \
+  > "$STANDIN/1702/screen"
+collected
+has 'stopped at a permission prompt: exit 3 with the question' "$rc $(flat "$out")" '^3 PROMPT .*make clean.*Do you want to proceed'
+eq 'at the first look, with nothing recorded' "$(grep -c '^pane read repo#1702' "$STANDIN/calls") $(py 'len(of("agent.end"))')" '1 1'
+printf '  $ make clean\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n\n  Press enter to confirm or esc to cancel\n' > "$STANDIN/1702/screen"
+collected
+eq 'the codex form of the prompt too' "$rc" 3
+printf 'I could not write the file.\n' > "$STANDIN/1702/screen"
+collected
+has 'stopped without a result: exit 1 with the end of its screen' "$rc $(flat "$out")" '^1 .*without a result file.*could not write the file.*status=fail result=-'
+eq 'recorded as failed' "$(py 'last("agent.end")["agent"]["status"], last("agent.end")["agent"]["reason"]')" "('fail', 'no result file')"
+eq 'the close counts it as a review without a result' "$(py 'row["status"]')" missing
+
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+echo '{"1703":null}' > "$STANDIN/steps.jsonl"
+collected
+eq 'a helper that is gone with no result: exit 4, abandoned' "$rc $(py 'last("agent.end")["agent"]["status"], row["state"]')" "4 ('abandoned', 'abandoned')"
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+echo 'REVIEW pass n=0' > "$STANDIN/1704/result.md"
+echo '{"1704":null}' > "$STANDIN/steps.jsonl"
+collected
+eq 'gone with its result there: collected, unverified' "$rc $(py 'last("agent.end")["agent"]["status"], checks[-1]["kind"]')" "0 ('ok', 'agent.unverified')"
+
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+touch "$STANDIN/down"
+collected
+eq 'marspot down: exit 6, the dispatch stays open' "$rc $(py 'ID in str(of("agent.end"))')" '6 False'
+mv "$STANDIN/down" "$STANDIN/up"
+submit pass >/dev/null 2>&1
+finish 1705
+printf 'r-2\n' > "$STATE/rotation.current"
+collected
+has 'the round closed first: exit 5, the result is kept' "$rc $(flat "$out")" "^5 .*COLLECTED .*status=late result=$STATE/results/$ID.md"
+eq 'one review.rejected under the old round' \
+  "$(py '[(e["reviewRejection"]["class"], e["rotationId"]) for e in of("review.rejected")]')" "[('late-end', 'r-1')]"
+eq 'no check, and the verdict does not count' "$(py 'ID in str(checks), row["status"]')" "(False, 'pending')"
+out=$(wait_for h-ffffffffffffffff 2>&1); rc=$?
+has 'an unknown dispatch is a usage error' "$rc $out" '^2 .*no allowed helper dispatch'
+
+# a launch cut off after marspot started the helper: no agent.start on record
+fresh claude
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+grep -v '"kind":"agent.start"' "$EV" > "$TMP/cut" && cp "$TMP/cut" "$EV"
+finish 1701
+collected
+eq 'a cut-off launch is found by its label, registered and collected' \
+  "$rc $(py 'last("agent.start")["agent"]["id"], last("agent.end")["agent"]["status"]')" "0 ('marspot-1701', 'ok')"
+started designer --task-file "$TASK"
+grep -v '"id":"marspot-1702"' "$EV" > "$TMP/cut" && cp "$TMP/cut" "$EV"
+echo '[]' > "$STANDIN/helpers.json"
+collected
+eq 'no helper yet and the dispatch is recent: wait again, nothing recorded' "$rc $(py 'len(of("agent.end"))')" '6 1'
+
+echo
+echo "best_helper_self_test: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

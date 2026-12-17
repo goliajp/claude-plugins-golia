@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""What `hardev agent launch`, `hardev agent wait` and the recovery page share about marspot helpers: the calls to
+marspot-peer, the events only those two commands write, and which helper dispatches are still to be collected.
+
+A helper dispatch is an agent.dispatch with via=helper and an id `h-<16 hex>`. The agent.start that follows carries
+agent.id `marspot-<helper id>` and agent.via=helper; the agent.end carries hook.event=HelperStop, the mark of an end the
+kernel saw itself, as SubagentStop is for a Claude subagent."""
+import json
+import os
+import subprocess
+
+from review_identity import fields
+
+BIN = os.path.dirname(os.path.abspath(__file__))
+KDIR = os.path.dirname(BIN)
+STOP = {"event": "HelperStop"}
+WRITER = ('SCRIPT_DIR=$0; . "$SCRIPT_DIR/lib.sh"; . "$SCRIPT_DIR/review_effects.sh"; '
+          'autorun_record_with_review_receipt "$@" || exit "$?"; autorun_arbitrate_review')
+
+
+class MarspotError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def marspot(*args, text=None):
+    """the `result` of one marspot-peer call, or MarspotError with the error code of its answer"""
+    try:
+        done = subprocess.run(["marspot-peer", *args], input=text, capture_output=True, text=True)
+    except FileNotFoundError:
+        raise MarspotError("not_installed", "marspot-peer is not on PATH") from None
+    try:
+        answer = json.loads(done.stdout)
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        raise MarspotError("no_answer", (done.stderr or done.stdout).strip() or f"marspot-peer exit {done.returncode}")
+    if answer.get("ok") is not True:
+        raise MarspotError(answer.get("error") or "no_answer", answer.get("message") or done.stdout.strip())
+    return fields(answer.get("result"))
+
+
+def listed():
+    """the helper list, by helper id"""
+    rows = marspot("helper", "list", "--all", "--json").get("helpers")
+    if not isinstance(rows, list):
+        raise MarspotError("no_answer", "the helper list has no `helpers`")
+    return {str(row["id"]): row for row in rows if isinstance(row, dict) and "id" in row}
+
+
+def record(kind, round_id=None, **body):
+    """append one event through the kernel's writer; its exit code"""
+    env = dict(os.environ)
+    env.pop("ROTATION_REVIEW_ROUND", None)
+    if round_id:
+        env["ROTATION_REVIEW_ROUND"] = round_id
+    pairs = [f"{key}=raw:{json.dumps(value, ensure_ascii=False, separators=(',', ':'))}" for key, value in body.items()]
+    return subprocess.run(["bash", "-c", WRITER, BIN, kind, *pairs], env=env).returncode
+
+
+def hardev(*words):
+    """a hardev call that reaches this project and lane from any directory"""
+    lane = os.environ.get("ROTATION_LANE")
+    return [os.path.join(BIN, "hardev"), "--project", os.environ["ROTATION_PROJECT_DIR"],
+            *(["--lane", lane] if lane else []), *words]
+
+
+def find_dispatch(events, ident):
+    return next((e for e in events if e.get("kind") == "agent.dispatch" and fields(e.get("dispatch")).get("id") == ident
+                 and e["dispatch"].get("via") == "helper"), None)
+
+
+def find_start(events, ident):
+    return next((e["agent"] for e in events if e.get("kind") == "agent.start" and fields(e.get("agent")).get("via") == "helper"
+                 and fields(e.get("dispatch")).get("id") == ident), None)
+
+
+def outcome(events, ident):
+    """how a helper dispatch ended: ok | fail | abandoned, `late` when its round had closed before, None while open"""
+    for e in events:
+        if (e.get("kind") == "agent.end" and fields(e.get("hook")).get("event") == "HelperStop"
+                and fields(e.get("dispatch")).get("id") == ident):
+            return e["agent"].get("status")
+        rejection = fields(e.get("reviewRejection"))
+        if (e.get("kind") == "review.rejected" and rejection.get("class") == "late-end"
+                and rejection.get("dispatch") == ident):
+            return "late"
+    return None
+
+
+def uncollected(events):
+    """the allowed helper dispatches with no end on record"""
+    return [dict(e["dispatch"], ts=e.get("ts"), agent=find_start(events, e["dispatch"]["id"])) for e in events
+            if e.get("kind") == "agent.dispatch" and fields(e.get("dispatch")).get("via") == "helper"
+            and e["dispatch"].get("decision") == "allow" and outcome(events, e["dispatch"]["id"]) is None]
+
+
+def forged(doc, log):
+    """why a handwritten agent.start / stop / end is refused: it claims or names a helper dispatch"""
+    from dispatch_audit import read_events
+
+    agent, dispatch = fields(doc.get("agent")), fields(doc.get("dispatch"))
+    claims = any({"via", "helper"} & part.keys() for part in (doc, agent, dispatch))
+    named = {dispatch.get("id"), fields(agent.get("review")).get("dispatch")} - {None}
+    if not claims:
+        for e in read_events(log):
+            known = fields(e.get("dispatch")) if e.get("kind") == "agent.dispatch" else fields(e.get("agent"))
+            if known.get("via") == "helper" and known.get("id") in named | {agent.get("id")} - {None}:
+                claims = True
+                break
+    return "the events of a helper dispatch are recorded only by hardev agent launch and hardev agent wait" if claims else None

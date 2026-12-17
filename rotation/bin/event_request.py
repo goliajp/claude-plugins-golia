@@ -46,6 +46,10 @@ remote = doc.get('remote') if isinstance(doc.get('remote'), dict) else {}
 for key in ('agent', 'note'):
     if key in doc and not isinstance(doc[key], dict):
         fail(f"{key}= must be an object (write {key}.name=... / {key}.text=...), not a bare value: readers of the log take it as one")
+if kind in ('agent.start', 'agent.end', 'agent.stop'):
+    from helper_lib import forged
+    if problem := forged(doc, events_log):
+        fail(problem)
 if kind == 'agent.end' and 'hook' in doc:
     fail('agent.end hook evidence is recorded only by the kernel')
 if kind == 'remote.start' and not (remote.get('kind') and remote.get('log')):

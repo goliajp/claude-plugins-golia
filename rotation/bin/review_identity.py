@@ -21,8 +21,14 @@ def subject(doc, role):
     return role, doc.get("step"), doc.get("attempt")
 
 
+def witnessed(row):
+    """whether the kernel itself records who answered the dispatch: the SubagentStop hook for a Claude subagent,
+    `hardev agent wait` for a helper of either family. A Codex child has only its own registration"""
+    return row["family"] == "claude" or row["via"] == "helper"
+
+
 def trusted_reviewers(row):
-    return row["observed"] if row["family"] == "claude" else row["declared"]
+    return row["observed"] if witnessed(row) else row["declared"]
 
 
 def eligible_reviewers(row):

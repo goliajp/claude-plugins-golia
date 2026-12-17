@@ -17,7 +17,7 @@ def evidence(ledger):
         else:
             status = "missing" if d["state"] == "completed" else "pending"
         abnormal = any(check["kind"] != "agent.verified" for check in d["checks"])
-        rows.append({"dispatch": ident, "family": d["family"], "type": role, "step": step, "try": attempt,
+        rows.append({"dispatch": ident, "family": d["family"], "via": d["via"], "type": role, "step": step, "try": attempt,
                      "reviewers": sorted(d["declared"] | d["observed"]), "state": d["state"], "status": status,
                      "declaredReviewers": sorted(d["declared"]), "observedReviewers": sorted(d["observed"]),
                      "declarationConflicts": d["declarationConflicts"],

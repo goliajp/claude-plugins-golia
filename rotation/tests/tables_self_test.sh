@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Which model and effort a role runs on: `agent brief`, `codex-model` and doctor read ~/.config/rotation/ when it exists,
+# else the kernel's tables; a broken table there is an error, never a reason to fall back. The shipped agents/*.md follow
+# the kernel's own tables only.
+#
+# ROTATION_TIER_MODEL=<a tier-model command> also compares every role with `<command> --task <task> --family <family>`.
+#
+# exit: 0 every case passed · 1 otherwise
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/fixtures/best_helper_lib.sh"
+
+brief() {
+  (cd "$REPO" && env -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID ROTATION_AGENT_FAMILY="$1" ROTATION_PROJECT_DIR="$REPO" \
+    ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/none" ROTATION_CONF=/dev/null bash "$BIN/agent_brief.sh" "$2" 2>&1)
+}
+short() { python3 -c 'import json,sys; b=json.loads(sys.argv[1]); print(b["task"], b["model"], b["effort"])' "$(brief "$1" "$2")"; }
+# stdin: `<type> <task> <claude model> <effort> <codex model> <effort>`
+compare_roles() {
+  local ty task cm ce xm xe fam
+  while read -r ty task cm ce xm xe; do
+    eq "$1: $ty, claude" "$(short claude "$ty")" "$task $cm $ce"
+    eq "$1: $ty, codex" "$(short codex "$ty")" "$task $xm $xe"
+    [ -n "${ROTATION_TIER_MODEL:-}" ] || continue
+    for fam in claude codex; do
+      eq "$1: $ty, $fam, as the tier-model command says" "$(short "$fam" "$ty")" \
+        "$task $(cd "$REPO" && "$ROTATION_TIER_MODEL" --task "$task" --family "$fam" | cut -f2,3 | tr '\t' ' ')"
+    done
+  done
+}
+compare_roles 'kernel tables' <<'ROWS'
+designer design claude-fable-5-2 medium gpt-6.3-astra medium
+reviewer-plan plan-review claude-fable-5-2 medium gpt-6.3-astra medium
+debug debug claude-fable-5-2 medium gpt-6.3-astra medium
+reviewer code-review claude-opus-5-5 medium gpt-6.2-sol medium
+worker implement claude-opus-5-5 medium gpt-6.2-sol medium
+worker-sonnet implement-first claude-sonnet-5-5 medium gpt-6.2-sol medium
+worker-mech mechanical claude-opus-5-5 medium gpt-6.2-sol medium
+research research claude-sonnet-5-5 low gpt-6.2-sol low
+collector collect claude-sonnet-5-5 low gpt-6.2-sol low
+executor manage claude-opus-5-5 medium gpt-6.2-sol medium
+ROWS
+PUB="$HOME/.config/rotation"
+mkdir -p "$PUB"
+cp "$KDIR/tiers.tsv" "$KDIR/tasks.tsv" "$PUB/"
+# a new best row, a canary that names this project, one that names another, and one without a scope
+{
+  printf 'n1\tbest\tclaude\tclaude-next-6\thigh\tactive\t2026-12-18\ttest\t-\tt1\t-\n'
+  printf 'n2\tlean\tcodex\tgpt-next\tlow\tcanary\t2026-12-18\ttest\t-\tt6\tother,repo\n'
+  printf 'n3\tmain\tclaude\tclaude-elsewhere\tlow\tcanary\t2026-12-18\ttest\t-\tt3\tother\n'
+  printf 'n4\tmain\tcodex\tgpt-unscoped\tlow\tcanary\t2026-12-18\ttest\t-\tt4\t-\n'
+} >> "$PUB/tiers.tsv"
+compare_roles 'published tables' <<'ROWS'
+designer design claude-next-6 high gpt-6.3-astra medium
+reviewer-plan plan-review claude-next-6 high gpt-6.3-astra medium
+debug debug claude-next-6 high gpt-6.3-astra medium
+reviewer code-review claude-opus-5-5 medium gpt-6.2-sol medium
+worker implement claude-opus-5-5 medium gpt-6.2-sol medium
+worker-sonnet implement-first claude-sonnet-5-5 medium gpt-6.2-sol medium
+worker-mech mechanical claude-opus-5-5 medium gpt-6.2-sol medium
+research research claude-sonnet-5-5 low gpt-next low
+collector collect claude-sonnet-5-5 low gpt-next low
+executor manage claude-opus-5-5 medium gpt-6.2-sol medium
+ROWS
+eq 'codex-model reads the published table' "$(cd "$REPO" && bash "$BIN/codex_model.sh" research)" '{"model":"gpt-next","reasoning_effort":"low"}'
+eq 'the shipped definitions do not follow it' "$(bash "$BIN/gen_agents.sh" --check; echo $?)" 0
+
+# ── doctor ──────────────────────────────────────────────────────────────
+fresh claude
+doctor() { run bash "$BIN/doctor.sh" 2>&1; }
+out=$(doctor)
+has 'doctor names the published tables and their checksums' "$out" "^PASS tables $PUB tiers=[0-9a-f]{12} tasks=[0-9a-f]{12}$"
+has 'doctor: helper mode with marspot-peer' "$out" '^PASS best.via helper, '
+eq 'doctor: a role run as a helper has no definition to drift' "$(grep -c '^WARN agents.model' <<<"$out")" 0
+: > "$CONF"
+has 'doctor warns of a definition that differs, with both models and the table' "$(doctor)" \
+  "^WARN agents.model designer: agents/designer.md runs on claude-fable-5-2 medium, row n1 says claude-next-6 high \($PUB tiers=[0-9a-f]{12} tasks="
+printf 'ROTATION_BEST_VIA=sometimes\n' > "$CONF"
+has 'doctor: an unknown ROTATION_BEST_VIA' "$(doctor)" '^FAIL conf.ROTATION_BEST_VIA must be subagent or helper'
+printf 'ROTATION_BEST_VIA=helper\n' > "$CONF"
+has 'doctor: helper mode without marspot-peer fails' "$(PATH=/usr/bin:/bin doctor)" '^FAIL best.via .*not on PATH'
+out=$(PATH=/usr/bin:/bin launch designer --task-file "$TASK" 2>&1); rc=$?
+has 'launch without marspot-peer stops' "$rc $out" '^2 agent launch: .*marspot-peer on PATH'
+eq '…and records nothing' "$(py 'len(of("agent.dispatch"))')" 0
+
+# ── a broken published table ────────────────────────────────────────────
+for broken in empty short missing; do
+  cp "$KDIR/tiers.tsv" "$KDIR/tasks.tsv" "$PUB/"
+  case "$broken" in
+    empty) : > "$PUB/tasks.tsv" ;;
+    short) cut -f1-5 "$KDIR/tiers.tsv" > "$PUB/tiers.tsv" ;;
+    missing) mv "$PUB/tasks.tsv" "$TMP/tasks.away" ;;
+  esac
+  out=$(brief claude designer); rc=$?
+  has "a published table that is $broken: agent brief stops and names it" "$rc $out" "^2 agent brief: $PUB/t"
+  out=$(launch designer --task-file "$TASK" 2>&1); rc=$?
+  has "a published table that is $broken: launch stops" "$rc $out" "^2 agent launch: $PUB/t"
+  has "a published table that is $broken: doctor fails" "$(doctor)" "^FAIL tables $PUB/t"
+done
+
+echo
+echo "tables_self_test: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

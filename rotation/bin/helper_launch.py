@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Start a best-tier role as a marspot helper and put it on the round's record (agent_helper.sh launch)."""
+import argparse
+import hashlib
+import os
+import re
+import secrets
+import shlex
+import shutil
+import sys
+
+from dispatch_audit import read_events
+from dispatch_holds import holds
+from helper_lib import KDIR, STOP, MarspotError, hardev, marspot, record
+from manager_auth import caller_session, manager_session
+from review_append import current_round, observed_round
+from review_identity import fields
+from tables_lib import FAMILIES, TableError, Tables
+
+# minutes; marspot closes a helper whose budget has run out, and `wait` extends it
+BUDGET = {"reviewer-plan": 60}
+DEFAULT_BUDGET = 180
+
+
+def die(message, code=2):
+    print(f"agent launch: {message}", file=sys.stderr)
+    sys.exit(code)
+
+
+def arguments(argv):
+    p = argparse.ArgumentParser(prog="hardev agent launch")
+    p.add_argument("type")
+    p.add_argument("--step")
+    p.add_argument("--try", dest="attempt", type=int)
+    p.add_argument("--task-file", required=True)
+    p.add_argument("--bundle")
+    p.add_argument("--family", choices=FAMILIES)
+    p.add_argument("--worktree")
+    a = p.parse_args(argv)
+    if (a.step is None) != (a.attempt is None):
+        die("--step and --try go together")
+    if a.step is not None and not (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.step) and a.attempt > 0):
+        die("--step is a step id, --try a positive number")
+    if a.worktree and not os.path.isdir(a.worktree):
+        die(f"--worktree: no directory {a.worktree}")
+    return a
+
+
+def running_agent(events, ident):
+    """whether an agent of this log is registered under `ident` and has not ended"""
+    live = {}
+    for e in events:
+        agent = fields(e.get("agent"))
+        if e.get("kind") == "agent.start" and agent.get("id") == ident:
+            live = agent
+        elif e.get("kind") == "agent.end" and live and ident == agent.get("id", ident) and agent.get("name") == live.get("name"):
+            live = {}
+    return bool(live)
+
+
+def caller_of(events):
+    """the round's manager session, an executor subagent of it (same session id), or a registered Codex executor"""
+    session = caller_session(strict=True)
+    if not session:
+        die("run it from one Claude or Codex session; set ROTATION_AGENT_FAMILY if both session ids are present")
+    thread = session.removeprefix("codex:")
+    registered = thread != session and running_agent(events, thread)
+    if not registered and session != manager_session(events):
+        die(f"session {session} is neither this round's manager nor a registered executor", 3)
+    return {"agentId": thread if registered else os.environ.get("CLAUDE_CODE_AGENT_ID"), "agentType": None,
+            "effort": None, "session": session}
+
+
+def task_text(a, role, ident, task):
+    """what the helper reads: its role file first, the task, and last the command that records a review's verdict"""
+    where = [f"Dispatch {ident}."]
+    if a.step:
+        where.append(f"Step {a.step}, try {a.attempt}.")
+    if a.bundle:
+        where.append(f"Bundle {a.bundle}.")
+    if a.worktree:
+        where.append(f"Your worktree is {os.path.realpath(a.worktree)}; your agent name is {a.type}-{ident}.")
+    elif a.type == "debug":
+        where.append("You have no worktree: read-only.")
+    parts = [f"Read {KDIR}/roles/{a.type}.md first and follow it.", " ".join(where), task.strip()]
+    if role["kernel_role"] == "reviewer" and a.step:
+        command = shlex.join(hardev("event", "add", "design.review", f"design.step={a.step}", f"design.try=int:{a.attempt}",
+                                    f"design.reviewer={ident}", f"design.dispatch={ident}"))
+        parts.append("Before your final message, record your verdict once with this command, completed with "
+                     "`design.verdict=pass` or `design.verdict=fail` and `design.points=int:<number of findings>`. The "
+                     f"kernel puts your registered id in place of design.reviewer:\n\n{command} design.verdict=<pass|fail> "
+                     "design.points=int:<n>")
+    return "\n\n".join(parts) + "\n"
+
+
+def start(a, role, row, ident, title, text):
+    words = ["helper", "start", "--agent", row["family"], "--model", row["model"], "--effort", row["effort"],
+             "--budget", str(BUDGET.get(a.type, DEFAULT_BUDGET)), "--name", ident, "--title", title,
+             "--cwd", os.path.realpath(a.worktree or os.environ["ROTATION_PROJECT_DIR"])]
+    if row["family"] == "claude" and role["claude_md"] == "omit":
+        words += ["--setting-sources", "", "--strict-mcp-config"]
+    started = marspot(*words, "--json", "-", text=text)
+    if not started.get("id") or not started.get("name"):
+        raise MarspotError("no_answer", f"the start answer names no helper: {started}")
+    return started
+
+
+def abandon(a, role, row, ident, round_id, reason, **known):
+    record("agent.end", round_id, dispatch={"id": ident}, hook=STOP,
+           agent=dict({"name": f"{a.type}-{ident}", "role": role["kernel_role"], "model": row["model"], "via": "helper",
+                       "status": "abandoned", "reason": reason}, **known))
+
+
+def register(a, role, row, ident, round_id, title, started):
+    """agent.start under the helper's id; a review also declares the dispatch it answers"""
+    agent = {"name": f"{a.type}-{ident}", "role": role["kernel_role"], "model": row["model"], "task": title, "report": None,
+             "id": f"marspot-{started['id']}", "type": a.type, "family": row["family"], "via": "helper",
+             "helper": {"name": started["name"], "id": str(started["id"]), "account": started.get("account"),
+                        "threadId": started.get("thread_id"), "resultPath": started.get("result_path")}}
+    if a.bundle:
+        agent["bundle"] = a.bundle
+    if a.worktree:
+        agent["worktree"] = os.path.realpath(a.worktree)
+    if role["kernel_role"] == "reviewer" and a.step:
+        agent["review"] = {"type": a.type, "family": row["family"], "dispatch": ident, "step": a.step, "attempt": a.attempt}
+    if record("agent.start", round_id, agent=agent, dispatch={"id": ident}) == 0:
+        return agent
+    marspot("helper", "stop", started["name"], "--json")
+    abandon(a, role, row, ident, round_id, "not registered", id=agent["id"])
+    die(f"{started['name']} could not be registered (the round may have closed): stopped it", 1)
+
+
+def launch(a, tables, family, caller, held, round_id, task):
+    """one family's try: (agent, None), or (None, why) when marspot has no account for its model"""
+    role, row = tables.resolve(a.type, family)
+    ident = f"h-{secrets.token_hex(8)}"
+    subject = f"{a.step}#{a.attempt}" if a.step else a.bundle or os.path.basename(a.task_file)
+    title = f"{role['task']}: {subject}"
+    text = task_text(a, role, ident, task)
+    mode = os.environ.get("ROTATION_DISPATCH_MODE") or "observe"
+    refused = mode == "enforce" and bool(held)
+    doc = {"id": ident, "via": "helper", "family": family, "mode": mode, "decision": "deny" if refused else "allow",
+           "caller": caller, "subagentType": f"rotation:{a.type}", "type": a.type, "role": role["kernel_role"],
+           "model": row["model"], "effort": row["effort"], "background": True, "description": subject,
+           "step": a.step, "attempt": a.attempt, "toolUseId": None,
+           "promptSha": hashlib.sha256(text.encode()).hexdigest()[:16],
+           "expected": {"model": row["model"], "effort": row["effort"], "tier": role["tier"], "row": row["id"]},
+           "projectType": False, "mismatch": [], "held": held, "tables": tables.shas}
+    if record("agent.dispatch", round_id, dispatch=doc) != 0:
+        die("the dispatch could not be recorded; nothing was started", 1)
+    if refused:
+        die("; ".join(h["why"] for h in held), 3)
+    try:
+        started = start(a, role, row, ident, title, text)
+    except MarspotError as e:
+        abandon(a, role, row, ident, round_id, e.code)
+        if e.code == "no_account":
+            return None, f"{family} {row['model']}: {e}"
+        die(f"marspot did not start {family} {row['model']} ({e.code}): {e}", 1)
+    return (ident, register(a, role, row, ident, round_id, title, started), row), None
+
+
+def main(argv):
+    log, _, *rest = argv
+    a = arguments(rest)
+    if os.environ.get("ROTATION_BEST_VIA") != "helper":
+        die("rotation.conf does not set ROTATION_BEST_VIA=helper: dispatch this role as a subagent (hardev agent brief)")
+    if not shutil.which("marspot-peer"):
+        die("ROTATION_BEST_VIA=helper needs marspot-peer on PATH")
+    try:
+        with open(a.task_file, encoding="utf-8") as f:
+            task = f.read()
+    except OSError as e:
+        die(f"--task-file: {e}")
+    if not task.strip():
+        die(f"--task-file: {a.task_file} is empty")
+    events = read_events(log)
+    round_id = current_round()
+    if not round_id or observed_round(events, round_id) != round_id:
+        die("no round is in progress, or it has just closed", 3)
+    caller = caller_of(events)
+    family = a.family or ("codex" if caller["session"].startswith("codex:") else "claude")
+    try:
+        tables = Tables(KDIR)
+        if a.type not in tables.roles:
+            die(f"unknown role type '{a.type}'")
+        if not tables.runs_as_helper(a.type):
+            die(f"{a.type} does not run as a helper: dispatch it as a subagent (hardev agent brief {a.type})")
+        held = holds(events, round_id, a.type, a.step)
+        refusals = []
+        for fam in (family, *(f for f in FAMILIES if f != family)):
+            done, why = launch(a, tables, fam, caller, held, round_id, task)
+            if done:
+                break
+            refusals.append(why)
+            print(f"agent launch: no account, {why}", file=sys.stderr)
+        else:
+            die("no account in either family; nothing is running. " + " | ".join(refusals), 4)
+    except TableError as e:
+        die(e)
+    ident, agent, row = done
+    print(f"LAUNCHED dispatch={ident} helper={agent['helper']['name']} agent={agent['name']} id={agent['id']} "
+          f"family={row['family']} model={row['model']} effort={row['effort']}")
+    if agent["role"] == "reviewer" and not a.step:
+        print("note: without --step and --try this review's verdict is advisory; read it in the result")
+    print(f"wait: {shlex.join(hardev('agent', 'wait', ident))}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

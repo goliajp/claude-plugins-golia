@@ -40,9 +40,16 @@ def checked_ids(events):
     return {(e.get("check") or {}).get("dispatch") for e in events if e.get("kind") in CHECK_KINDS and isinstance(e.get("check"), dict)}
 
 
+def ended_ids(events):
+    """the dispatches an agent.end of `hardev agent launch` or `wait` names: a helper that never started, or was lost,
+    ends without a check"""
+    return {(e.get("dispatch") or {}).get("id") for e in events
+            if e.get("kind") == "agent.end" and (e.get("hook") or {}).get("event") == "HelperStop"}
+
+
 def open_dispatches(events, since):
     """allowed dispatches recorded at or after `since` that no check event answers yet"""
-    done = checked_ids(events)
+    done = checked_ids(events) | ended_ids(events)
     return [dict(e["dispatch"], ts=e.get("ts")) for e in events
             if e.get("kind") == "agent.dispatch" and isinstance(e.get("dispatch"), dict) and (e.get("ts") or 0) >= since
             and e["dispatch"].get("decision") == "allow" and e["dispatch"].get("id") not in done]
@@ -83,7 +90,9 @@ def unmatched(events, since, closing=False):
     executors = {(e.get("agent") or {}).get("id") for e in events if e.get("kind") == "agent.start"
                  and isinstance(e.get("agent"), dict) and e["agent"].get("role") == "rotation" and (e.get("ts") or 0) >= since} if closing else set()
     return [d for d in open_dispatches(events, since)
-            if (closing and (d.get("caller") or {}).get("agentId") in executors - {None}) or caller_ended(d, events)]
+            # a helper outlives its caller: `hardev agent wait` answers for it, not a SubagentStop
+            if d.get("via") != "helper"
+            and ((closing and (d.get("caller") or {}).get("agentId") in executors - {None}) or caller_ended(d, events))]
 
 
 def unverified_lines(log, rotation_id):

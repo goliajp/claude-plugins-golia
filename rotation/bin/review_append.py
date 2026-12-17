@@ -81,6 +81,9 @@ def check_submission(kind, doc, ledger, release_proof):
     dispatch = verdict.get("dispatch")
     row = ledger.dispatches.get(dispatch) if isinstance(dispatch, str) else None
     if row:
+        # a helper writes its dispatch id: its own id is given only once it has started
+        if row["via"] == "helper" and verdict.get("reviewer") == dispatch and len(eligible_reviewers(row)) == 1:
+            verdict["reviewer"], = eligible_reviewers(row)
         if row["linkable"]:
             verdict.setdefault("try", row["subject"][2])
     problem = result_problem(ledger, kind, verdict)
