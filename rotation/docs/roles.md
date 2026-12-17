@@ -78,7 +78,13 @@ A project with a lane ([lanes.md](lanes.md)) has one more executor to manage, wi
 
 ## Agent types
 
-The plugin ships one agent definition per kernel role and kind of work, dispatched as `rotation:<type>`. They are generated: `roles.tsv` names each type's kernel role (the `agent_log.sh` role it is registered under), tier, tools and whether the project's CLAUDE.md is loaded; `tiers.tsv` maps each tier (best, main, lean) to a model and effort, one row per change with the row it replaced; `roles/<type>.md` is the prompt body. `bin/gen_agents.sh` writes `agents/<type>.md` from the three (`--list` shows the mapping in force, `--check` compares), and `doctor.sh` FAILs `agents` when the written files no longer match the tables.
+The plugin ships one agent definition per kernel role and kind of work, dispatched as `rotation:<type>`. They are generated: `roles.tsv` names each type's kernel role (the `agent_log.sh` role it is registered under), task, tools and whether the project's CLAUDE.md is loaded; `tasks.tsv` maps each task to a tier; `tiers.tsv` maps each tier (best, main, lean, sonnet-medium) to a model and effort, one row per change with the row it replaced; `roles/<type>.md` is the prompt body. `bin/gen_agents.sh` writes `agents/<type>.md` from the kernel's own copies (`--check` compares them), and `doctor.sh` FAILs `agents` when the written files no longer match. `--list` shows the mapping in force.
+
+### Published tables
+
+`~/.config/rotation/tiers.tsv` and `~/.config/rotation/tasks.tsv`, when that directory exists, replace the kernel's copies of the two files for every lookup at run time: `hardev agent brief`, `agent codex-model`, `agent launch`, the dispatch hook and the arbiter. A machine can so move to another model without a new kernel. The two files are read together: one missing, empty or short of a column is an error that names the file, never a reason to use the kernel's copy. The row in force for a tier and family is the last `active` or `canary` row whose `scope` is `-` or lists the project (the name of the project directory, comma-separated); a `canary` row with scope `-` counts only when its `since` is before 2026-12-17.
+
+A Claude subagent takes its model and effort from the plugin's definition, which is generated from the kernel's copies. While a published table says otherwise, `doctor.sh` prints `WARN agents.model` with the type, the model and effort of the definition, those of the table, and the table's path and checksums: that type follows the table only after a plugin release. `doctor.sh` also prints the tables in force as `PASS tables <directory> tiers=<checksum> tasks=<checksum>`.
 
 | type | kernel role | for |
 |---|---|---|
@@ -95,6 +101,41 @@ The plugin ships one agent definition per kernel role and kind of work, dispatch
 
 The model and effort a dispatch passes override the definition's, so a dispatch names the type and passes neither. A project that needs its own definition for a type writes it under its own name and names it in `rotation.conf` (`ROTATION_AGENT_TYPE_<TYPE>`, [configuration.md](configuration.md)); `agent_type.sh <type>` prints the type to dispatch.
 
+### Best-tier roles as helpers
+
+`rotation.conf` `ROTATION_BEST_VIA=helper` runs the three types of the best tier (`designer`, `reviewer-plan`, `debug`) as marspot helpers (agents the marspot terminal runs in panes of their own) instead of subagents: a helper takes any account that still has quota for the model, a subagent only the session's own. It needs `marspot-peer` on `PATH` (`doctor.sh` FAILs `best.via` without it); nothing falls back to a subagent. The default is `subagent`.
+
+```
+hardev agent launch reviewer-plan --step s3 --try 1 --task-file task.md [--bundle B] [--family claude|codex] [--worktree DIR]
+hardev agent wait h-0123456789abcdef
+```
+
+`launch` runs in the round's manager session, its executor, or a registered Codex executor. It writes `agent.dispatch` (`via=helper`, an id `h-<16 hex digits>`), starts the helper with the model and effort of the table in force, registers it as `marspot-<id>` and prints the `wait` command. The helper's task is the role file's path, the task file and, for a `reviewer-plan` with `--step` and `--try`, the `design.review` command that records its verdict. Without them a review is advisory. When no account of the caller's family can take the model, that dispatch ends as `abandoned` `reason=no_account` and the other family's best tier is started; `--family` says which to try first.
+
+| `launch` exit | |
+|---|---|
+| 0 | started |
+| 1 | marspot did not start or the kernel could not register the helper |
+| 2 | usage, configuration or tables |
+| 3 | refused: the caller is not of the round, no round is open, or a hold in enforce mode |
+| 4 | no account in either family; nothing is running |
+
+`wait` polls the helper every 15 seconds and extends its budget when less than 10 minutes are left, up to 6 hours in all. It copies the result to `rotation-state/results/<dispatch id>.md`, compares the model and effort the helper ran on with the dispatch (`agent.verified`, `agent.deviation`, or `agent.unverified` when they cannot be read), writes `agent.end`, stops the helper and prints the path. Run it in a background shell (Claude) or poll its shell session (Codex), and read the result file when it ends. It can be interrupted and run again, and after the end is on record it only repeats the report.
+
+| `wait` exit | |
+|---|---|
+| 0 | result collected |
+| 1 | the helper stopped without a result file; the end of its screen is printed, the dispatch is recorded as failed |
+| 2 | usage, or no such helper dispatch |
+| 3 | the helper is stopped at a prompt, which is printed; nothing is recorded: have it answered, then wait again |
+| 4 | abandoned: the helper is gone and left no result, or its launch was cut off |
+| 5 | the round closed first: the result is kept, the review does not count |
+| 6 | marspot does not answer, or the launch is still under way: wait again |
+
+A verdict the helper records is pending until `wait` has written the helper's end; only then can a passing `design.review` clear a redesign. Only `launch` and `wait` write these records: `event.sh` refuses `agent.dispatch`, the check events, and any `agent.start` or `agent.end` of a helper or its dispatch. In enforce mode the dispatch hook refuses an `Agent` call of the three types (hold `best-via`) and names the `launch` command; in observe mode it records the hold. Permits and `ROTATION_AGENT_TYPE_<TYPE>` do not apply to a helper: it runs on the table's row with the kernel's role file.
+
+`debug` is read-only unless `--worktree` names a worktree the caller made for it; the caller also lands its commits and removes the worktree. `recover.sh` lists every helper dispatch without an end and the command that collects it.
+
 ### Dispatch records
 
 Use `hardev agent brief TYPE` to resolve a role file and the calling
@@ -104,7 +145,7 @@ prompt. Set `ROTATION_AGENT_TYPE` and, when applicable,
 `ROTATION_AGENT_BUNDLE` during registration so the bundle view can group
 agents by role and the family that actually ran.
 
-The plugin's PreToolUse hook (`dispatch_hook.sh`) sees every `Agent` call of the project and records the round's as `agent.dispatch`. A call is the round's when it comes from the manager session (the session id the last `manager.start` / `manager.spawn` recorded, with no `manager.stop` since) or from an agent of its chain: one registered by `agent.start`, or one whose own dispatch is recorded (the tool call id in its transcript's `.meta.json`). Every other session of the project, and what it dispatches, is neither recorded nor refused. The record holds the caller, the step and attempt (a description that starts with `<step>#<attempt>`, e.g. `s3#2 fix the parser`; null otherwise), the `subagent_type`, the model and effort passed, the expectation (roles.tsv → tier → the tiers.tsv claude row in force) and the two tables' versions. When the agent stops, the SubagentStop hook reads the model and effort it actually ran on from its transcript and records one check: `agent.verified`, `agent.deviation` (another model or effort, or a `general-purpose` dispatch; the watchdog's `DEVIATION` in enforce mode), or `agent.unverified` when the transcript shows no actual value — missing evidence, never counted as no deviation — or when the dispatch named the project's own type (`ROTATION_AGENT_TYPE_<TYPE>`, `reason="project type"`: its definition, not the tier, sets the model and effort, so the dispatch has no expectation). `rotation.conf` `ROTATION_DISPATCH_MODE`: `observe` (default) records only; `enforce` also refuses `general-purpose` and a model or effort other than the expectation, the refusal lists the types, and the watchdog reports each `agent.deviation` as `DEVIATION`; `off` records and checks nothing. The hook's registration is read at session start: a manager started before the plugin had it records nothing, so switch a project to `enforce` only after its events show an `agent.dispatch`.
+The plugin's PreToolUse hook (`dispatch_hook.sh`) sees every `Agent` call of the project and records the round's as `agent.dispatch`. A call is the round's when it comes from the manager session (the session id the last `manager.start` / `manager.spawn` recorded, with no `manager.stop` since) or from an agent of its chain: one registered by `agent.start`, or one whose own dispatch is recorded (the tool call id in its transcript's `.meta.json`). Every other session of the project, and what it dispatches, is neither recorded nor refused. The record holds the caller, the step and attempt (a description that starts with `<step>#<attempt>`, e.g. `s3#2 fix the parser`; null otherwise), the `subagent_type`, the model and effort passed, the expectation (roles.tsv → task → tier → the tiers.tsv claude row in force) and the three tables' versions. When the agent stops, the SubagentStop hook reads the model and effort it actually ran on from its transcript and records one check: `agent.verified`, `agent.deviation` (another model or effort, or a `general-purpose` dispatch; the watchdog's `DEVIATION` in enforce mode), or `agent.unverified` when the transcript shows no actual value — missing evidence, never counted as no deviation — or when the dispatch named the project's own type (`ROTATION_AGENT_TYPE_<TYPE>`, `reason="project type"`: its definition, not the tier, sets the model and effort, so the dispatch has no expectation). `rotation.conf` `ROTATION_DISPATCH_MODE`: `observe` (default) records only; `enforce` also refuses `general-purpose` and a model or effort other than the expectation, the refusal lists the types, and the watchdog reports each `agent.deviation` as `DEVIATION`; `off` records and checks nothing. The hook's registration is read at session start: a manager started before the plugin had it records nothing, so switch a project to `enforce` only after its events show an `agent.dispatch`.
 
 A one-time escalation (a step retried one tier up) is an event the kernel writes: `event.sh permit.issue permit.id=<id> permit.type=<type> permit.model=<full name> permit.effort=<effort> [permit.tier=<tier>] [permit.reason=…]`. `permit.step=<step>` is required, `permit.attempt=int:<n>` optional. A permit is taken only by a dispatch of the round it was issued in (the issue event's `rotationId`), of its type, whose description starts with its step (and attempt, when the permit names one), and that passes the permit's model (or its alias) explicitly, and its effort or none; an effort alone never takes it. Its expectation is then the permit's, it is allowed in enforce mode, and `permit.use` records that the permit is spent. Taking one creates `rotation-state/permits/<id>.used` exclusively: of parallel dispatches racing for one permit, one gets it. `event.sh` refuses a `permit.issue` without id, type, model, effort or step, or with a type `roles.tsv` does not have, or with an id the log already has (a permit id is spent once, ever: a reissued id could never be taken). Anyone who can run `event.sh` can issue a permit for now; who may is not settled yet.
 

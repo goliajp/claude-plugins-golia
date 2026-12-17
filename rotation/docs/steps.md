@@ -80,6 +80,10 @@ to link the result even when the result is recorded after completion. One real a
 round across both families. Continuing a paused call reuses that recorded identity. For a distinct review assignment
 use an independently dispatched reviewer; a new display name or generation string is not a new execution.
 
+A `reviewer-plan` started with `hardev agent launch` is registered by the kernel, and its task carries the complete
+`design.review` command. Its verdict is pending until `hardev agent wait` has recorded the helper's end
+([roles.md](roles.md#best-tier-roles-as-helpers)).
+
 A second result for the same dispatch is refused and logged with its reason. Separate reviewers on one try each
 have their own dispatch and result. An early Claude result is recorded as pending until the real SubagentStop
 check confirms the same identity and dispatch. Before that check, it cannot affect the arbiter or redesign,
