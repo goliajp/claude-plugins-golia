@@ -4,6 +4,8 @@ BIN="$(cd "$(dirname "$0")/../bin" && pwd)"
 ROOT="$(dirname "$BIN")"
 scratch=$(mktemp -d)
 trap 'rm -rf "${scratch:?}"' EXIT
+export HOME="$scratch/home"
+mkdir "$HOME"
 unset ROTATION_PROJECT_DIR CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID
 mkdir "$scratch/project"
 cd "$scratch/project"
@@ -23,12 +25,11 @@ check_codex_model opus '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
 check_codex_model lean '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
 check_codex_model executor '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
 check_codex_model designer '{"model":"gpt-6.3-astra","reasoning_effort":"medium"}'
+check_codex_model worker-sonnet '{"model":"gpt-6.2-sol","reasoning_effort":"medium"}'
 check_codex_model collector '{"model":"gpt-6.2-sol","reasoning_effort":"low"}'
-for role in unknown worker-sonnet; do
-  rc=0
-  "$BIN/hardev" agent codex-model "$role" >/dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 2 ]
-done
+rc=0
+"$BIN/hardev" agent codex-model unknown >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ]
 
 printf '\nROTATION_AGENT_TYPE_DESIGNER=local-designer\n' >> .claude/rotation/rotation.conf
 CLAUDE_CODE_SESSION_ID=manager "$BIN/hardev" agent brief designer > claude.json

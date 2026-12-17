@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Pieces of the watchdog's reading kept out of recover_lib.py: the local processes a round registered, and whether
-a lane is idle by the manager's choice."""
+"""Pieces of the watchdog's reading kept out of recover_lib.py: the local processes a round registered, whether a
+lane is idle by the manager's choice, and how long ago an agent or a marspot helper last did something."""
 import os
 import subprocess
 import sys
 import time
 
 import kinds_lib
+from helper_lib import MarspotError, listed
 from manager_auth import current_manager
+from review_identity import fields
+from transcript_lib import find_transcript, open_tool_call
 
 
 def launcher_state(pid):
@@ -140,3 +143,57 @@ def print_scene_header(s):
     c = r['commits']
     print(f"round: {r['rotationId'] or '—'} opened {r['at'] or '—'} prevHead={r['prevHead'] or '—'} · commits "
       + (f"{c['all']} (main {c['main']} · agent {c['agent']})" if c else '— (range unknown)'))
+
+
+_helpers = {}
+
+
+def helper_state(aid, now, stale):
+    """the same reading for a marspot helper, from marspot's list: alive while it runs, then by how long ago it
+    stopped; unknown when marspot does not answer or no longer lists it"""
+    blank = {'state': 'unknown', 'why': None, 'path': None, 'mtime': None, 'age': None, 'session': None, 'openTool': None,
+             'openCommand': None, 'helper': aid}
+    if now not in _helpers:
+        try:
+            _helpers[now] = listed(), None
+        except MarspotError as e:
+            _helpers[now] = {}, f'marspot: {e}'
+    rows, why = _helpers[now]
+    row = rows.get(aid.removeprefix('marspot-'))
+    if row is None:
+        return dict(blank, why=why or 'marspot no longer lists the helper')
+    quiet = row.get('quiet_s')
+    age = quiet if row.get('state') == 'stopped' and isinstance(quiet, int) else 0
+    return dict(blank, state='dead?' if age >= stale else 'alive', mtime=now - age, age=age)
+
+
+def transcript_state(agent, session, now, stale):
+    """how long ago the agent's transcript was last written: alive / dead? (`stale` seconds or more) /
+    unknown (no id on record, or no transcript under any config directory; without a session, found by the id)"""
+    aid = agent.get('id')
+    if not aid:
+        return {'state': 'unknown', 'why': 'no agent id on record', 'path': None, 'mtime': None, 'age': None, 'session': session}
+    if aid.startswith('marspot-'):
+        return helper_state(aid, now, stale)
+    path = find_transcript(aid, session)
+    if not path:
+        return {'state': 'unknown', 'why': 'no transcript found', 'path': None, 'mtime': None, 'age': None, 'session': session}
+    mtime = int(os.path.getmtime(path))
+    age = now - mtime
+    call = open_tool_call(path) if age >= stale else None
+    cmd = (call or {}).get('input', {}).get('command') if isinstance((call or {}).get('input'), dict) else None
+    return {'state': 'dead?' if age >= stale else 'alive', 'why': None, 'path': path, 'mtime': mtime, 'age': age,
+            'session': session, 'openTool': call['name'] if call else None,
+            'openCommand': cmd if isinstance(cmd, str) else None}
+
+
+def print_helpers(scene, now):
+    """the helper dispatches with no end on record, and the command that collects each"""
+    helpers = scene.get('helpers') or []
+    if helpers:
+        print(f"helpers launched and not collected: {len(helpers)} (a wait still running for one will collect it)")
+    lane = os.environ.get('ROTATION_LANE')
+    for d in helpers:
+        name = fields(fields(d['agent']).get('helper')).get('name') or 'not registered'
+        print(f"  {d['id']} {d.get('type')} step={d.get('step') or '-'}#{d.get('attempt') or '-'} helper={name} "
+              f"launched {(now - (d.get('ts') or now)) // 60} min ago: hardev{' --lane ' + lane if lane else ''} agent wait {d['id']}")

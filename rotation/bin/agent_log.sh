@@ -81,16 +81,38 @@ if [ "$PHASE" = start ]; then
     gpt-*) agent_family=codex ;;
   esac
   if [ -n "$agent_type" ]; then
-    role_row=$(awk -F '\t' -v type="$agent_type" '
-      !/^#/ && $1 != "type" && $1 == type {print $2 "\t" $3; exit}
-    ' "$SCRIPT_DIR/../roles.tsv")
-    [ -n "$role_row" ] || { echo "agent_log.sh: unknown role type '$agent_type'" >&2; exit 2; }
+    role_row=$(python3 -B - "$SCRIPT_DIR" "$agent_type" "$agent_family" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from tables_lib import ROLE_COLUMNS, TableError, Tables, read
+
+kdir, (kind, family) = sys.argv[1] + "/..", sys.argv[2:]
+role, model, problem = "", "", ""
+try:
+    roles = {r["type"]: r["kernel_role"] for r in read(kdir, "roles.tsv", ROLE_COLUMNS)[0]}
+    if kind not in roles:
+        print(f"agent_log.sh: unknown role type '{kind}'", file=sys.stderr)
+        sys.exit(2)
+    role = roles[kind]
+    tables = Tables(kdir)
+    row = tables.row(tables.roles[kind]["tier"], family)
+    model = row["model"] if row else ""
+except TableError as e:
+    problem = " ".join(str(e).split())
+print(role, model, problem, sep="\t")
+PY
+) || exit 2
+    table_problem=${role_row##*$'\t'}
+    role_row=${role_row%$'\t'*}
     ROLE=${role_row%%$'\t'*}
-    tier=${role_row#*$'\t'}
-    expected=$(awk -F '\t' -v tier="$tier" -v family="$agent_family" '
-      $2 == tier && $3 == family && ($6 == "active" || $6 == "canary") {model = $4}
-      END {if (model != "") print model}
-    ' "$SCRIPT_DIR/../tiers.tsv")
+    [ -n "$ROLE" ] || ROLE=$3
+    expected=${role_row#*$'\t'}
+    if [ -n "$table_problem" ]; then
+      # the agent is already running: an unregistered one is worse than one whose tier is not known
+      echo "agent_log.sh: warning: $NAME registered without its tier: $table_problem" >&2
+      autorun_hook_error agent_log "$NAME: $table_problem"
+    fi
     if [ "$MODEL" != "$expected" ]; then
       case "$expected" in "claude-$MODEL-"*) ;; *) off_tier=${expected:-unavailable} ;; esac
     fi

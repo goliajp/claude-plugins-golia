@@ -82,12 +82,13 @@ import time
 
 sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; leave no __pycache__ in it
 from remote_kill import kill_command  # noqa: E402
-from transcript_lib import config_dirs, final_text, find_transcript, last_turn, open_tool_call  # noqa: E402,F401
+from transcript_lib import config_dirs, final_text, find_transcript, last_turn  # noqa: E402,F401
 import dispatch_audit  # noqa: E402
 import kinds_lib  # noqa: E402
 from collect_lib import collect_commands, gate_collect_line, gate_collectable  # noqa: E402
+from helper_lib import uncollected  # noqa: E402
 from manager_auth import caller_session  # noqa: E402
-from watch_lib import idle_lane, launcher_state, live_processes, manager_change, pending_round_marker, print_scene_header, worker_remote  # noqa: E402,F401
+from watch_lib import idle_lane, launcher_state, live_processes, manager_change, pending_round_marker, print_helpers, print_scene_header, transcript_state, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -492,24 +493,6 @@ def last_index(events, kind):
     return None
 
 
-def transcript_state(agent, session, now):
-    """how long ago the agent's transcript was last written: alive / dead? (ROTATION_WORKER_STALE or more) /
-    unknown (no id on record, or no transcript under any config directory; without a session, found by the id)"""
-    aid = agent.get('id')
-    if not aid:
-        return {'state': 'unknown', 'why': 'no agent id on record', 'path': None, 'mtime': None, 'age': None, 'session': session}
-    path = find_transcript(aid, session)
-    if not path:
-        return {'state': 'unknown', 'why': 'no transcript found', 'path': None, 'mtime': None, 'age': None, 'session': session}
-    mtime = int(os.path.getmtime(path))
-    age = now - mtime
-    call = open_tool_call(path) if age >= WORKER_STALE else None
-    cmd = (call or {}).get('input', {}).get('command') if isinstance((call or {}).get('input'), dict) else None
-    return {'state': 'dead?' if age >= WORKER_STALE else 'alive', 'why': None, 'path': path, 'mtime': mtime, 'age': age,
-            'session': session, 'openTool': call['name'] if call else None,
-            'openCommand': cmd if isinstance(cmd, str) else None}
-
-
 def executor_turn(ex, events):
     """whether the round's executor is inside a reply, and since when. from its transcript when one is found under
     its id and managerSession: `busy` (its last entry is a tool call nothing has answered: a foreground wait),
@@ -628,7 +611,7 @@ def worker_states(agents, now, events, round_ts):
     for a in agents:
         if a['status'] != 'running' or not a['inRound'] or a['role'] in ('rotation', 'manager'):
             continue
-        t = transcript_state(a, a.get('managerSession') or fallback, now)
+        t = transcript_state(a, a.get('managerSession') or fallback, now, WORKER_STALE)
         pause = paused_on(a, events)
         # it ended its reply to wait on a shell or monitor it started (the hook's agent.stop paused=…) and has not
         # written since: that task's notification wakes it, up to 3 × the threshold
@@ -911,6 +894,8 @@ def build_scene(probe):
     if unv:
         scene['unverifiedDispatches'] = [{k: d.get(k) for k in ('id', 'toolUseId', 'subagentType', 'step', 'attempt', 'ts')}
                                          | {'caller': (d.get('caller') or {}).get('agentId') or 'manager'} for d in unv]
+    if helpers := uncollected(events + records):
+        scene['helpers'] = helpers
     if marker := pending_round_marker(events, os.environ.get('ROTATION_RECOVER_MARKER')):
         scene['pendingRoundMarker'] = marker
     scene['action'] = decide(scene)
@@ -967,7 +952,7 @@ def print_scene(s):
               f"{t['openTool']} call waits on {t['waitingOn']} (ROTATION_WAIT_COMMANDS): not dead? until "
               f"{WORKER_WAIT_STALE // 60} min · {cmd}")
             continue
-        if t['state'] != 'dead?':
+        if t['state'] != 'dead?' or t.get('helper'):
             continue
         if t.get('maybeWaiting'):
             p(f"  dead? {a['name']}: its transcript {t['path']} has not been written for {t['age'] // 60} min "
@@ -1059,6 +1044,7 @@ def print_scene(s):
           f"agent.unverified at the close)")
         for d in unv[-10:]:
             p(f"  {iso(d['ts'])} {d['subagentType']} step={d['step'] or '-'}#{d['attempt'] or '-'} id={d['id']} caller={d['caller']}")
+    print_helpers(s, now)
     ob = s.get('openAfterBlocked')
     if ob:
         p(f"resumable: executor ended right after a blocked trigger; re-register with agent_log.sh start · {ob['name']}({ob['id']}) "

@@ -16,6 +16,8 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 KSRC="$(cd "$SCRIPT_DIR/.." && pwd)"
 TMP=$(mktemp -d)
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
 trap 'rm -rf "${TMP:?}"' EXIT
 pass=0
 fail=0
@@ -106,7 +108,7 @@ PY
 out=$(pre te1 "s9#1 broken table" rotation:worker sonnet low); rc=$?
 expect_eq "tiers.tsv without the effort column: exit 0, no refusal" "$rc [$out]" "0 []"
 expect_eq "…one line in hook-errors.log" "$(grep -c . "$ERR" 2>/dev/null || echo 0)" "1"
-expect_has "…naming the hook and the error" "$(tail -1 "$ERR")" "dispatch_hook	exit 1: KeyError"
+expect_has "…naming the hook and the error" "$(tail -1 "$ERR")" "dispatch_hook	exit 1: .*TableError: .*tiers.tsv: missing columns effort"
 cp "$KSRC/tiers.tsv" "$KDIR/tiers.tsv"
 out=$(printf 'not json' | henv bash "$KBIN/dispatch_hook.sh"); rc=$?
 expect_eq "a payload that is not JSON: exit 0, no refusal" "$rc [$out]" "0 []"

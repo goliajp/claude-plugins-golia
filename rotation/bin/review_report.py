@@ -15,9 +15,9 @@ def evidence(ledger):
         elif outcomes:
             status = "linked" if outcomes[0]["authority"] == "confirmed" else "pending"
         else:
-            status = "missing" if d["state"] == "completed" else "pending"
+            status = {"completed": "missing", "abandoned": "abandoned"}.get(d["state"], "pending")
         abnormal = any(check["kind"] != "agent.verified" for check in d["checks"])
-        rows.append({"dispatch": ident, "family": d["family"], "type": role, "step": step, "try": attempt,
+        rows.append({"dispatch": ident, "family": d["family"], "via": d["via"], "type": role, "step": step, "try": attempt,
                      "reviewers": sorted(d["declared"] | d["observed"]), "state": d["state"], "status": status,
                      "declaredReviewers": sorted(d["declared"]), "observedReviewers": sorted(d["observed"]),
                      "declarationConflicts": d["declarationConflicts"],
@@ -43,7 +43,8 @@ def markdown(report):
              f"- {report['properlyLinked']}/{report['completed']} completed reviews linked; "
              f"{report['completedTries']} distinct completed step tries, {report['tracked']} tracked dispatches; "
              f"{report['abnormalCompleted']} abnormal completions, {report['unlinkableCompleted']} unlinkable completions."]
-    for row in report["dispatches"]:
+    given_up = [row for row in report["dispatches"] if row["status"] == "abandoned"]
+    for row in [row for row in report["dispatches"] if row["status"] != "abandoned"]:
         results = ", ".join(f"{r['verdict']} ({r['event']}, {r['authority']})" for r in row["results"])
         reviewers = ", ".join(row["reviewers"]) or "unknown"
         lines.append(f"- `{row['dispatch']}` · {row['type']} · {row['step'] or '?'}#{row['try'] or '?'} "
@@ -63,6 +64,9 @@ def markdown(report):
             lines.append(f"  - conflicting identity declaration: `{ref}`")
         for end in row["declaredEnds"]:
             lines.append(f"  - unconfirmed completion declaration: `{end['event']}`")
+    if given_up:
+        lines.append("- abandoned dispatches, no review expected: " + ", ".join(
+            f"`{row['dispatch']}` ({row['type']} {row['step'] or '?'}#{row['try'] or '?'})" for row in given_up))
     for key in ("legacy", "unmatched", "rejected"):
         for item in report[key]:
             link = item.get("dispatch") or item.get("step") or "unknown subject"

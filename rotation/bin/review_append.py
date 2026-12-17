@@ -8,7 +8,7 @@ from pathlib import Path
 
 from dispatch_audit import CHECK_KINDS, read_events
 from review_accounting import Reviews
-from review_identity import KINDS, eligible_reviewers, fields
+from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_problem
 from review_lifecycle import originating_round
 from review_results import result_problem
 from rework_lib import calculate
@@ -83,7 +83,8 @@ def check_submission(kind, doc, ledger, release_proof):
     if row:
         if row["linkable"]:
             verdict.setdefault("try", row["subject"][2])
-    problem = result_problem(ledger, kind, verdict)
+    issue = helper_verdict_problem(row, doc)
+    problem = ("conflict", issue) if issue else result_problem(ledger, kind, verdict)
     if problem is None and kind == "review.result" and verdict["verdict"] == "pass":
         state = calculate(ledger, verdict["step"])
         if state.status != "clear":

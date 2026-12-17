@@ -13,11 +13,6 @@ from step_lib import steps
 SONNET_TYPE = f"rotation:{SONNET_WORKER}"
 
 
-def in_force(tiers, tier, family="claude"):
-    rows = [t for t in tiers if t["tier"] == tier and t["family"] == family and t["status"] in ("active", "canary")]
-    return rows[-1] if rows else None
-
-
 def product_retry(suggestion):
     if suggestion.get("cause") == "env":
         return False
@@ -107,6 +102,14 @@ def sonnet_hold(events, rid, step, attempt, mode, subagent_type):
             else:
                 return []
     return [{"hold": "worker-sonnet", "why": why}]
+
+
+def helper_hold(tables, kind):
+    """a best-tier role is started with `hardev agent launch` once the project runs those roles as helpers"""
+    if os.environ.get("ROTATION_BEST_VIA") != "helper" or not tables.runs_as_helper(kind):
+        return []
+    return [{"hold": "best-via", "why": f"{kind} runs as a helper here (ROTATION_BEST_VIA=helper): start it with "
+                                        f"`hardev agent launch {kind} --step <step> --try <n> --task-file <file>`"}]
 
 
 def deny_dispatch(st, ti, expected, mismatch, held, mode, available):

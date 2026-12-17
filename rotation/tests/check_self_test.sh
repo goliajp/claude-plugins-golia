@@ -23,6 +23,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 CHECK="$BIN/check.sh"
 TMP="$(mktemp -d)"
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
 trap 'rm -rf "$TMP"' EXIT
 
 REPO="$TMP/repo"

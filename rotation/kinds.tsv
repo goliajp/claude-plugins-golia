@@ -8,9 +8,9 @@ kind	writer	activity	required	note
 agent.start	executor	yes	agent.name	agent_log.sh; role manager marks a manager-side agent (not the executor's activity)
 agent.end	executor	yes	agent.name	agent_log.sh, or the SubagentStop hook
 agent.stop	hook	yes	-	SubagentStop hook: an agent's reply ended
-agent.dispatch	hook	no	-	PreToolUse hook on Agent calls: a record, never activity
-agent.verified	hook	no	-	SubagentStop hook: the dispatch checked
-agent.deviation	hook	no	-	SubagentStop hook: the agent ran off its tier
+agent.dispatch	hook	no	-	PreToolUse hook on Agent calls, or agent launch for a helper: a record, never activity
+agent.verified	hook	no	-	SubagentStop hook, or agent wait for a helper: the dispatch checked
+agent.deviation	hook	no	-	SubagentStop hook, or agent wait for a helper: the agent ran off its tier
 agent.unverified	job	no	-	trigger.sh at the close: an allowed dispatch with no check
 permit.issue	executor	no	permit.id permit.type permit.model permit.effort permit.step	one escalated dispatch
 permit.use	hook	no	-	the dispatch hook took a permit

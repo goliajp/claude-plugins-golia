@@ -3,9 +3,12 @@
 from collections import defaultdict
 
 from dispatch_audit import CHECK_KINDS
-from review_identity import (KINDS, TYPES, attempt_number, eligible_reviewers, fields, lifecycle_ids,
-                             reviewer_type, subject, trusted_reviewers)
+from review_identity import (KINDS, TYPES, attempt_number, eligible_reviewers, fields, helper_verdict_problem, lifecycle_ids,
+                             reviewer_type, subject, trusted_reviewers, witnessed)
 from review_results import legacy_mismatch, matching_legacy
+
+# the hook.event of an agent.end the kernel wrote from what it saw, not from what an agent declared
+KERNEL_ENDS = ("SubagentStop", "HelperStop")
 
 
 class Reviews:
@@ -48,13 +51,13 @@ class Reviews:
         d = fields(event.get("dispatch"))
         role = reviewer_type(d)
         if role and d.get("decision") == "allow" and d.get("id"):
-            self.new_dispatch(d["id"], subject(d, role), "claude", event.get("id"))
+            self.new_dispatch(d["id"], subject(d, role), d.get("family") or "claude", event.get("id"), d.get("via"))
 
-    def new_dispatch(self, ident, target, family, evidence):
+    def new_dispatch(self, ident, target, family, evidence, via=None):
         if ident in self.dispatches:
             self.dispatches[ident]["conflicts"].append(evidence)
         else:
-            self.dispatches[ident] = {"subject": target, "family": family, "evidence": evidence,
+            self.dispatches[ident] = {"subject": target, "family": family, "via": via, "evidence": evidence,
                                       "declared": set(), "observed": set(), "state": "unresolved",
                                       "conflicts": [], "declarationConflicts": [], "checks": [],
                                       "declaredEnds": [],
@@ -78,17 +81,19 @@ class Reviews:
         if role not in TYPES or not ident or not aid or family not in {"claude", "codex"}:
             return
         target = subject(registration, role)
-        row = (self.new_dispatch(ident, target, family, event.get("id"))
-               if family == "codex" else self.dispatches.get(ident))
+        row = self.dispatches.get(ident)
+        declares = family == "codex" and not (row and row["via"] == "helper")
+        if declares:
+            row = self.new_dispatch(ident, target, family, event.get("id"))
         if row is None:
             return
         if row["subject"] != target or row["family"] != family:
-            key = "declarationConflicts" if family == "claude" else "conflicts"
+            key = "conflicts" if declares else "declarationConflicts"
             row[key].append(event.get("id"))
             return
         previous = self.declared.setdefault(aid, ident)
-        if family == "codex":
-            if previous != ident and self.dispatches[previous]["family"] == "claude":
+        if declares:
+            if previous != ident and witnessed(self.dispatches[previous]):
                 self.dispatches[previous]["declarationConflicts"].append(event.get("id"))
             self.trust(row, ident, aid, event.get("id"))
         elif previous != ident or row["declared"] - {aid}:
@@ -105,7 +110,7 @@ class Reviews:
         if not aid or c.get("reason") == "no stop matched":
             return
         target = (reviewer_type(c), c.get("step"), c.get("attempt"))
-        if row["family"] != "claude" or target != row["subject"]:
+        if not witnessed(row) or target != row["subject"]:
             row["conflicts"].append(event.get("id"))
             return
         if row["observed"] - {aid}:
@@ -114,7 +119,7 @@ class Reviews:
             row["declarationConflicts"].append(event.get("id"))
         if (claimed := self.declared.get(aid)) and claimed != c["dispatch"]:
             prior = self.dispatches[claimed]
-            if prior["family"] == "claude":
+            if witnessed(prior):
                 prior["declarationConflicts"].append(event.get("id"))
         row["observed"].add(aid)
         self.trust(row, c["dispatch"], aid, event.get("id"))
@@ -131,11 +136,16 @@ class Reviews:
             elif kind in ("agent.start", "agent.end", "agent.stop"):
                 ident = fields(event.get("dispatch")).get("id") or fields(a.get("review")).get("dispatch")
                 row = self.dispatches.get(ident or self.trusted.get(aid) or self.declared.get(aid))
-                if not ident and (kind == "agent.start" or (row and row["family"] != "claude")):
+                if not ident and (kind == "agent.start" or (row and not witnessed(row))):
+                    continue
+                if (row and row["via"] == "helper" and a.get("status") in ("abandoned", "fail")
+                        and fields(event.get("hook")).get("event") == "HelperStop"):
+                    # neither has a check to name its reviewer. a failed one is a review that ended without a result
+                    row["state"] = "abandoned" if a["status"] == "abandoned" else "completed"
                     continue
                 if row and aid in eligible_reviewers(row) and row["state"] != "abandoned":
-                    if kind == "agent.end" and row["family"] == "claude" and a.get("status") != "abandoned":
-                        if fields(event.get("hook")).get("event") != "SubagentStop":
+                    if kind == "agent.end" and witnessed(row) and a.get("status") != "abandoned":
+                        if fields(event.get("hook")).get("event") not in KERNEL_ENDS:
                             row["declaredEnds"].append({"event": event.get("id"), "status": a.get("status")})
                             continue
                         if aid not in trusted_reviewers(row) or row["conflicts"]:
@@ -153,16 +163,17 @@ class Reviews:
             return "review registration needs a current round, agent.id, role reviewer, review.type, family, dispatch, step and attempt"
         row = self.dispatches.get(ident)
         aid = agent["id"]
-        previous = self.trusted.get(aid) or (self.declared.get(aid) if family == "claude" else None)
+        helper = bool(row) and row["via"] == "helper"
+        previous = self.trusted.get(aid) or (self.declared.get(aid) if family == "claude" or helper else None)
         if previous and previous != ident:
             return "this actual reviewer id is already bound to a different dispatch in the round"
         if row and not row["linkable"]:
             return "review dispatch description must begin with <step>#<try>"
-        if family == "codex":
+        if family == "codex" and not helper:
             if row or ident in self.past_generations:
                 return "review generation is already registered; use a new id for a different generation"
-        elif not row or row["family"] != "claude" or row["subject"] != subject(r, role) or row["conflicts"]:
-            return "review registration does not match an allowed Claude dispatch in this round"
+        elif not row or row["family"] != family or row["subject"] != subject(r, role) or row["conflicts"]:
+            return "review registration does not match an allowed dispatch in this round"
         elif eligible_reviewers(row) - {aid}:
             return "review dispatch is already bound to a different agent"
         return None
@@ -212,7 +223,8 @@ class Reviews:
                 if not original_issue:
                     self.effective.append(event)
                 continue
-            issue = self.linked_problem(verdict, role)
+            issue = (self.linked_problem(verdict, role)
+                     or helper_verdict_problem(self.dispatches.get(verdict["dispatch"]), event))
             if legacy := matching_legacy(self, event["kind"], verdict):
                 issue = f"legacy result {legacy.get('id')} already applies to this reviewer, step and try"
             if issue:

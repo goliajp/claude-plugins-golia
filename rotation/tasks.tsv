@@ -1,0 +1,16 @@
+# task → tier and where it runs: the kernel's default table, replaced together with tiers.tsv by a ~/.config/rotation/
+# directory (docs/roles.md). The effort comes from the tier's row in tiers.tsv. run: helper | subagent | session, several
+# comma-separated. A task whose run is helper is started with `hardev agent launch` when rotation.conf sets
+# ROTATION_BEST_VIA=helper, and dispatched as a subagent otherwise.
+# columns: task, tier, run, when
+task	tier	run	when
+design	best	helper	an RFC, a plan, a bundle page, a round plan; the design before changing a public interface or a data format
+plan-review	best	helper	review of a plan, an execution plan, or a whole round before its close
+debug	best	helper	the same problem was fixed twice and is still there: find the root cause
+code-review	main	subagent	review of one commit or one change
+implement	main	subagent,session	ordinary and hard implementation
+implement-first	sonnet-medium	subagent	first attempt at a round step declared general or mech, with a known plan
+mechanical	main	subagent,session	renames, formatting, edits by a list, tests of an existing shape
+research	lean	subagent	read-only lookup in code or on the web
+collect	lean	subagent	collect remote jobs that have ended, report numbers, clean up
+manage	main	session	manager, round executor, an ordinary project session

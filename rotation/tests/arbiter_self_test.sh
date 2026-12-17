@@ -11,6 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 TMP=$(mktemp -d)
 trap 'rm -rf "${TMP:?}"' EXIT
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
 REPO="$TMP/repo"
 pass=0; fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }

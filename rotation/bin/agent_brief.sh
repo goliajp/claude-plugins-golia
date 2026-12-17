@@ -6,8 +6,6 @@ KDIR="$(dirname "$SCRIPT_DIR")"
 
 [ "$#" -eq 1 ] || { echo 'usage: hardev agent brief TYPE' >&2; exit 2; }
 type=$1
-tier=$(awk -F '\t' -v type="$type" '!/^#/ && NR > 1 && $1 == type && $1 != "type" {print $3; exit}' "$KDIR/roles.tsv")
-[ -n "$tier" ] || { echo "agent brief: unknown role type '$type'" >&2; exit 2; }
 
 family=${ROTATION_AGENT_FAMILY:-}
 if [ -z "$family" ]; then
@@ -18,24 +16,22 @@ if [ -z "$family" ]; then
   esac
 fi
 case "$family" in
-  claude) subagent_type=$(bash "$SCRIPT_DIR/agent_type.sh" "$type") || exit "$?" ;;
-  codex) subagent_type= ;;
+  claude|codex) ;;
   *) echo 'agent brief: ROTATION_AGENT_FAMILY must be claude or codex' >&2; exit 2 ;;
 esac
+row=$(python3 -B "$SCRIPT_DIR/tables_lib.py" resolve "$KDIR" "$type" "$family" 2>&1) || { echo "agent brief: $row" >&2; exit 2; }
+IFS=$'\t' read -r _ task tier model effort row_id <<<"$row"
+subagent_type=
+if [ "$family" = claude ]; then subagent_type=$(bash "$SCRIPT_DIR/agent_type.sh" "$type") || exit "$?"; fi
 role_prompt=$type
 [ "$type" != worker-sonnet ] || role_prompt=worker
-row=$(awk -F '\t' -v tier="$tier" -v family="$family" '
-  $2 == tier && $3 == family && ($6 == "active" || $6 == "canary") {model = $4; effort = $5}
-  END {if (model != "") print model "\t" effort}
-' "$KDIR/tiers.tsv")
-[ -n "$row" ] || { echo "agent brief: no $family model for tier '$tier'" >&2; exit 2; }
 
-exec python3 - "$type" "$family" "$tier" "${row%%$'\t'*}" "${row#*$'\t'}" "$KDIR/roles/$role_prompt.md" "$subagent_type" <<'PY'
+exec python3 - "$type" "$family" "$task" "$tier" "$row_id" "$model" "$effort" "$KDIR/roles/$role_prompt.md" "$subagent_type" <<'PY'
 import json
 import sys
 
-role_type, family, tier, model, effort, role_file, subagent_type = sys.argv[1:]
-brief = dict(type=role_type, family=family, tier=tier, model=model, effort=effort, role_file=role_file)
+role_type, family, task, tier, row, model, effort, role_file, subagent_type = sys.argv[1:]
+brief = dict(type=role_type, family=family, task=task, tier=tier, row=row, model=model, effort=effort, role_file=role_file)
 if family == "claude":
     brief["subagent_type"] = subagent_type
 else:

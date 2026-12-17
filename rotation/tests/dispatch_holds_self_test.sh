@@ -18,6 +18,8 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 KBIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 TMP=$(mktemp -d)
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
 FROZEN_LOG=""
 cleanup() {
   [ -z "$FROZEN_LOG" ] || chflags nouchg "$FROZEN_LOG" || return
@@ -322,7 +324,7 @@ ORIGINAL_KBIN=$KBIN
 BROKEN="$TMP/broken"
 mkdir "$BROKEN"
 cp -R "$KBIN" "$BROKEN/bin"
-cp "$KBIN/../roles.tsv" "$BROKEN/roles.tsv"
+cp "$KBIN/../roles.tsv" "$KBIN/../tasks.tsv" "$BROKEN/"
 printf 'tier\tfamily\tstatus\nsonnet-medium\tclaude\tactive\n' > "$BROKEN/tiers.tsv"
 KBIN="$BROKEN/bin"
 out=$(pre ts-broken rotation:worker-sonnet 's1#1 implement')

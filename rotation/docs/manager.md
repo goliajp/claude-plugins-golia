@@ -23,6 +23,15 @@ agent, pass `ROTATION_AGENT_TYPE` and `ROTATION_AGENT_BUNDLE` along with
 the returned agent ID and the model that actually ran. The registration
 derives the kernel role from the type.
 
+With `ROTATION_BEST_VIA=helper` in `rotation.conf`, start these roles with
+`hardev agent launch designer --bundle B --task-file FILE` instead (for a step's
+plan review: `launch reviewer-plan --step S --try N --task-file FILE`). Run the
+`hardev agent wait` command it prints in a background shell and read the result
+file when it ends; in Codex, poll the shell session. A non-zero exit says what to
+do (`docs/roles.md`, Best-tier roles as helpers). marspot also sends you a notice
+when a helper stops, titled `design:`, `plan-review:` or `debug:`: do not act on
+it or forward it, end your turn. The `wait` is what collects the result.
+
 ## Red lines
 
 - No commits, no source changes, no builds, no gate / sweep / bench / close segment by hand, no diff review, no workers of your own, no `trigger.sh self`. `trigger.sh manual` only when the operator says so, and only the operator's terminal can run it.

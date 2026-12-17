@@ -46,9 +46,9 @@ ends = [row["agent"] for row in events if row["kind"] == "agent.end"]
 assert [(row.get("id"), row["status"]) for row in ends] == [
     ("abandoned-real", "abandoned"), ("abandoned-real", "abandoned"), (None, "abandoned"),
     (None, "abandoned"), ("name-reuse-real", "ok")], ends
-assert rows["abandoned-audit"]["state"] == "abandoned" and rows["abandoned-audit"]["status"] == "pending", report
-assert rows["same-name-audit"]["state"] == "abandoned" and rows["same-name-audit"]["status"] == "pending", report
-assert rows["name-only-audit"]["state"] == "abandoned" and rows["name-only-audit"]["status"] == "pending", report
+assert rows["abandoned-audit"]["state"] == "abandoned" and rows["abandoned-audit"]["status"] == "abandoned", report
+assert rows["same-name-audit"]["state"] == "abandoned" and rows["same-name-audit"]["status"] == "abandoned", report
+assert rows["name-only-audit"]["state"] == "abandoned" and rows["name-only-audit"]["status"] == "abandoned", report
 assert rows["name-reuse-audit"]["state"] == "completed" and rows["name-reuse-audit"]["status"] == "missing", report
 assert report["completed"] == 1
 PYTEST
