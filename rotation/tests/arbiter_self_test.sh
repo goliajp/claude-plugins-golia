@@ -306,5 +306,19 @@ ev "\"kind\":\"remote.end\",\"remote\":{\"kind\":\"gate\",\"log\":\"/tmp/r.log\"
 out=$(arb); expect_has "16c a failing remote gate job covering two open steps: unattributed" "$out" "ARBITER unattributed steps=s1,s2 check=remote:/tmp/r.log"
 expect_eq "16d … nothing recorded" "$(count arbiter.suggest)" 0
 
+# H: only a check event proves who is a reviewer; another kind carrying the same fields does not
+out=$(python3 - "$BIN" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from arbiter_lib import reviewed_by
+
+check = {"agentId": "rv9", "subagentType": "rotation:reviewer"}
+print(reviewed_by([{"kind": "executor.note", "check": check}], {"reviewer": "rv9"}),
+      reviewed_by([{"kind": "agent.verified", "check": check}], {"reviewer": "rv9"}))
+PY
+)
+expect_eq "H: a non-check event with check.agentId is no reviewer; agent.verified is" "$out" "False True"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

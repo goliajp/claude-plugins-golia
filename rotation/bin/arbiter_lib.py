@@ -27,6 +27,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dispatch_holds import COMMITTING, SONNET_WORKER  # noqa: E402
 from step_lib import SIZE, TIERS, bound, class_rows, git, read_events, steps, table  # noqa: E402,F401
+from dispatch_audit import CHECK_KINDS  # noqa: E402
 from rework_lib import calculate  # noqa: E402
 from tables_lib import Tables  # noqa: E402
 from review_accounting import Reviews  # noqa: E402
@@ -70,7 +71,8 @@ def reviewed_by(events, rv):
     for e in events:
         c = e.get('check') if isinstance(e.get('check'), dict) else {}
         a = e.get('agent') if isinstance(e.get('agent'), dict) else {}
-        if c.get('agentId') == who and str(c.get('subagentType') or '').split(':')[-1].startswith('reviewer'):
+        if (e.get('kind') in CHECK_KINDS and c.get('agentId') == who
+                and str(c.get('subagentType') or '').split(':')[-1].startswith('reviewer')):
             return True
         if e.get('kind') == 'agent.start' and a.get('role') == 'reviewer' and who in (a.get('id'), a.get('name')):
             return True
