@@ -2,16 +2,17 @@
 """Wait for a helper dispatch, then collect its result and record what it ran on (agent_helper.sh wait)."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 import time
 
 from dispatch_audit import checked_ids, read_events
 from dispatch_lib import compare
-from helper_lib import STOP, MarspotError, find_dispatch, find_start, listed, marspot, outcome, record, verdict_in
+from helper_lib import STOP, MarspotError, find_dispatch, find_start, listed, marspot, outcome, record, \
+    result_of, verdict_in, vouched_copy
 from review_accounting import Reviews
 from review_append import current_round, round_end
 from review_identity import reviewer_type
@@ -65,9 +66,9 @@ def extend(row):
     return True
 
 
-def poll(helper, saved, interval):
+def poll(helper, interval, answered):
     """wait until the helper has finished or is gone: (state, its last row, screen), state being done | silent | gone |
-    prompt | unreachable"""
+    prompt | unreachable. `answered` tells whether its result is there"""
     row, idle, deaf, extending = None, 0, 0, True
     while True:
         try:
@@ -87,7 +88,7 @@ def poll(helper, saved, interval):
             screen = read_screen(row["name"])
             if question := prompt_on(screen):
                 return "prompt", row, question
-            if has_result(helper, saved):
+            if answered():
                 return "done", row, None
             idle += 1
             if idle >= PATIENCE:
@@ -123,11 +124,6 @@ def one(values):
     return (values[0] if len(values) == 1 else values) or None
 
 
-def has_result(helper, saved):
-    """whether the helper left a result: its own file, or the copy a `wait` cut off before the end was recorded took"""
-    return os.path.isfile(helper["resultPath"] or "") or os.path.isfile(saved)
-
-
 def ran_on(dispatch, helper, row):
     """(actual, evidence path) in the shape the SubagentStop check uses"""
     if dispatch["family"] == "codex":
@@ -141,13 +137,14 @@ def ran_on(dispatch, helper, row):
     return act, path
 
 
-def write_end(origin, dispatch, agent, helper, row, status, reason, log, saved):
+def write_end(origin, dispatch, agent, helper, row, status, reason, log, content):
     """the check, a review's verdict and the end, or the one rejection of a review whose round has closed"""
     ident, review = dispatch["id"], reviewer_type(dispatch)
+    sha = hashlib.sha256(content).hexdigest() if content is not None else None
     events = read_events(log)
     if review and (current_round() != origin or round_end(events, origin)):
         record("review.rejected", reviewHookRound=origin, reviewRejection={
-            "class": "late-end", "requestedKind": "HelperStop", "dispatch": ident, "reviewer": agent["id"],
+            "class": "late-end", "requestedKind": "HelperStop", "dispatch": ident, "reviewer": agent["id"], "resultSha": sha,
             "reason": "reviewer stopped after the dispatch's rotation closed"})
         return
     bound = {"reviewHookRound": origin} if review else {}
@@ -157,9 +154,10 @@ def write_end(origin, dispatch, agent, helper, row, status, reason, log, saved):
         record(kind, check={
             "dispatch": ident, "toolUseId": None, "step": dispatch["step"], "attempt": dispatch["attempt"],
             "agentId": agent["id"], "subagentType": dispatch["subagentType"], "type": dispatch["type"], "via": "helper",
-            "expected": dispatch["expected"], "actual": act, "diff": diff, "reason": why, "transcript": path}, **bound)
+            "expected": dispatch["expected"], "actual": act, "diff": diff, "reason": why, "transcript": path,
+            "resultSha": sha}, **bound)
     if status == "ok" and review and dispatch["step"] and not Reviews(events, origin).outcomes.get(ident):
-        if found := verdict_in(saved):
+        if found := verdict_in(content):
             record("design.review", origin, hook=STOP, design={
                 "step": dispatch["step"], "try": dispatch["attempt"], "reviewer": agent["id"], "dispatch": ident,
                 "verdict": found[0], "points": found[1]})
@@ -170,17 +168,18 @@ def write_end(origin, dispatch, agent, helper, row, status, reason, log, saved):
     record("agent.end", agent=end, dispatch={"id": ident}, hook=STOP, actual=act, **bound)
 
 
-def collect(log, saved, origin, dispatch, agent, helper, row, status, reason):
-    """copy the result and record the end once, whichever of several waits gets here first"""
+def collect(log, saved, origin, dispatch, agent, helper, row, status, reason, content):
+    """keep the result and record the end once, whichever of several waits gets here first"""
     results = os.path.dirname(saved)
     os.makedirs(results, exist_ok=True)
     lock = os.open(results, os.O_RDONLY)
     fcntl.flock(lock, fcntl.LOCK_EX)
     if outcome(read_events(log), dispatch["id"]) is None:
-        if status == "ok" and os.path.isfile(helper["resultPath"] or ""):
-            shutil.copyfile(helper["resultPath"], saved + ".part")
+        if content is not None:
+            with open(saved + ".part", "wb") as f:
+                f.write(content)
             os.replace(saved + ".part", saved)
-        write_end(origin, dispatch, agent, helper, row, status, reason, log, saved)
+        write_end(origin, dispatch, agent, helper, row, status, reason, log, content)
     os.close(lock)
     return outcome(read_events(log), dispatch["id"])
 
@@ -189,7 +188,7 @@ def report(log, saved, origin, dispatch):
     """what is on record for an ended dispatch, as output and exit code"""
     events, ident = read_events(log), dispatch["id"]
     ended = outcome(events, ident)
-    kept = os.path.isfile(saved)
+    kept = vouched_copy(events, ident, saved) is not None
     if ended is None:
         say(f"the end of {ident} could not be recorded; run the same command again")
         return 6
@@ -268,19 +267,20 @@ def main(argv):
     if dispatch["role"] != "manager":
         # the reaper ends it with the round. no process.end: that would read as the executor having moved on
         record("process.start", process={"pid": os.getpid(), "what": f"helper wait {a.dispatch}"})
-    state, row, screen = poll(helper, saved, a.interval)
+    state, row, screen = poll(helper, a.interval,
+                              lambda: result_of(log, helper, saved, a.dispatch) is not None)
     if state == "unreachable":
         return 6
     if state == "prompt":
         print(f"PROMPT dispatch={a.dispatch} helper={helper['name']} is stopped at a question; nothing is recorded. "
               f"Answer it in its pane, then wait again.\n{screen}")
         return 3
-    kept = has_result(helper, saved)
-    status, reason = {"done": ("ok", None), "silent": ("fail", "no result file"),
-                      "gone": ("ok", None) if kept else ("abandoned", "helper gone, no result file")}[state]
-    if screen:
+    content = result_of(log, helper, saved, a.dispatch)
+    status, reason = (("ok", None) if content is not None else ("abandoned", "helper gone, no result file")
+                      if state == "gone" else ("fail", "no result file"))
+    if screen and content is None:
         say(f"{helper['name']} stopped without a result file. The end of its screen:\n" + "\n".join(screen.rstrip().split("\n")[-20:]))
-    ended = collect(log, saved, origin, dispatch, agent, helper, row, status, reason)
+    ended = collect(log, saved, origin, dispatch, agent, helper, row, status, reason, content)
     if state != "gone" and ended:  # an end not on record is collected again, from this helper
         try:
             marspot("helper", "stop", helper["name"], "--json")

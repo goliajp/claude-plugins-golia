@@ -5,6 +5,7 @@ marspot-peer, the events only those two commands write, and which helper dispatc
 A helper dispatch is an agent.dispatch with via=helper and an id `h-<16 hex>`. The agent.start that follows carries
 agent.id `marspot-<helper id>` and agent.via=helper; the agent.end carries hook.event=HelperStop, the mark of an end the
 kernel saw itself, as SubagentStop is for a Claude subagent."""
+import hashlib
 import json
 import os
 import re
@@ -94,10 +95,33 @@ def outcome(events, ident):
     return None
 
 
-def verdict_in(path):
+def vouched_copy(events, ident, saved):
+    """the bytes of rotation-state/results/<id>.md when the kernel's own record of the dispatch carries their sha256,
+    else None: anybody can put a file there"""
+    shas = {fields(e.get(key)).get("resultSha") for e in events for key in ("check", "reviewRejection")
+            if fields(e.get(key)).get("dispatch") == ident} - {None}
+    if not shas or not os.path.isfile(saved):
+        return None
+    with open(saved, "rb") as f:
+        content = f.read()
+    return content if hashlib.sha256(content).hexdigest() in shas else None
+
+
+def result_of(log, helper, saved, ident):
+    """the bytes of the helper's result: the copy an earlier `wait` took and recorded, else its own file, else None"""
+    from dispatch_audit import read_events
+
+    content = vouched_copy(read_events(log), ident, saved)
+    if content is None and os.path.isfile(helper["resultPath"] or ""):
+        with open(helper["resultPath"], "rb") as f:
+            content = f.read()
+    return content
+
+
+def verdict_in(content):
     """(verdict, findings) from the first line of a review's result, None when it is not the fixed form"""
-    with open(path, encoding="utf-8", errors="replace") as f:
-        first = next((line for line in f if line.strip() and not line.startswith("```")), "")
+    lines = content.decode("utf-8", "replace").split("\n")
+    first = next((line for line in lines if line.strip() and not line.startswith("```")), "")
     found = VERDICT.fullmatch(first)
     if not found or (found[1] == "pass") != (int(found[2]) == 0):
         return None

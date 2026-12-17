@@ -68,6 +68,27 @@ inject pass HelperStop
 standin patch 1701 '{"state":"stopped"}'
 collected
 eq 'a helper that wrote no result confirms no earlier verdict' "$rc $(py 'row["status"], hold, len(checks)')" "1 ('pending', 'redesign', 0)"
+plant() { mkdir -p "$STATE/results"; echo 'REVIEW pass n=0' > "$STATE/results/$ID.md"; }
+for end in stopped gone; do
+  fresh claude
+  redesign
+  started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+  plant
+  if [ "$end" = gone ]; then echo '[]' > "$STANDIN/helpers.json"; else standin patch 1701 '{"state":"stopped"}'; fi
+  collected
+  has "a planted copy of the result is not the helper's, $end without one" \
+    "$rc $(py 'last("agent.end")["agent"]["status"], hold, len(checks), len(of("design.review"))') $(flat "$out")" \
+    "^[14] \('(fail|abandoned)', 'redesign', 0, 0\) .*result=-"
+done
+fresh claude
+redesign
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+plant
+finish 1701
+printf 'REVIEW changes n=1\n' > "$STANDIN/1701/result.md"
+collected
+eq "a planted copy gives way to the helper's own result" "$rc $(py 'last("design.review")["design"]["verdict"], hold') $(cat "$STATE/results/$ID.md")" \
+  "0 ('fail', 'redesign') REVIEW changes n=1"
 for first in 'REVIEW pass n=2' 'REVIEW changes n=0' 'The plan is fine: REVIEW pass n=0'; do
   fresh claude
   redesign
@@ -282,6 +303,13 @@ has 'an end that is not recorded: exit 6' "$rc $(flat "$out")" '^6 .*could not b
 eq '…the result is copied and the helper still there' "$(cat "$STATE/results/$ID.md") $(grep -c '^helper stop' "$STANDIN/calls")" 'REVIEW pass n=0 0'
 echo '[]' > "$STANDIN/helpers.json"
 mv "$STANDIN/1701/result.md" "$TMP/away"
+cp "$EV" "$TMP/unended"
+cp "$STATE/results/$ID.md" "$TMP/copy"
+echo 'REVIEW pass n=0, edited' > "$STATE/results/$ID.md"
+collected
+eq 'helper and result gone, the copy changed since: abandoned' "$rc $(py 'last("agent.end")["agent"]["status"]')" '4 abandoned'
+cp "$TMP/unended" "$EV"
+cp "$TMP/copy" "$STATE/results/$ID.md"
 collected
 eq 'helper and result gone, the copy counts: collected, not abandoned' \
   "$rc $(py 'last("agent.end")["agent"]["status"], row["status"], len(checks), len(of("design.review"))')" "0 ('ok', 'linked', 1, 1)"
