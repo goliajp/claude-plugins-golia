@@ -108,32 +108,64 @@ class RoundState:
                 bundle.returns.append(item)
 
     def next_action(self, rid, show_unbound=True):
+        return self.decide(rid, show_unbound)[0]
+
+    def explain(self, rid, show_unbound=True):
+        return self.decide(rid, show_unbound)[1]
+
+    def decide(self, rid, show_unbound=True):
+        """(the next action, the reason for it in one sentence)"""
         if rid and rid not in self.ends:
             if rid in self.bound:
-                return "BOUND " + " ".join(self.bound[rid])
+                names = " ".join(self.bound[rid])
+                return f"BOUND {names}", f"the round {rid} is bound to {names}"
             if rid in self.unbundled:
-                return f"UNBUNDLED {self.unbundled[rid]['kind']}"
+                kind = self.unbundled[rid]["kind"]
+                return f"UNBUNDLED {kind}", f"the round {rid} is declared out of bundle ({kind})"
             if show_unbound and rid in self.starts:
-                return "UNBOUND"
+                return "UNBOUND", f"the round {rid} runs without a binding"
         returned = [bundle for bundle in self.bundles.values() if bundle.returned]
         if len(returned) == 1:
             bundle = returned[0]
             if bundle.used(self.ends) >= bundle.rounds:
-                return f"DECIDE {bundle.id}"
-            return f"BIND {bundle.id} r{bundle.next_number()} (returned {bundle.returned})"
+                return f"DECIDE {bundle.id}", spent(bundle, self.ends)
+            return (f"BIND {bundle.id} r{bundle.next_number()} (returned {bundle.returned})",
+                    f"{bundle.id} has an unsettled return {bundle.returned}; its replacement round binds it")
         if returned:
-            return "DECIDE " + " ".join(bundle.id for bundle in returned)
+            listed = " and ".join(f"{bundle.id} (returned {bundle.returned})" for bundle in returned)
+            return ("DECIDE " + " ".join(bundle.id for bundle in returned),
+                    f"{listed} {'both' if len(returned) == 2 else 'all'} wait for a replacement round; park all but one "
+                    "(hardev bundle park …), or move or withdraw a return")
         active = [bundle for bundle in self.bundles.values()
                   if bundle.status == "open" and bundle.version and bundle.rounds]
         if len(active) > 1:
-            return "DECIDE " + " ".join(bundle.id for bundle in active)
+            listed = " and ".join(bundle.id for bundle in active)
+            return ("DECIDE " + " ".join(bundle.id for bundle in active),
+                    f"{listed} are both open; park or close one" if len(active) == 2
+                    else f"{listed} are all open; park or close all but one")
         if not active:
-            return "OPEN"
+            return "OPEN", "no open accepted bundle in this lane"
         bundle = active[0]
         if bundle.used(self.ends) >= bundle.rounds:
-            return f"DECIDE {bundle.id}"
-        return f"BIND {bundle.id} r{bundle.next_number()}"
+            return f"DECIDE {bundle.id}", spent(bundle, self.ends)
+        return f"BIND {bundle.id} r{bundle.next_number()}", f"{bundle.id} is the lane's open bundle"
 
+
+def spent(bundle, ends):
+    return (f"{bundle.id} has used {bundle.used(ends)} of {bundle.rounds} rounds: hardev bundle revise {bundle.id} "
+            f"--rounds N --basis …, or hardev bundle close {bundle.id}")
+
+
+def unavailable(state, name):
+    """why NAME cannot be bound or revised against, or None"""
+    bundle = state.bundles.get(name)
+    if not bundle:
+        return f"no bundle {name} in this lane"
+    if not bundle.version:
+        return f"{name} has no accepted version"
+    if bundle.status != "open" and not bundle.returned:
+        return f"{name} is {bundle.status}; hardev bundle revise {name} --basis … reopens it"
+    return None
 
 def delivered_tags(events, lane):
     """tag -> the lane.ready that delivered it, for the lane's tags. A tag closed without delivery (lane.held) is
