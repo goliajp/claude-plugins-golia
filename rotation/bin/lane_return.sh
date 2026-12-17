@@ -8,6 +8,8 @@
 #   lane_return.sh move TAG --to BUNDLE --basis TEXT
 #                                                   the tag's own lane charges the return to BUNDLE (a v2 bundle):
 #                                                   event lane.return.moved; needs ROTATION_BUNDLE_MODE observe|enforce
+#   lane_return.sh deliver TAG --basis TEXT        the tag's own lane delivers a tag lane_close.sh closed without
+#                                                   delivery: the inbox row, then event lane.delivered with a lane.ready
 #
 # exit: 0 written, or nothing to do · 2 usage, manager, or the mode is unset · 3 refused
 
@@ -18,12 +20,13 @@ VERB=${1:-}
 usage() {
   case "$VERB" in
     move) echo 'usage: hardev [--lane LANE] lane move-return TAG --to BUNDLE --basis TEXT' >&2 ;;
+    deliver) echo 'usage: hardev [--lane LANE] lane deliver TAG --basis TEXT' >&2 ;;
     *) echo 'usage: hardev [--lane LANE] lane withdraw TAG --basis TEXT' >&2 ;;
   esac
   exit 2
 }
 case "$VERB" in
-  withdraw) [ "$#" -eq 3 ] && [ "$2" = --basis ] && [ -n "$3" ] || usage; BASIS=$3 ;;
+  withdraw|deliver) [ "$#" -eq 3 ] && [ "$2" = --basis ] && [ -n "$3" ] || usage; BASIS=$3 ;;
   move) [ "$#" -eq 5 ] && [ "$2" = --to ] && [ -n "$3" ] && [ "$4" = --basis ] && [ -n "$5" ] || usage; TO=$3; BASIS=$5 ;;
   *) usage ;;
 esac
@@ -45,6 +48,24 @@ if [ "$VERB" = withdraw ]; then
   echo "lane withdraw: event lane.return.withdrawn $id → $EVENTS_LOG"
   echo "lane withdraw: inbox $INBOX_FILE:$at $row"
   echo "LANE RETURN WITHDRAWN $TAG"
+  exit 0
+fi
+
+if [ "$VERB" = deliver ]; then
+  handoff=$(AUTORUN_EVENT_PROJECT="$PROJECT_DIR" python3 "$SCRIPT_DIR/return_append.py" deliver-check "$EVENTS_LOG" "$TAG") || exit
+  [ "$handoff" != delivered ] || { echo "lane deliver: $TAG is already delivered"; exit 0; }
+  row="| $(date +%F) | $TAG ready · delivered by the manager: $BASIS | $handoff |"
+  at=$(autorun_inbox_insert "$row") || { echo "lane deliver: writing $INBOX_FILE failed" >&2; exit 1; }
+  rc=0
+  id=$(ROTATION_CAPTURE_RETURN=1 autorun_record_event lane.delivered "tag=$TAG" "delivery=raw:$(js basis "$BASIS")" \
+    "inboxLine=int:$at") || rc=$?
+  if [ -z "$id" ]; then
+    echo "lane deliver: no event was written; the inbox row $INBOX_FILE:$at has no event behind it" >&2
+    exit "$rc"
+  fi
+  echo "lane deliver: inbox $INBOX_FILE:$at $row"
+  echo "lane deliver: event lane.delivered $id → $EVENTS_LOG"
+  echo "LANE DELIVERED $TAG"
   exit 0
 fi
 

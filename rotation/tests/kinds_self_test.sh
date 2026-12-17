@@ -72,6 +72,7 @@ review.result|"review":{"step":"s1","verdict":"pass","reviewer":"rv"}
 debug.result|"debug":{"step":"s1","cause":"code"}
 lane.return.withdrawn|"tag":"lane/b/r-1-aaaa","withdrawal":{"returned":"1-a","basis":"b"}
 lane.return.moved|"tag":"lane/b/r-1-aaaa","move":{"returned":"1-a","to":"b2","basis":"b"}
+lane.delivered|"tag":"lane/b/r-1-aaaa","delivery":{"held":"1-a","basis":"b"}
 zz.unlisted|"x":{"y":1}'
 
 # scenario <name>: write the events that make it a WAKE or QUOTA
@@ -141,6 +142,8 @@ while IFS= read -r want; do
 done <<'ROWS'
 lane.return.withdrawn	manager	no	tag withdrawal.returned withdrawal.basis	hardev lane withdraw
 lane.return.moved	manager	no	tag move.returned move.to move.basis	hardev lane move-return
+lane.held	executor	yes	tag held.rid held.head held.bundle	lane_close.sh: closed without delivery
+lane.delivered	manager	no	tag delivery.held delivery.basis	hardev lane deliver
 ROWS
 
 echo "kinds_self_test: $pass passed, $fail failed"

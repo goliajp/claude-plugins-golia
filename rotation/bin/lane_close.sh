@@ -38,6 +38,12 @@
 #   6. event lane.ready                  tag=<tag> ready={rid, head, commits, gate: {pass, fail, skip} | null,
 #                                         mergedFrom, inboxLine, handoff}
 #
+# Closed without delivery: with ROTATION_PLAN_MODE=bundles and ROTATION_BUNDLE_MODE observe|enforce, a round bound to
+# one bundle whose page says `delivery: on-met` and that has no met close of its current version in this round is
+# tagged (step 4) but not delivered: no inbox row, and event lane.held tag=<tag> held={rid, head, commits, gate,
+# mergedFrom, handoff, bundle, n} in place of lane.ready; the last line is LANE HELD, exit 0. The lane's manager can
+# deliver such a tag later (hardev lane deliver).
+#
 # A merge conflict leaves the merge in progress for the executor to resolve (or `git merge --abort`) and
 # prints the conflicted files. Run it again once resolved: the merge is then already done.
 #
@@ -151,6 +157,11 @@ echo "lane_close: 3 trigger.sh self"
 ROTATION_LANE_MERGE_FROM="$base" bash "$SCRIPT_DIR/trigger.sh" self
 rc=$?
 [ "$rc" -eq 0 ] || { echo "lane_close: trigger.sh self exit $rc — no tag, no inbox row" >&2; exit 1; }
+delivery=deliver
+case "${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-}" in
+  bundles/observe|bundles/enforce)
+    delivery=$(python3 "$SCRIPT_DIR/round_view.py" delivery "$EVENTS_LOG" "$rid" "$PROJECT_DIR") || exit 1 ;;
+esac
 
 head=$(g rev-parse --short HEAD)
 # tag the resolved commit: alt 0.1.0 resolves HEAD in a workspace to the main tree's head
@@ -187,6 +198,20 @@ for e in lines(events):
 print(json.dumps({"commits": commits, "gate": gate}))
 PY
 )
+if [ "${delivery%% *}" = hold ]; then
+  read -r _ held_bundle held_n <<< "$delivery"
+  held=$(python3 -c '
+import json, sys
+n = json.loads(sys.argv[1])
+print(json.dumps({"rid": sys.argv[2], "head": sys.argv[3], "commits": n["commits"], "gate": n["gate"],
+                  "mergedFrom": sys.argv[4], "handoff": sys.argv[5], "bundle": sys.argv[6], "n": int(sys.argv[7][1:])},
+                 ensure_ascii=False))' \
+    "$nums" "$rid" "$head" "$base" "${HANDOFF_FILE#"$PROJECT_DIR"/}" "$held_bundle" "$held_n")
+  autorun_record_event lane.held "tag=$tag" "held=raw:$held"
+  echo "lane_close: $held_bundle delivers when met and has no met reading in this round (run hardev bundle check $held_bundle if this round reached the goal); closed without delivery"
+  echo "LANE HELD $tag head=$head bundle=$held_bundle $held_n"
+  exit 0
+fi
 row=$(python3 - "$nums" "$tag" "${HANDOFF_FILE#"$PROJECT_DIR"/}" <<'PY'
 import datetime, json, sys
 n, tag, handoff = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]

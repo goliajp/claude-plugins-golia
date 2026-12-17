@@ -321,3 +321,19 @@ view = json.loads(Path("state-held.log").read_text())
 assert view["state"] == "parked" and view["deferredReturn"] == "lane/main/r-520-bbbb" and view["returnedTag"] == "", view
 PYTHON
 echo 'bundle_open_self_test: a parked bundle holds its return without blocking'
+python3 - "$BIN" <<'PYTHON'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from bundle_page import PageError, page_fields
+
+page = b"goal: g\npredicate: p\nexpect: e\nbaseline: b\nrounds: 2\n"
+assert "delivery" not in page_fields(page)
+assert page_fields(page + b"delivery: on-met\n")["delivery"] == "on-met"
+try:
+    page_fields(page + b"delivery: weekly\n")
+    raise AssertionError("a delivery value other than on-met or each-round was accepted")
+except PageError as problem:
+    assert str(problem) == "bundle delivery must be on-met or each-round", problem
+PYTHON
+echo 'bundle_open_self_test: the delivery field takes on-met or each-round'

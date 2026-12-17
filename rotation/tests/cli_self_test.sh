@@ -39,6 +39,7 @@ lane accept lane/p/r-2 --replaces lane/p/r-1 --rid r-3|$BIN/lane_accept.sh lane/
 lane return lane/p/r-1 why abc|$BIN/lane_merge.sh --returned lane/p/r-1 why abc
 lane withdraw lane/p/r-1 --basis why|$BIN/lane_return.sh withdraw lane/p/r-1 --basis why
 lane move-return lane/p/r-1 --to b2 --basis why|$BIN/lane_return.sh move lane/p/r-1 --to b2 --basis why
+lane deliver lane/p/r-1 --basis why|$BIN/lane_return.sh deliver lane/p/r-1 --basis why
 window open bench --until +60|$BIN/window.sh open bench --until +60
 window extend bench --until +60|$BIN/window.sh extend bench --until +60
 window close bench|$BIN/window.sh close bench
@@ -123,7 +124,7 @@ plan revise --basis w t|$BIN/bundle.sh plan revise --basis w t
 account switch to 3|$BIN/bundle.sh account switch to 3
 arbiter --step s1|$BIN/arbiter.sh --step s1
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "96"
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "97"
 
 # ── 2. global options ───────────────────────────────────────────────────
 out=$(dry lane close --lane plat)
@@ -204,10 +205,10 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "96"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "97"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
-ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge laneaccept lanereturn lanewithdraw lanemove-return "
+ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge laneaccept lanereturn lanewithdraw lanemove-return lanedeliver "
 ok "5 help NOUN" "$("$H" help close | grep -c '^  close ')" "4"
 
 # ── 6. self ─────────────────────────────────────────────────────────────

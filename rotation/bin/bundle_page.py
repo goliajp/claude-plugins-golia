@@ -15,7 +15,7 @@ def page_fields(data):
     for line in data.decode("utf-8").splitlines():
         if line.startswith("## "):
             break
-        match = re.fullmatch(r"(goal|kind|predicate|expect|baseline|rounds):\s*(.*?)\s*", line)
+        match = re.fullmatch(r"(goal|kind|predicate|expect|baseline|rounds|delivery):\s*(.*?)\s*", line)
         if match:
             key, value = match.groups()
             if key in fields:
@@ -30,6 +30,8 @@ def page_fields(data):
     if not re.fullmatch(r"[1-9][0-9]*", count):
         raise PageError("bundle rounds must be a positive integer")
     fields["rounds"] = int(count)
+    if fields.get("delivery", "each-round") not in ("on-met", "each-round"):
+        raise PageError("bundle delivery must be on-met or each-round")
     fields.setdefault("kind", "outcome")
     if fields["kind"] == "batch" and (int(count) != 1 or not re.fullmatch(r"same=[0-9]+ of [0-9]+", fields["expect"])):
         raise PageError("a batch needs one round and an expectation of the form 'same=N of M'")

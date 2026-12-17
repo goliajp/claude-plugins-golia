@@ -279,6 +279,7 @@ case "$LABEL" in
   "lane accept") HARDEV_MANAGER_EVENTS=lane.accepted ;;
   "lane withdraw") HARDEV_MANAGER_EVENTS=lane.return.withdrawn ;;
   "lane move-return") HARDEV_MANAGER_EVENTS=lane.return.moved ;;
+  "lane deliver") HARDEV_MANAGER_EVENTS=lane.delivered ;;
   "plan revise") HARDEV_MANAGER_EVENTS=plan.revise ;;
 esac
 if [ -n "${HARDEV_MANAGER_EVENTS:-}" ]; then

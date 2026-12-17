@@ -26,6 +26,7 @@ class Bundle:
     returned: str = ""
     returns: list = field(default_factory=list)
     deferred_return: str = ""
+    delivery: str = "each-round"
     budget_start: int = 0
     bindings: dict = field(default_factory=dict)
 
@@ -70,6 +71,8 @@ class RoundState:
         # only an event carrying the page can convert a bundle
         if kind in ("bundle.open", "bundle.revise"):
             bundle.protocol = max(bundle.protocol, protocol)
+        if kind == "bundle.open" or (kind == "bundle.revise" and data.get("sha256")):
+            bundle.delivery = data.get("delivery") or "each-round"
         if kind == "bundle.close":
             bundle.status = data.get("result") or "closed"
         elif kind == "bundle.park":
@@ -133,9 +136,35 @@ class RoundState:
 
 
 def delivered_tags(events, lane):
-    """tag -> the lane.ready that delivered it, for the lane's tags"""
-    return {e["tag"]: e for e in events
-            if e.get("kind") == "lane.ready" and e.get("_lane") == lane and e.get("tag")}
+    """tag -> the lane.ready that delivered it, for the lane's tags. A tag closed without delivery (lane.held) is
+    delivered only by the lane.ready written with the lane.delivered that names that lane.held."""
+    mine = [e for e in events if e.get("_lane") == lane and e.get("tag")]
+    held = {e["tag"]: e.get("id") for e in mine if e.get("kind") == "lane.held"}
+    deliveries = {e.get("id") for e in mine if e.get("kind") == "lane.delivered"
+                  and (e.get("delivery") or {}).get("held") == held.get(e["tag"]) and held.get(e["tag"])}
+    out = {}
+    for event in mine:
+        if event.get("kind") != "lane.ready":
+            continue
+        if event["tag"] in held and (event.get("ready") or {}).get("deliveredBy") not in deliveries:
+            continue
+        out[event["tag"]] = event
+    return out
+
+
+def met_close(events, bundle, rid):
+    """the met close of the bundle's current version in round rid that no later revise reopened"""
+    found = None
+    for event in events:
+        body = event.get("bundle") or {}
+        if body.get("id") != bundle.id:
+            continue
+        if (event.get("kind") == "bundle.close" and event.get("rotationId") == rid and body.get("result") == "met"
+                and body.get("sha256") == bundle.version):
+            found = event
+        elif event.get("kind") == "bundle.revise":
+            found = None
+    return found
 
 
 def last_unmet(events, lane):

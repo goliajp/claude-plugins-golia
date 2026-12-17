@@ -322,7 +322,7 @@ cat > "$KP/bin/trigger.sh" <<'EOF'
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 [ "${STUB_TRIGGER_RC:-0}" = 0 ] || { echo "TRIG-1 FAIL stub"; exit 1; }
-next=r-2000000000-abcd
+next=${STUB_NEXT:-r-2000000000-abcd}
 autorun_record_event rotation.end trigger=self "next=$next"
 printf '%s\n' "$next" > "$INTENT_FILE"
 printf '{"rotationId":"%s","trigger":"self","project":"p","commitsInSession":%s}\n' "$next" "${STUB_COMMITS:-3}" >> "$ROTATIONS_LOG"
@@ -482,6 +482,98 @@ expect_eq "first round: the row counts the lane's own commits, not the merge of 
   "$(sed -n 1p "$Q/.claude/autorun-inbox.md" 2>/dev/null)" "| $(date +%F) | $TAGQ ready · 2 commit · gate ?/?/? | .claude/rotation-lanes/q/handoff.md |"
 expect_eq "first round: lane.ready carries the same count" \
   "$(grep '"kind":"lane.ready"' "$Q/.claude/rotation-state/lanes/q/events.jsonl" | python3 -c 'import json,sys; print(json.loads(sys.stdin.readline())["ready"]["commits"])')" 2
+
+# ── a bundle that delivers when met: the rounds before the goal are closed without delivery ──
+R="$TMP/projr"; mkdir -p "$R"
+gr() { git -C "$R" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+gr init -q -b develop
+printf '.claude/\n' > "$R/.gitignore"; echo x > "$R/x.txt"; gr add -A; gr commit -q -m "feat: first"
+(cd "$R" && CLAUDE_PLUGIN_ROOT="$KP" bash "$KP/bin/init.sh" >/dev/null 2>&1)
+(cd "$R" && CLAUDE_PLUGIN_ROOT="$KP" bash "$KP/bin/init.sh" --lane r >/dev/null 2>&1)
+printf 'export ROTATION_BASE_BRANCH=lane/r\n' >> "$R/.claude/rotation-lanes/r/project.sh"
+printf 'ROTATION_PLAN_MODE=bundles\nROTATION_BUNDLE_MODE=observe\n' >> "$R/.claude/rotation-lanes/r/rotation.conf"
+printf '# inbox\n' > "$R/.claude/autorun-inbox.md"
+REV="$R/.claude/rotation-state/lanes/r/events.jsonl"
+RMAIN="$R/.claude/rotation-state/events.jsonl"
+mkdir -p "$(dirname "$REV")"
+# ronce RID LINE: append one fixture event to lane r's log
+ronce() { python3 -c 'import json,sys,time; e=json.loads(sys.argv[2]); t=int(time.time()); e.setdefault("ts", t); e.setdefault("id", "%d-%08x" % (t, abs(hash(sys.argv[2])) % 2**32)); open(sys.argv[1], "a").write(json.dumps(e) + "\n")' "$REV" "$1"; }
+VR=v-on-met
+ronce '{"kind":"manager.start","managerSession":"codex:rmgr","manager":{}}'
+ronce '{"kind":"bundle.open","bundleProtocol":2,"bundle":{"id":"goal","sha256":"'$VR'","expect":"done","delivery":"on-met"}}'
+ronce '{"kind":"bundle.accept","bundle":{"id":"goal","sha256":"'$VR'","rounds":4}}'
+ronce '{"kind":"rplan.start","rotationId":"r-1999999999-0011","rplan":{"bundle":"goal","n":1}}'
+printf 'r-1999999999-0011\n' > "$R/.claude/rotation-state/lanes/r/rotation.current"
+RW="$TMP/rwt"
+gr worktree add -q -b lane/r "$RW" develop
+grw() { git -C "$RW" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+echo 1 > "$RW/r1.txt"; grw add -A; grw commit -q -m "feat: lane r one"
+(cd "$RW" && bash "$KP/bin/lane_enter.sh" r >/dev/null 2>&1)
+rclose() { (cd "$RW" && STUB_NEXT="$1" bash .claude/rotation-lanes/r/lane_close.sh 2>&1); }
+inbox_rows() { grep -c '^| ' "$R/.claude/autorun-inbox.md"; }
+TAGR1=lane/r/r-1999999999-0011
+out=$(rclose r-1999999999-0012); rc=$?
+expect_eq "on-met r1: lane_close exit 0" "$rc" 0
+expect_has "on-met r1: the reason line" "$out" "^lane_close: goal delivers when met and has no met reading in this round \(run hardev bundle check goal if this round reached the goal\); closed without delivery$"
+expect_has "on-met r1: last line LANE HELD" "$(printf '%s\n' "$out" | tail -1)" "^LANE HELD $TAGR1 head=[0-9a-f]+ bundle=goal r1$"
+expect_eq "on-met r1: tagged, no inbox row, lane.held and no lane.ready" \
+  "$(gr tag -l "$TAGR1"):$(inbox_rows):$(grep -c '"kind":"lane.held"' "$REV"):$(grep -c '"kind":"lane.ready"' "$REV")" "$TAGR1:0:1:0"
+expect_eq "on-met r1: lane.held carries rid, head, bundle, n" \
+  "$(grep '"kind":"lane.held"' "$REV" | python3 -c 'import json,sys; h=json.loads(sys.stdin.readline())["held"]; print(h["rid"], h["bundle"], h["n"], h["mergedFrom"], h["handoff"])')" \
+  "r-1999999999-0011 goal 1 develop .claude/rotation-lanes/r/handoff.md"
+before=$(wc -l < "$RMAIN" 2>/dev/null || echo 0)
+out=$(cd "$R" && bash .claude/rotation/lane_merge.sh "$TAGR1" 2>&1); rc=$?
+expect_eq "on-met r1: lane_merge refuses the held tag" "$rc" 1
+expect_has "on-met r1: lane_merge says why" "$out" "^lane_merge: $TAGR1 was closed without delivery \(goal r1 of a bundle that delivers when met\); merge the delivering tag,$"
+expect_has "on-met r1: lane_merge names lane deliver" "$out" "hardev --lane r lane deliver $TAGR1 --basis"
+out=$(cd "$R" && bash .claude/rotation/lane_merge.sh --returned "$TAGR1" "no" 2>&1); rc=$?
+expect_eq "on-met r1: lane_merge --returned refuses the held tag" "$rc:$out" "1:lane_merge: $TAGR1 was never delivered, so there is nothing to return"
+expect_eq "on-met r1: the refusals wrote no event" "$(wc -l < "$RMAIN" 2>/dev/null || echo 0)" "$before"
+# a hand-written lane.ready does not deliver it
+ronce '{"kind":"lane.ready","tag":"'$TAGR1'","ready":{"rid":"r-1999999999-0011","head":"0"}}'
+out=$(cd "$R" && bash .claude/rotation/lane_merge.sh "$TAGR1" 2>&1); rc=$?
+expect_eq "on-met r1: a hand-written lane.ready does not deliver the tag" "$rc" 1
+printf '{"kind":"lane.returned","ts":%s,"id":"%s-0000aaaa","tag":"%s"}\n' "$(date +%s)" "$(date +%s)" "$TAGR1" >> "$RMAIN"
+expect_eq "on-met r1: a return of the undelivered tag is charged to no bundle" \
+  "$(cd "$R" && bash .claude/rotation-lanes/r/round.sh next 2>/dev/null)" "BIND goal r2"
+
+# r2 reaches the goal: delivered
+ronce '{"kind":"rplan.start","rotationId":"r-1999999999-0012","rplan":{"bundle":"goal","n":2}}'
+ronce '{"kind":"bundle.close","rotationId":"r-1999999999-0012","bundleProtocol":2,"bundle":{"id":"goal","result":"met","sha256":"'$VR'"}}'
+echo 2 > "$RW/r2.txt"; grw add -A; grw commit -q -m "feat: lane r two"
+out=$(rclose r-1999999999-0013); rc=$?
+expect_eq "on-met r2 (met): LANE READY and an inbox row" "$rc:$(printf '%s\n' "$out" | tail -1 | cut -d' ' -f1-3):$(inbox_rows)" "0:LANE READY lane/r/r-1999999999-0012:1"
+
+# the manager delivers the held tag later
+out=$(cd "$R" && env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_AGENT_ID -u ROTATION_AGENT_FAMILY ROTATION_LANE=r CODEX_THREAD_ID=rmgr bash "$KP/bin/lane_return.sh" deliver "$TAGR1" --basis 'the first round is wanted alone' 2>&1); rc=$?
+expect_eq "lane deliver: exit 0" "$rc" 0
+expect_has "lane deliver: last line" "$(printf '%s\n' "$out" | tail -1)" "^LANE DELIVERED $TAGR1$"
+expect_eq "lane deliver: an inbox row" "$(grep -c "$TAGR1 ready · delivered by the manager: the first round is wanted alone" "$R/.claude/autorun-inbox.md")" 1
+expect_eq "lane deliver: lane.delivered names the lane.held, and a lane.ready with the tag follows" \
+  "$(python3 -c '
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+held = [r for r in rows if r["kind"] == "lane.held"][-1]
+done = [r for r in rows if r["kind"] == "lane.delivered"][-1]
+ready = rows[rows.index(done) + 1]
+print(done["delivery"]["held"] == held["id"], ready["kind"], ready["tag"] == sys.argv[2], ready["ready"]["deliveredBy"] == done["id"], ready["ready"]["delivery"], ready["ready"]["rid"])' "$REV" "$TAGR1")" \
+  "True lane.ready True True manual r-1999999999-0011"
+out=$(cd "$R" && env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_AGENT_ID -u ROTATION_AGENT_FAMILY ROTATION_LANE=r CODEX_THREAD_ID=rmgr bash "$KP/bin/lane_return.sh" deliver "$TAGR1" --basis again 2>&1); rc=$?
+expect_eq "lane deliver again: exit 0, nothing written" "$rc:$(grep -c '"kind":"lane.delivered"' "$REV")" "0:1"
+out=$(cd "$R" && bash .claude/rotation/lane_merge.sh "$TAGR1" 2>&1); rc=$?
+expect_eq "lane deliver: the tag can be merged now" "$rc" 0
+
+# a revise that drops the delivery line delivers every round again
+ronce '{"kind":"bundle.revise","bundleProtocol":2,"bundle":{"id":"goal","sha256":"v-each","expect":"done","rounds":4,"basis":"b","text":"t"}}'
+ronce '{"kind":"rplan.start","rotationId":"r-1999999999-0013","rplan":{"bundle":"goal","n":3}}'
+out=$(rclose r-1999999999-0014); rc=$?
+expect_has "revised without delivery: LANE READY" "$rc:$(printf '%s\n' "$out" | tail -1)" "^0:LANE READY lane/r/r-1999999999-0013 "
+# with the mode unset an on-met bundle delivers every round
+ronce '{"kind":"bundle.revise","bundleProtocol":2,"bundle":{"id":"goal","sha256":"v-on-met-2","expect":"done","rounds":4,"basis":"b","text":"t","delivery":"on-met"}}'
+ronce '{"kind":"rplan.start","rotationId":"r-1999999999-0014","rplan":{"bundle":"goal","n":4}}'
+printf 'ROTATION_BUNDLE_MODE=\n' >> "$R/.claude/rotation-lanes/r/rotation.conf"
+out=$(rclose r-1999999999-0015); rc=$?
+expect_has "mode unset: an on-met bundle still closes with LANE READY" "$rc:$(printf '%s\n' "$out" | tail -1)" "^0:LANE READY lane/r/r-1999999999-0014 "
 
 # ── --all: each lane from the caller's environment, not the previous lane's ──
 # project.sh in the template's style (`${ROTATION_STAMP_DIR:-…}`) keeps an inherited value, so a lane run after

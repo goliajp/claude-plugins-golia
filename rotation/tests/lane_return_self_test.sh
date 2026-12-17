@@ -201,6 +201,8 @@ expect_rc 2 as intruder "$BIN/hardev" lane withdraw "$old" --basis 'not the mana
 grep -q '^manager: ' out.log || fail 'enforce: a non-manager withdrawal'
 expect_rc 2 as intruder "$BIN/hardev" --lane biz lane move-return "$old" --to successor --basis 'not the manager'
 grep -q '^manager: ' out.log || fail 'enforce: a non-manager move'
+expect_rc 2 as intruder "$BIN/hardev" --lane biz lane deliver "$old" --basis 'not the manager'
+grep -q '^manager: ' out.log || fail 'enforce: a non-manager delivery'
 [ "$(wc -l < "$main_log")" -eq "$main_before" ] && [ "$(wc -l < "$biz_log")" -eq "$biz_before" ] || fail 'enforce: a refusal wrote'
 expect_rc 0 as merger "$BIN/hardev" lane withdraw "$old" --basis 'the manager'
 python3 - <<'PYTHON'
@@ -214,8 +216,9 @@ PYTHON
 echo 'lane_return_self_test: enforce requires the manager'
 
 # hardev event add cannot write the corrections
-for kind in lane.return.withdrawn lane.return.moved; do
-  expect_rc 2 as merger "$BIN/hardev" event add "$kind" tag="$old" withdrawal.returned=x withdrawal.basis=y move.returned=x move.to=y move.basis=z
+for kind in lane.return.withdrawn lane.return.moved lane.delivered lane.held; do
+  expect_rc 2 as merger "$BIN/hardev" event add "$kind" tag="$old" withdrawal.returned=x withdrawal.basis=y move.returned=x \
+    move.to=y move.basis=z delivery.held=x delivery.basis=y held.rid=x held.head=y held.bundle=z
   grep -Fq "$kind is recorded by hardev lane" out.log || fail "event add $kind"
 done
 echo 'lane_return_self_test: event add refuses the corrections'
