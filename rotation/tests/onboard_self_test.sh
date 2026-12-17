@@ -14,6 +14,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 KBIN="$ROOT/bin"
 TMP=$(mktemp -d)
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
 trap 'rm -rf "$TMP"' EXIT
 pass=0
 fail=0
