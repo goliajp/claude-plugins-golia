@@ -327,9 +327,12 @@ autorun_record_event rotation.end trigger=self "next=$next"
 printf '%s\n' "$next" > "$INTENT_FILE"
 printf '{"rotationId":"%s","trigger":"self","project":"p","commitsInSession":%s}\n' "$next" "${STUB_COMMITS:-3}" >> "$ROTATIONS_LOG"
 echo "rotation $next triggered (self, stub)"
-# the events log turns read-only once the trigger has written: a later event of the close cannot be written
-[ -z "${STUB_LOCK_EVENTS:-}" ] || chmod a-w "$EVENTS_LOG"
 EOF
+# lane_close runs claim.sh after the tag and before its last event: with STUB_BREAK_LOG set, the log at that path
+# becomes a directory there (kept aside as .kept), so the close's last event cannot be written, also as root
+{ head -1 "$KBIN/claim.sh"
+  printf '[ -z "${STUB_BREAK_LOG:-}" ] || { mv "$STUB_BREAK_LOG" "$STUB_BREAK_LOG.kept" && mkdir "$STUB_BREAK_LOG"; }\n'
+  tail -n +2 "$KBIN/claim.sh"; } > "$KP/bin/claim.sh"
 P="$TMP/proj"; mkdir -p "$P"
 gp() { git -C "$P" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 gp init -q -b develop
@@ -582,8 +585,8 @@ printf 'ROTATION_BUNDLE_MODE=observe\n' >> "$R/.claude/rotation-lanes/r/rotation
 ronce '{"kind":"rplan.start","rotationId":"r-1999999999-0015","rplan":{"bundle":"goal","n":5}}'
 echo 5 > "$RW/r5.txt"; grw add -A; grw commit -q -m "feat: lane r five"
 held_before=$(grep -c '"kind":"lane.held"' "$REV")
-out=$(cd "$RW" && STUB_NEXT=r-1999999999-0016 STUB_LOCK_EVENTS=1 bash .claude/rotation-lanes/r/lane_close.sh 2>&1); rc=$?
-chmod u+w "$REV"
+out=$(cd "$RW" && STUB_NEXT=r-1999999999-0016 STUB_BREAK_LOG="$REV" bash .claude/rotation-lanes/r/lane_close.sh 2>&1); rc=$?
+rmdir "$REV" && mv "$REV.kept" "$REV"
 expect_eq "held not written: exit 1" "$rc" 1
 expect_not "held not written: no LANE HELD" "$out" "LANE HELD"
 expect_has "held not written: says so" "$out" "^lane_close: could not record lane.held for lane/r/r-1999999999-0015"
