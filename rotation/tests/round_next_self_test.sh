@@ -18,18 +18,35 @@ from pathlib import Path
 
 cases = json.loads(Path(sys.argv[1]).read_text())
 state = Path(".claude/rotation-state")
+failed = []
 for case in cases:
     (state / "rotation.current").write_text(case["rid"] + "\n")
     events = "".join(json.dumps(row) + "\n" for row in case["events"])
     path = state / "events.jsonl"
     path.write_text(events)
+    others = []
+    for name, rows in case.get("logs", {}).items():
+        other = state / "lanes" / name / "events.jsonl"
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        others.append(other)
     for family in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
         env = {key: value for key, value in os.environ.items()
                if key not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")}
         env[family] = "fixture-manager"
-        actual = subprocess.check_output(["bash", ".claude/rotation/round.sh", "next"], env=env, text=True).strip()
-        assert actual == case["action"], (case["name"], family, case["action"], actual)
+        run = subprocess.run(["bash", ".claude/rotation/round.sh", "next"], env=env, text=True, capture_output=True)
+        actual = run.stdout.strip()
+        if actual != case["action"]:
+            failed.append(f"{case['name']} ({family}): expected {case['action']!r}, got {actual!r} {run.stderr.strip()}")
+        elif case.get("stderr", "") not in run.stderr:
+            failed.append(f"{case['name']} ({family}): stderr lacks {case['stderr']!r}: {run.stderr.strip()!r}")
     assert path.read_text() == events, case["name"]
+    for other in others:
+        other.unlink()
+for line in failed:
+    print("FAIL " + line)
+if failed:
+    raise SystemExit(f"round_next_self_test: {len(failed)} of {2 * len(cases)} replays failed")
 print(f"round_next_self_test: {len(cases)} replay cases passed")
 PY
 

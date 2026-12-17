@@ -191,6 +191,8 @@ def bundle_view(events, b):
     if v2:
         planned = bundle.rounds
         state = "returned" if bundle.returned else f"closed:{bundle.status}" if bundle.status in ("met", "unmet") else bundle.status
+    elif bundle is not None and bundle.status == "parked":
+        state = "parked"
     readings = [{**e["bundle"], "id": e.get("id"), "head": e.get("head"), "rotationId": e.get("rotationId")}
                 for e in evs if e["kind"] == "bundle.reading"]
     attribution = [e["round"] for e in mine if e["kind"] == "round.attributed" and
@@ -202,6 +204,8 @@ def bundle_view(events, b):
             'plan': text, 'planFile': frozen, 'planProblem': why,
             'reading': readings[-1]["reading"] if readings else obj(close[-1], 'bundle').get('reading') if close else None,
             'readings': readings, 'attributedRounds': attribution, 'returnedTag': bundle.returned if v2 else None,
+            'deferredReturn': (bundle.deferred_return or None) if bundle else None,
+            'returns': [{'tag': r.tag, 'returned': r.id, 'movedBy': r.moved_by or None} for r in bundle.returns] if bundle else [],
             'rplans': [{'n': r['n'], 'version': r['version'], 'stage': r['stage'], 'revisions': r['revisions'],
                         'rounds': [x['rotationId'] for x in r['rounds']],
                         'steps': {s: sum(1 for x in r['steps'] if x['state'] == s) for s in ('done', 'started', 'planned', 'failed', 'dropped')}}

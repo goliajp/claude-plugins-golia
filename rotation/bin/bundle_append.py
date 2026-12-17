@@ -22,14 +22,29 @@ def refuse(reason):
     return [], 2
 
 
+def blocking(state, target):
+    """why the other bundles keep TARGET from being opened or revised, one clause per bundle"""
+    reasons = []
+    for bundle in state.bundles.values():
+        if bundle.id == target:
+            continue
+        if bundle.returned:
+            tag = bundle.returned
+            reasons.append(f"{bundle.id} has an unsettled return {tag}: bind its replacement round, move the return "
+                           f"(hardev lane move-return {tag} --to {target} --basis …), have the merging lane withdraw "
+                           f"it (hardev lane withdraw {tag} --basis …), or park {bundle.id}")
+        elif bundle.status == "open":
+            reasons.append(f"{bundle.id} is open: park it (hardev bundle park {bundle.id} --basis …) or close it first")
+    return "; ".join(reasons)
+
+
 def open_bundle(record, path):
     state = state_for_log(path)
     body = record["bundle"]
     if body["id"] in state.bundles:
         return refuse(f"{body['id']} already exists in this lane")
-    active = [bundle.id for bundle in state.bundles.values() if bundle.status == "open" or bundle.returned]
-    if active:
-        return refuse(f"close or park {', '.join(active)} first")
+    if reason := blocking(state, body["id"]):
+        return refuse(reason)
     accepted = {key: body[key] for key in ("id", "lane", "rounds", "sha256", "file")}
     return [record, ancillary(record, "bundle.accept", "bundle", accepted)], 0
 
@@ -67,13 +82,14 @@ def checked_bundle(record, path):
                       or (e.get("rplan") or {}).get("bundle") == current.id), {})
         if prior.get("kind") == verb and prior.get("bundle") == body:
             return [], 0
-        other = [bundle.id for bundle in state.bundles.values() if bundle.id != current.id and (bundle.status == "open" or bundle.returned)]
-        if other:
-            return refuse(f"close or park {', '.join(other)} first")
+        if reason := blocking(state, current.id):
+            return refuse(reason)
         return [record], 0
     if verb == "bundle.park":
-        if current.status != "open" or (current.id in state.bound.get(active, {}) and active not in state.ends):
-            return refuse("only an open bundle between rounds can be parked")
+        if current.status != "open" and not current.returned:
+            return refuse(f"{current.id} is {current.status} and has no unsettled return; there is nothing to park")
+        if current.id in state.bound.get(active, {}) and active not in state.ends:
+            return refuse(f"{current.id} is bound to the active round {active}; park it after the round closes")
         return [record], 0
     if verb == "bundle.close" and body.get("migrationBasis"):
         if current.protocol != 1 or current.status != "open" or not current.rounds or body["next"] != "split":

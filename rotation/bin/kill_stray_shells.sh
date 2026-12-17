@@ -17,10 +17,15 @@
 # the walk took down the manager's watchdog (exit 144), another agent's
 # pre-flight chain and three workers' remote links.
 #
-# Guards: a registered pid is ended only when it is alive and a descendant of
-# the CLI process this script runs under — a pid another process took
-# after the shell exited is reported STALE and left alone — and the chain this
-# script runs under is never a victim. A registration whose label starts with
+# Guards: a registered pid is ended only when it is alive, still the process
+# that registered it, and a descendant of the CLI process this script runs
+# under; the chain this script runs under is never a victim. A registration
+# whose pid is empty, not a number, 0 or 1 is REFUSED. A pid whose process
+# started after its registration (ts + 1 s, the rule the watchdog uses) was
+# handed to another process since: REUSED, left alone. One outside the session
+# is STALE, left alone. Every registration is checked first, and each pid
+# that passed is listed with its descendants then; only that list is ended,
+# nothing is looked up again. A registration whose label starts with
 # "watchdog" is the manager's watchdog: it spans rounds and is never ended here.
 #
 # Runner jobs: in session mode, every remote.start of this round with no end
@@ -49,7 +54,10 @@
 # name a process of this session. Exit 1 only when no supported CLI ancestor is
 # found (not run from within a session — refuse rather than guess), unless
 # ROTATION_REAP_OPERATOR=1 (the operator's manual close): then LEFT lines for the
-# registrations still alive, nothing killed, exit 0.
+# registrations still alive, nothing killed, exit 0. Exit 3 + "REAP CHECK FAILED"
+# when the check could not run (its Python failed, or a live pid has no start
+# time `ps` will give): nothing killed, in either mode. REUSED and REFUSED lines
+# are printed in both modes.
 
 set -u
 
@@ -90,13 +98,31 @@ if [ -z "$session_pid" ]; then
   operator=1
 fi
 
-# this round's registrations: process.start pids without a process.end, as `<pid><TAB><what>`
-registered=$(python3 - "$events" "$rid" <<'PY'
+# this round's registrations: process.start pids without a process.end, as `<state>␟<pid>␟<what>…` (unit
+# separator: a tab is IFS white space, and two in a row would merge an empty label away):
+# ok (alive and still the registered process), refused (not a usable pid), reused (<registered at>, <started>).
+# A live pid whose start time cannot be read stops the check: nothing is ended on a check that did not run.
+registered=$(python3 - "$events" "$rid" "$(dirname "$0")" <<'PY'
 import json, os, sys
 path, rid = sys.argv[1], sys.argv[2]
+sys.path.insert(0, sys.argv[3])
+from proc_lib import same_process, started_text
+SEP = "\x1f"
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 if not os.path.isfile(path):
     sys.exit(0)
-live = {}
+live, refused = {}, []
 for line in open(path, encoding="utf-8"):
     line = line.strip()
     if not line:
@@ -109,24 +135,48 @@ for line in open(path, encoding="utf-8"):
         continue
     proc = e.get("process") if isinstance(e.get("process"), dict) else {}
     pid = proc.get("pid")
-    if not isinstance(pid, int) or isinstance(pid, bool):
-        continue
+    what = " ".join(str(proc.get("what") or "").split())
+    usable = isinstance(pid, int) and not isinstance(pid, bool) and pid > 1
     if e.get("kind") == "process.start":
         # the manager's watchdog registers itself in the lane it watches and outlives the round by design
-        if (proc.get("what") or "").startswith("watchdog"):
+        if what.startswith("watchdog"):
             continue
-        live[pid] = proc.get("what") or ""
-    elif e.get("kind") == "process.end":
+        if not usable:
+            refused.append((json.dumps(pid), what))
+            continue
+        live[pid] = (what, e.get("ts") or 0, e.get("at") or e.get("ts"))
+    elif e.get("kind") == "process.end" and usable:
         live.pop(pid, None)
-for pid, what in live.items():
-    print("%d\t%s" % (pid, what))
+out = [SEP.join(("refused", pid, what)) for pid, what in refused]
+for pid, (what, ts, at) in live.items():
+    same = same_process(pid, ts)
+    if same is None and alive(pid):
+        sys.exit(f"pid {pid} is alive but ps gives no start time for it")
+    if same:
+        out.append(SEP.join(("ok", str(pid), what)))
+    elif same is False:
+        out.append(SEP.join(("reused", str(pid), what, str(at), started_text(pid) or "?")))
+print("\n".join(out))
 PY
-)
+) || {
+  echo "REAP CHECK FAILED: the check of this round's registrations did not complete; nothing ended"
+  exit 3
+}
+
+# both modes: the registrations left alone by the check
+while IFS=$'\x1f' read -r state pid what at started; do
+  case "$state" in
+    refused) echo "REFUSED $pid: registered as '$what'; not a process id (empty, not a number, 0 or 1), nothing ended" ;;
+    reused) echo "REUSED $pid (registered $at, now started $started): registered as '$what', another process has the pid now, left alone" ;;
+  esac
+done <<EOF_CHECK
+$registered
+EOF_CHECK
 
 if [ "$operator" -eq 1 ]; then
   left=0
-  while IFS=$'\t' read -r pid what; do
-    [ -n "$pid" ] || continue
+  while IFS=$'\x1f' read -r state pid what _; do
+    [ "$state" = ok ] || continue
     kill -0 "$pid" 2>/dev/null || continue
     echo "LEFT $pid: registered as '$what', alive; not reaped from the operator's terminal"
     left=$((left + 1))
@@ -139,6 +189,7 @@ fi
 
 descendants() {
   local pid=$1 c
+  case "$pid" in ''|0|1|*[!0-9]*) return ;; esac
   for c in $(pgrep -P "$pid" 2>/dev/null); do
     echo "$c"
     descendants "$c"
@@ -154,26 +205,31 @@ under_session() {
   return 1
 }
 
-killed=0
-while IFS=$'\t' read -r pid what; do
-  [ -n "$pid" ] || continue
+# check: every registration, and the processes to end listed once; nothing is ended yet
+victims=""
+while IFS=$'\x1f' read -r state pid what _; do
+  [ "$state" = ok ] || continue
   case "$ancestors" in *" $pid "*) continue ;; esac
   kill -0 "$pid" 2>/dev/null || continue
   if ! under_session "$pid"; then
     echo "STALE $pid: registered as '$what' but not under session pid $session_pid, left alone"
     continue
   fi
-  for victim in $pid $(descendants "$pid"); do
-    case "$ancestors" in *" $victim "*) continue ;; esac
-    line=$(ps -p "$victim" -ww -o command= 2>/dev/null | cut -c1-140)
-    [ -z "$line" ] && continue
-    echo "KILL $victim: $line"
-    kill "$victim" 2>/dev/null
-    killed=$((killed + 1))
-  done
+  victims="$victims $pid $(descendants "$pid" | tr '\n' ' ')"
 done <<EOF
 $registered
 EOF
+
+# end: only the listed processes
+killed=0
+for victim in $victims; do
+  case "$ancestors" in *" $victim "*) continue ;; esac
+  line=$(ps -p "$victim" -ww -o command= 2>/dev/null | cut -c1-140)
+  [ -z "$line" ] && continue
+  echo "KILL $victim: $line"
+  kill "$victim" 2>/dev/null
+  killed=$((killed + 1))
+done
 
 [ -z "${ROTATION_REAP_REMOTE_CMD:-}" ] || echo "IGNORED ROTATION_REAP_REMOTE_CMD: runner jobs are ended only by their registered remote.pid"
 if [ "$manager" -eq 1 ]; then

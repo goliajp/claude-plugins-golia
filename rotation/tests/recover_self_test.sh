@@ -596,11 +596,16 @@ expect_eq "refused manager events were not written" "$(wc -l < "$EV" | tr -d ' '
 RT="$TMP/reaper"; mkdir -p "$RT/kernel"
 ln -s /bin/bash "$RT/claude-sim"
 printf '#!/bin/bash\nsleep 300\n' > "$RT/kernel/watchdog.sh"
-cp "$BIN/kill_stray_shells.sh" "$BIN/remote_kill.py" "$BIN/vcs.sh" "$RT/kernel/"
+cp "$BIN/kill_stray_shells.sh" "$BIN/remote_kill.py" "$BIN/vcs.sh" "$BIN/proc_lib.py" "$RT/kernel/"
 REV="$RT/events.jsonl"
 sleep 300 & outside=$!
+# registrations as the kernel writes them, {pid, what} only, stamped after the shell started; `old` is one stamped
+# long before its pid's process started: the pid was handed to another process since (REUSED)
 cat > "$RT/tree.sh" <<EOF
-reg() { printf '{"at":"x","ts":$NOW,"kind":"%s","rotationId":"%s","head":"x","process":{"pid":%s,"what":"t"}}\n' "\$1" "\$3" "\$2" >> "$REV"; }
+reg() { printf '{"at":"x","ts":%s,"kind":"%s","rotationId":"%s","head":"x","process":{"pid":%s,"what":"t"}}\n' "\$(date +%s)" "\$1" "\$3" "\$2" >> "$REV"; }
+old() { printf '{"at":"then","ts":%s,"kind":"process.start","rotationId":"r-test","head":"x","process":{"pid":%s,"what":"t"}}\n' "\$((\$(date +%s) - 3600))" "\$1" >> "$REV"; }
+/bin/zsh -c 'true shell-snapshots; sleep 300; :' >/dev/null 2>&1 & reused=\$!
+/bin/zsh -c 'true shell-snapshots; trap "sleep 300 & wait" TERM; sleep 300 & wait; sleep 300' >/dev/null 2>&1 & late=\$!
 /bin/zsh -c 'true shell-snapshots; sleep 300; :' >/dev/null 2>&1 & mine=\$!
 /bin/zsh -c 'true shell-snapshots; sleep 300; :' >/dev/null 2>&1 & ended=\$!
 /bin/zsh -c 'true shell-snapshots; sleep 300; :' >/dev/null 2>&1 & other=\$!
@@ -613,22 +618,52 @@ printf '{"at":"x","ts":$NOW,"kind":"process.start","rotationId":"r-test","head":
 reg process.start \$ended r-test; reg process.end \$ended r-test
 reg process.start $outside r-test
 reg process.start \$lastround r-old
+old \$reused
+reg process.start 1 r-test
+printf '{"at":"x","ts":1,"kind":"process.start","rotationId":"r-test","head":"x","process":{"pid":"12x","what":"t"}}\n' >> "$REV"
 sleep 1
+reg process.start \$late r-test
+lc=\$(pgrep -P \$late)
 ROTATION_EVENTS_LOG="$REV" ROTATION_REAP_ROTATION_ID=r-test ROTATION_REAP_REMOTE_CMD="touch $RT/remote-reaped" \
   bash "$RT/kernel/kill_stray_shells.sh" > "$RT/reaper.out" 2>&1; echo "rc=\$?" > "$RT/reaper.rc"
 sleep 1
 alive() { kill -0 "\$1" 2>/dev/null && echo alive || echo dead; }
-echo "mine=\$(alive \$mine) ended=\$(alive \$ended) other=\$(alive \$other) watchdog=\$(alive \$wd) lastround=\$(alive \$lastround) regwd=\$(alive \$regwd)"
+# the child \$late started on TERM, after the check listed its tree
+lc2=\$(pgrep -P \$late | grep -vx "\$lc" | head -1)
+echo "mine=\$(alive \$mine) ended=\$(alive \$ended) other=\$(alive \$other) watchdog=\$(alive \$wd) lastround=\$(alive \$lastround) regwd=\$(alive \$regwd) reused=\$(alive \$reused) latechild=\$([ -n "\$lc2" ] && alive \$lc2 || echo none) init=\$(ps -p 1 >/dev/null && echo alive || echo dead)"
+echo "reusedpid=\$reused" > "$RT/reaper.pids"
 down() { local c; for c in \$(pgrep -P "\$1"); do down "\$c"; done; kill "\$1" 2>/dev/null; }
-down "\$mine"; down "\$ended"; down "\$other"; down "\$wd"; down "\$lastround"; down "\$regwd"
+down "\$mine"; down "\$ended"; down "\$other"; down "\$wd"; down "\$lastround"; down "\$regwd"; down "\$reused"; down "\$late"
 EOF
 tree=$("$RT/claude-sim" "$RT/tree.sh" 2>/dev/null)
-expect_eq "reaper: the registered shell dies; the ended, the unregistered, the earlier round's, the watchdog shell and a registered watchdog live" \
-  "$tree" "mine=dead ended=alive other=alive watchdog=alive lastround=alive regwd=alive"
-expect_eq "reaper: KILL lines name the registered shell and its child only" "$(grep -c '^KILL ' "$RT/reaper.out")" "2"
+expect_eq "reaper: the registered shell dies; the ended, the unregistered, the earlier round's, the watchdog shell, a registered watchdog, a reused pid and a child started after the check live" \
+  "$tree" "mine=dead ended=alive other=alive watchdog=alive lastround=alive regwd=alive reused=alive latechild=alive init=alive"
+expect_eq "reaper: KILL lines name the registered shells and the children listed at the check only" "$(grep -c '^KILL ' "$RT/reaper.out")" "4"
+reusedpid=$(sed -n 's/^reusedpid=//p' "$RT/reaper.pids")
+expect_has "L: a pid that started after its registration is REUSED, with both times" "$(cat "$RT/reaper.out")" "REUSED $reusedpid (registered then, now started "
+expect_not "L: the reused pid is not killed" "$(cat "$RT/reaper.out")" "KILL $reusedpid:"
+expect_has "L: a registration of pid 1 is refused" "$(cat "$RT/reaper.out")" "REFUSED 1: "
+expect_has "L: a pid that is not a number is refused" "$(cat "$RT/reaper.out")" 'REFUSED "12x": '
+expect_not "L: pid 1 is never ended" "$(cat "$RT/reaper.out")" "KILL 1:"
+# one rule in both places: the watchdog's live processes and the reaper agree on the same registrations
+same=$(python3 - "$BIN" "$$" "$outside" <<'PY'
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import proc_lib, watch_lib
+me, other = int(sys.argv[2]), int(sys.argv[3])
+now = int(time.time())
+events = [{"kind": "process.start", "ts": now, "process": {"pid": me, "what": "t"}},
+          {"kind": "process.start", "ts": now - 86400 * 30, "process": {"pid": other, "what": "t"}},
+          {"kind": "process.start", "ts": now, "process": {"pid": 1, "what": "t"}}]
+live = sorted(p["pid"] for p in watch_lib.live_processes(events))
+direct = sorted(e["process"]["pid"] for e in events[:2] if proc_lib.same_process(e["process"]["pid"], e["ts"]))
+print(live == direct == [me], watch_lib.same_process is proc_lib.same_process)
+PY
+)
+expect_eq "L: watch_lib.live_processes and the reaper's check use one rule" "$same" "True True"
 expect_has "reaper: the registered pid outside the session is STALE, not killed" "$(cat "$RT/reaper.out")" "STALE $outside"
 expect_eq "reaper: the sleeper outside the session is alive" "$(kill -0 "$outside" 2>/dev/null && echo alive || echo dead)" "alive"
-expect_has "reaper: reports the count" "$(cat "$RT/reaper.out")" "REAPED 2"
+expect_has "reaper: reports the count" "$(cat "$RT/reaper.out")" "REAPED 4"
 expect_eq "reaper: exits 0" "$(cat "$RT/reaper.rc")" "rc=0"
 expect_eq "reaper: the project's pattern reap command is no longer run" "$([ -e "$RT/remote-reaped" ] && echo ran || echo no)" "no"
 expect_has "reaper: and says it ignored it" "$(cat "$RT/reaper.out")" "IGNORED ROTATION_REAP_REMOTE_CMD"
@@ -638,7 +673,7 @@ kill "$outside" 2>/dev/null
 mkdir -p "$RT/state-managed"; echo "rotation=r-x executor=e id=a since=t session=s" > "$RT/state-managed/manager.active"
 rm -f "$RT/remote-reaped"
 cat > "$RT/tree2.sh" <<EOF
-reg() { printf '{"at":"x","ts":$NOW,"kind":"%s","rotationId":"%s","head":"x","process":{"pid":%s,"what":"t"}}\n' "\$1" "\$3" "\$2" >> "$REV"; }
+reg() { printf '{"at":"x","ts":%s,"kind":"%s","rotationId":"%s","head":"x","process":{"pid":%s,"what":"t"}}\n' "\$(date +%s)" "\$1" "\$3" "\$2" >> "$REV"; }
 /bin/zsh -c 'true shell-snapshots; sleep 300; :' >/dev/null 2>&1 & mine=\$!
 /bin/zsh -c 'true shell-snapshots; sleep 300; :' >/dev/null 2>&1 & other=\$!
 /bin/zsh -c 'true shell-snapshots; bash $RT/kernel/watchdog.sh; :' >/dev/null 2>&1 & wd=\$!
@@ -667,6 +702,49 @@ expect_eq "reaper: manager mode did not run the remote reap command" "$([ -e "$R
 expect_eq "reaper: manager mode exits 0" "$(cat "$RT/reaper2.rc")" "rc=0"
 expect_has "reaper: an empty registry is CLEAN" "$(cat "$RT/reaper3.out")" "CLEAN: no registered process"
 expect_not "reaper: an empty registry kills nothing" "$(cat "$RT/reaper3.out")" "KILL"
+# the check itself cannot run (a `ps` first on PATH answers lstart with nothing, or with text that is no date):
+# the reaper says so, ends nothing and exits 3, never CLEAN
+mkdir -p "$RT/ps-empty" "$RT/ps-junk" "$RT/ps-nosession"
+printf '#!/bin/sh\ncase "$*" in *lstart=*) exit 0 ;; esac\nexec /bin/ps "$@"\n' > "$RT/ps-empty/ps"
+printf '#!/bin/sh\ncase "$*" in *lstart=*) echo "not a date"; exit 0 ;; esac\nexec /bin/ps "$@"\n' > "$RT/ps-junk/ps"
+printf '#!/bin/sh\ncase "$*" in *comm=*) echo bash; exit 0 ;; esac\nexec /bin/ps "$@"\n' > "$RT/ps-nosession/ps"
+chmod +x "$RT/ps-empty/ps" "$RT/ps-junk/ps" "$RT/ps-nosession/ps"
+cat > "$RT/tree3.sh" <<EOF
+/bin/zsh -c 'true shell-snapshots; sleep 300; :' >/dev/null 2>&1 & mine=\$!
+printf '{"at":"x","ts":%s,"kind":"process.start","rotationId":"r-test","head":"x","process":{"pid":%s,"what":"t"}}\n' "\$(date +%s)" "\$mine" > "$REV"
+sleep 1
+alive() { kill -0 "\$1" 2>/dev/null && echo alive || echo dead; }
+for v in empty junk; do
+  PATH="$RT/ps-\$v:\$PATH" ROTATION_EVENTS_LOG="$REV" ROTATION_REAP_ROTATION_ID=r-test \
+    bash "$RT/kernel/kill_stray_shells.sh" > "$RT/reaper-\$v.out" 2>&1
+  echo "\$v rc=\$? mine=\$(alive \$mine)"
+done
+down() { local c; for c in \$(pgrep -P "\$1"); do down "\$c"; done; kill "\$1" 2>/dev/null; }
+down "\$mine"
+EOF
+tree3=$("$RT/claude-sim" "$RT/tree3.sh" 2>/dev/null)
+expect_eq "L: no start time for a live pid, or one that is no date: exit 3, nothing ended" "$tree3" \
+  "$(printf 'empty rc=3 mine=alive\njunk rc=3 mine=alive')"
+for v in empty junk; do
+  expect_has "L: the check that did not run says so ($v)" "$(cat "$RT/reaper-$v.out")" "REAP CHECK FAILED"
+  expect_not "L: and is not CLEAN ($v)" "$(cat "$RT/reaper-$v.out")" "CLEAN"
+done
+# the operator's terminal (no session ancestor: a `ps` that names every command bash) prints REUSED and REFUSED
+# too; a registration without a label keeps its fields in place
+sleep 300 & opd=$!
+sleep 1
+{
+  printf '{"at":"then","ts":%s,"kind":"process.start","rotationId":"r-test","head":"x","process":{"pid":%s}}\n' "$(( $(date +%s) - 3600 ))" "$opd"
+  printf '{"at":"x","ts":%s,"kind":"process.start","rotationId":"r-test","head":"x","process":{"pid":1,"what":"t"}}\n' "$(date +%s)"
+} > "$REV"
+out=$(PATH="$RT/ps-nosession:$PATH" ROTATION_REAP_OPERATOR=1 ROTATION_EVENTS_LOG="$REV" ROTATION_REAP_ROTATION_ID=r-test \
+  bash "$RT/kernel/kill_stray_shells.sh" 2>&1); rc=$?
+kill "$opd" 2>/dev/null
+expect_eq "L: operator mode exits 0" "$rc" 0
+expect_eq "L: operator mode prints REUSED, a label-less registration with its fields in place" \
+  "$(printf '%s\n' "$out" | grep -cE "^REUSED $opd \(registered then, now started [A-Z][a-z]{2} [A-Z][a-z]{2} [0-9]+ [0-9:]{8} [0-9]{4}\): registered as ''")" 1
+expect_has "L: operator mode prints REFUSED" "$out" "REFUSED 1: registered as 't'"
+expect_has "L: operator mode still ends nothing" "$out" "OPERATOR — outside a CLI session: nothing reaped, 0 registered"
 # the registration itself: event.sh accepts process.start / process.end with a pid and refuses them without
 run "$BIN/event.sh" process.start process.pid=int:4242 process.what=gate >/dev/null 2>&1; expect_eq "event.sh records process.start with a pid" "$?" "0"
 expect_eq "process.start row carries the pid" "$(tail -1 "$EV" | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["kind"], r["process"]["pid"], r["process"]["what"])')" "process.start 4242 gate"

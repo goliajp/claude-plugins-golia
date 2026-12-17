@@ -1,5 +1,228 @@
 [
   {
+    "name": "a parked bundle's return is deferred and does not block the open bundle",
+    "rid": "r-300-ffff",
+    "action": "BIND beta r1",
+    "stderr": "note: alpha is parked with an unsettled return lane/main/r-110-0001",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"lane.returned","ts":112,"id":"112-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"bundle.park","ts":113,"bundleProtocol":2,"bundle":{"id":"alpha","basis":"defer"}},
+      {"kind":"bundle.open","ts":114,"bundleProtocol":2,"bundle":{"id":"beta","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":114,"bundle":{"id":"beta","sha256":"v2-page","rounds":3}}
+    ]
+  },
+  {
+    "name": "a revise that reopens the parked bundle brings its return back",
+    "rid": "r-300-ffff",
+    "action": "BIND alpha r2 (returned lane/main/r-110-0001)",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"lane.returned","ts":112,"id":"112-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"bundle.park","ts":113,"bundleProtocol":2,"bundle":{"id":"alpha","basis":"defer"}},
+      {"kind":"bundle.open","ts":114,"bundleProtocol":2,"bundle":{"id":"beta","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":114,"bundle":{"id":"beta","sha256":"v2-page","rounds":3}},
+      {"kind":"bundle.close","ts":115,"bundleProtocol":2,"bundle":{"id":"beta","result":"unmet","next":"drop","sha256":"v2-page"}},
+      {"kind":"bundle.revise","ts":116,"bundleProtocol":2,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3,"basis":"resume","text":"goal"}}
+    ]
+  },
+  {
+    "name": "a v2 park does not convert a legacy bundle, so a return of its tag binds nothing",
+    "rid": "r-300-ffff",
+    "action": "BIND beta r2",
+    "events": [
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"a-page","rounds":5}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"bundle.park","ts":112,"bundleProtocol":2,"bundle":{"id":"alpha","basis":"later"}},
+      {"kind":"lane.returned","ts":113,"id":"113-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"bundle.accept","ts":120,"bundle":{"id":"beta","sha256":"b-page","rounds":5}},
+      {"kind":"rplan.start","ts":121,"rotationId":"r-121-0002","rplan":{"bundle":"beta","n":1}},
+      {"kind":"lane.ready","ts":122,"tag":"lane/main/r-121-0002","ready":{"rid":"r-121-0002","head":"0"}},
+      {"kind":"rotation.end","ts":122,"rotationId":"r-121-0002","trigger":"self"}
+    ]
+  },
+  {
+    "name": "a v2 revise converts a legacy bundle with bound rounds and keeps its budget and numbering",
+    "rid": "r-300-ffff",
+    "action": "BIND captured r3 (returned lane/main/r-110-0001)",
+    "events": [
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"captured","sha256":"c-page","rounds":5}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"captured","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"lane.returned","ts":112,"id":"112-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"rplan.start","ts":120,"rotationId":"r-120-0002","rplan":{"bundle":"captured","n":2}},
+      {"kind":"rotation.end","ts":121,"rotationId":"r-120-0002","trigger":"self"},
+      {"kind":"bundle.revise","ts":130,"bundleProtocol":2,"bundle":{"id":"captured","sha256":"v2-page","rounds":5,"resetBudget":false,"basis":"convert","text":"goal"}}
+    ]
+  },
+  {
+    "name": "a return without corrections binds the returned bundle's replacement round",
+    "rid": "r-200-ffff",
+    "action": "BIND alpha r2 (returned lane/main/r-110-0001)",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"lane.returned","ts":112,"id":"112-r1","tag":"lane/main/r-110-0001"}
+    ]
+  },
+  {
+    "name": "a withdrawal in the log that recorded the return settles it",
+    "rid": "r-200-ffff",
+    "action": "BIND alpha r2",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"lane.returned","ts":112,"id":"112-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"lane.return.withdrawn","ts":113,"id":"113-w","tag":"lane/main/r-110-0001","withdrawal":{"returned":"112-r1","basis":"x"}}
+    ]
+  },
+  {
+    "name": "a withdrawal written in another lane's log does not settle it",
+    "rid": "r-200-ffff",
+    "action": "BIND alpha r2 (returned lane/main/r-110-0001)",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"lane.returned","ts":112,"id":"112-r1","tag":"lane/main/r-110-0001"}
+    ],
+    "logs": {"other": [
+      {"kind":"lane.return.withdrawn","ts":113,"id":"113-w","tag":"lane/main/r-110-0001","withdrawal":{"returned":"112-r1","basis":"x"}}
+    ]}
+  },
+  {
+    "name": "a move charges the return of a met bundle's tag to the open bundle",
+    "rid": "r-200-ffff",
+    "action": "BIND beta r1 (returned lane/main/r-110-0001)",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"bundle.close","ts":110,"rotationId":"r-110-0001","bundleProtocol":2,"bundle":{"id":"alpha","result":"met","sha256":"v2-page"}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"bundle.open","ts":112,"bundleProtocol":2,"bundle":{"id":"beta","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":112,"bundle":{"id":"beta","sha256":"v2-page","rounds":3}},
+      {"kind":"lane.returned","ts":113,"id":"113-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"lane.return.moved","ts":114,"id":"114-m","tag":"lane/main/r-110-0001","move":{"returned":"113-r1","to":"beta","basis":"x"}}
+    ]
+  },
+  {
+    "name": "a move to a bundle that does not exist charges no bundle",
+    "rid": "r-200-ffff",
+    "action": "BIND beta r1",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"bundle.close","ts":110,"rotationId":"r-110-0001","bundleProtocol":2,"bundle":{"id":"alpha","result":"met","sha256":"v2-page"}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"bundle.open","ts":112,"bundleProtocol":2,"bundle":{"id":"beta","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":112,"bundle":{"id":"beta","sha256":"v2-page","rounds":3}},
+      {"kind":"lane.returned","ts":113,"id":"113-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"lane.return.moved","ts":114,"id":"114-m","tag":"lane/main/r-110-0001","move":{"returned":"113-r1","to":"ghost","basis":"x"}}
+    ]
+  },
+  {
+    "name": "of two moves of one return the later one holds",
+    "rid": "r-200-ffff",
+    "action": "BIND beta r1 (returned lane/main/r-110-0001)",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"bundle.close","ts":110,"rotationId":"r-110-0001","bundleProtocol":2,"bundle":{"id":"alpha","result":"met","sha256":"v2-page"}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"bundle.open","ts":112,"bundleProtocol":2,"bundle":{"id":"beta","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":112,"bundle":{"id":"beta","sha256":"v2-page","rounds":3}},
+      {"kind":"lane.returned","ts":113,"id":"113-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"lane.return.moved","ts":114,"id":"114-m","tag":"lane/main/r-110-0001","move":{"returned":"113-r1","to":"alpha","basis":"x"}},
+      {"kind":"lane.return.moved","ts":115,"id":"115-m","tag":"lane/main/r-110-0001","move":{"returned":"113-r1","to":"beta","basis":"y"}}
+    ]
+  },
+  {
+    "name": "a withdrawal after a move leaves no return",
+    "rid": "r-200-ffff",
+    "action": "BIND beta r1",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"bundle.close","ts":110,"rotationId":"r-110-0001","bundleProtocol":2,"bundle":{"id":"alpha","result":"met","sha256":"v2-page"}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"bundle.open","ts":112,"bundleProtocol":2,"bundle":{"id":"beta","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":112,"bundle":{"id":"beta","sha256":"v2-page","rounds":3}},
+      {"kind":"lane.returned","ts":113,"id":"113-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"lane.return.moved","ts":114,"id":"114-m","tag":"lane/main/r-110-0001","move":{"returned":"113-r1","to":"beta","basis":"x"}},
+      {"kind":"lane.return.withdrawn","ts":115,"id":"115-w","tag":"lane/main/r-110-0001","withdrawal":{"returned":"113-r1","basis":"y"}}
+    ]
+  },
+  {
+    "name": "two returns on one bundle, the earlier one moved there: the later lane.returned names the tag",
+    "rid": "r-200-ffff",
+    "action": "BIND alpha r2 (returned lane/main/r-120-0002)",
+    "events": [
+      {"kind":"bundle.open","ts":99,"bundleProtocol":2,"bundle":{"id":"gamma","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":99,"bundle":{"id":"gamma","sha256":"v2-page","rounds":3}},
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"gamma","n":1}},
+      {"kind":"bundle.close","ts":110,"rotationId":"r-110-0001","bundleProtocol":2,"bundle":{"id":"gamma","result":"met","sha256":"v2-page"}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"rplan.start","ts":120,"rotationId":"r-120-0002","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"bundle.close","ts":120,"rotationId":"r-120-0002","bundleProtocol":2,"bundle":{"id":"alpha","result":"met","sha256":"v2-page"}},
+      {"kind":"lane.ready","ts":121,"tag":"lane/main/r-120-0002","ready":{"rid":"r-120-0002","head":"0"}},
+      {"kind":"rotation.end","ts":121,"rotationId":"r-120-0002","trigger":"self"},
+      {"kind":"lane.returned","ts":122,"id":"122-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"lane.returned","ts":123,"id":"123-r2","tag":"lane/main/r-120-0002"},
+      {"kind":"lane.return.moved","ts":124,"id":"124-m","tag":"lane/main/r-110-0001","move":{"returned":"122-r1","to":"alpha","basis":"x"}}
+    ]
+  },
+  {
+    "name": "two unparked bundles with returns wait for a decision",
+    "rid": "r-200-ffff",
+    "action": "DECIDE gamma alpha",
+    "events": [
+      {"kind":"bundle.open","ts":99,"bundleProtocol":2,"bundle":{"id":"gamma","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":99,"bundle":{"id":"gamma","sha256":"v2-page","rounds":3}},
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"gamma","n":1}},
+      {"kind":"bundle.close","ts":110,"rotationId":"r-110-0001","bundleProtocol":2,"bundle":{"id":"gamma","result":"met","sha256":"v2-page"}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"rplan.start","ts":120,"rotationId":"r-120-0002","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"bundle.close","ts":120,"rotationId":"r-120-0002","bundleProtocol":2,"bundle":{"id":"alpha","result":"met","sha256":"v2-page"}},
+      {"kind":"lane.ready","ts":121,"tag":"lane/main/r-120-0002","ready":{"rid":"r-120-0002","head":"0"}},
+      {"kind":"rotation.end","ts":121,"rotationId":"r-120-0002","trigger":"self"},
+      {"kind":"lane.returned","ts":122,"id":"122-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"lane.returned","ts":123,"id":"123-r2","tag":"lane/main/r-120-0002"}
+    ]
+  },
+  {
     "name": "running round without binding",
     "rid": "r-100-aaaa",
     "action": "UNBOUND",

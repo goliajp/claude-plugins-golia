@@ -51,12 +51,15 @@ rotation_vcs_select() {
 # than sun_path (104 bytes on macOS, 108 on Linux) makes every command wait
 # 5 s for a daemon that never came up. Run such repos without the daemon.
 rotation_alt_socket_guard() {
-  local d="$1" altdir=""
+  local d altdir="" parent
+  # a relative path such as `.` never reaches / by dirname
+  d=$(cd "$1" 2>/dev/null && pwd) || return 0
   while [ -n "$d" ]; do
     if [ -d "$d/.alt" ]; then altdir="$d/.alt"; break; fi
     if [ -f "$d/.alt" ]; then altdir="$(head -n 1 "$d/.alt")/.alt"; break; fi
-    [ "$d" = / ] && break
-    d=$(dirname "$d")
+    parent=$(dirname "$d")
+    [ "$parent" != "$d" ] || break
+    d=$parent
   done
   [ -n "$altdir" ] || return 0
   local sock="$altdir/daemon.sock"

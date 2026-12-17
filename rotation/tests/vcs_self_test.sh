@@ -69,6 +69,26 @@ printf '%s\nws\n' "$DEEP" > "$D/deepws/.alt"
 expect_eq "alt: deep socket path sets ALT_NO_DAEMON" "$(nod "$DEEP")" 1
 expect_eq "alt: short socket path leaves the daemon on" "$(nod "$D/shortalt")" unset
 expect_eq "alt: workspace of a deep repo sets ALT_NO_DAEMON" "$(nod "$D/deepws")" 1
+# the guard called with `.` (lib.sh does so without ROTATION_PROJECT_DIR) from below the .alt: 10 s at most
+guard() {
+  python3 - "$KBIN/vcs.sh" "$1" <<'PY'
+import subprocess
+import sys
+
+script = '. "$1"; unset ALT_NO_DAEMON; rotation_alt_socket_guard .; printf "%s" "${ALT_NO_DAEMON:-unset}"'
+try:
+    done = subprocess.run(["bash", "-c", script, "_", sys.argv[1]], cwd=sys.argv[2], capture_output=True, text=True,
+                          timeout=10)
+    print(done.stdout)
+except subprocess.TimeoutExpired:
+    print("TIMEOUT after 10 s")
+PY
+}
+mkdir -p "$D/a/sub" "$D/deepws/sub" "$DEEP/sub"
+expect_eq "G: '.' in a subdirectory of an alt repository returns" "$(guard "$D/a/sub")" unset
+expect_eq "G: '.' in a deep alt repository's subdirectory sets ALT_NO_DAEMON" "$(guard "$DEEP/sub")" 1
+expect_eq "G: '.' in a workspace (.alt file) sets ALT_NO_DAEMON" "$(guard "$D/deepws")" 1
+expect_eq "G: '.' in a workspace's subdirectory sets ALT_NO_DAEMON" "$(guard "$D/deepws/sub")" 1
 
 # ── 2 git, and alt speaking git ─────────────────────────────────────────
 # an `alt` that is git underneath, logging its calls; a `git` first on PATH that logs every direct call

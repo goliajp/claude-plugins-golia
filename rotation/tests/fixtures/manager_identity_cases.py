@@ -131,7 +131,8 @@ def permits(f):
     assert not f.receipt(stop).exists()
     f.hook(stop)
     assert f.receipt(stop).is_file()
-    assert "single-quote literal arguments" in f.call("manager", "stop", "$HOME", rc=2, identity=f.claude).stderr
+    assert "single-quote arguments containing shell characters" in f.call(
+        "manager", "stop", "$HOME", rc=2, identity=f.claude).stderr
     f.call("manager", "stop", "$different", rc=2, identity=f.claude)
     assert f.log.read_bytes() == snapshot
 
@@ -140,7 +141,8 @@ def decisions(f):
     desired = {
         "bundle.open", "bundle.accept", "bundle.revise", "bundle.park", "bundle.close",
         "rplan.accept", "rplan.start", "rplan.revise", "plan.revise", "round.unbundled", "round.attributed",
-        "step.ruling", "lane.accepted", "manager.start", "manager.verify", "manager.spawn", "manager.resume",
+        "step.ruling", "lane.accepted", "lane.return.withdrawn", "lane.return.moved", "lane.delivered",
+        "manager.start", "manager.verify", "manager.spawn", "manager.resume",
         "manager.stop",
     }
     assert DECISIONS == desired
@@ -283,10 +285,30 @@ def concurrent_takeovers(f):
     assert (f.row()["managerSession"], f.row()["kind"]) == ("codex:" + old["CODEX_THREAD_ID"], "manager.start")
 
 
+def unproven(f):
+    f.mode("enforce")
+    last = f.row()["managerSession"].removeprefix("codex:")
+    f.call("manager", "stop", identity={"CODEX_THREAD_ID": last})
+    f.mode("observe")
+    stale = {"CLAUDE_CODE_SESSION_ID": "opened-before-the-update"}
+    out = f.call("manager", "start", identity=stale)
+    assert "MANAGER OBSERVE: no permit for this call" in out.stderr, out
+    assert f.row()["managerProofProblem"] and not f.row().get("managerProof"), f.row()
+    said = f.call("manager", "check", rc=2, identity=stale).stderr
+    assert "no proof was recorded" in said and "Open a new session" in said and "unregistered" not in said, said
+    f.mode("")
+    f.call("manager", "start", identity=stale)
+    said = f.call("manager", "check", rc=2, identity=stale).stderr
+    assert "ROTATION_BUNDLE_MODE unset" in said and "opened-before-the-update" in said, said
+    f.mode("observe")
+    said = f.call("manager", "check", rc=2, identity=stale).stderr
+    assert "while ROTATION_BUNDLE_MODE was unset" in said and "unregistered" not in said, said
+
+
 with tempfile.TemporaryDirectory(prefix="hardev-manager-", dir="/tmp") as temp:
     fixture = Fixture(Path(temp))
     for group in (permits, receipt_lifecycle, cleanup_receipts, revocation_and_errors, completion_races,
                   failed_issuance, indirect_expiry, receipt_hook_registration,
-                  decisions, takeover, compatibility, concurrent_takeovers):
+                  decisions, takeover, compatibility, concurrent_takeovers, unproven):
         group(fixture)
         print(f"manager identity: {group.__name__} passed")

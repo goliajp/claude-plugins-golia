@@ -83,6 +83,12 @@ refused = (
     "awk -f step.ruling events.jsonl",
     "rg --pre=step.ruling event",
     "rg --hostname-bin step.ruling event",
+    "hardev step r*e s1 x > /tmp/o",
+    "x=$(hardev --lane biz step r* s1)",
+    "h=hardev; $h step r*e s1 abandon --reason x",
+    "R=rule; hardev step $R s1 abandon --reason x",
+    'set -- rule s1 abandon --reason x; hardev step "$@"',
+    'read -r R; hardev step "$R" s1 abandon --reason x',
     "git diff --output=step.ruling",
     "git show --ext-diff step.ruling",
     "less -ostep.ruling events.jsonl",
@@ -118,13 +124,12 @@ allowed = (
       for verb in ("note", "add", "start", "done", "fail", "drop", "retry", "replan")),
     f'"{bin_dir}/step.sh" note s1 "rule fixed"',
     "hardev step note s1 progress",
+    "x=$(ls *); hardev step list",
+    "hardev step done s1 > out.txt; ls *",
 )
 indirect_limits = (
     "S=step; hardev $S rule s1 abandon --reason x",
-    "R=rule; hardev step $R s1 abandon --reason x",
     "echo rule s1 abandon --reason x | xargs hardev step",
-    'set -- rule s1 abandon --reason x; hardev step "$@"',
-    'read -r R; hardev step "$R" s1 abandon --reason x',
 )
 for command, denied in [(c, True) for c in refused] + [(c, False) for c in (*allowed, *indirect_limits, *former_bundle_denials)]:
     for agent in ("child", None):
@@ -136,7 +141,9 @@ for command, denied in [(c, True) for c in refused] + [(c, False) for c in (*all
                                 capture_output=True, text=True, check=True)
         if agent and denied:
             assert result.stdout, command
-            assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny", command
+            decision = json.loads(result.stdout)["hookSpecificOutput"]
+            assert decision["permissionDecision"] == "deny", command
+            assert decision["permissionDecisionReason"] == "step rulings belong to the manager session", command
         else:
             assert not result.stdout, (command, result.stdout)
 for raw in ("{", "[]", '{"tool_input":null}', '{"tool_input":{"command":1}}'):

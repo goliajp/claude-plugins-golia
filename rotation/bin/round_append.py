@@ -9,6 +9,7 @@ from pathlib import Path
 from manager_auth import legacy_record_manager
 from review_append import ancillary, current_round, observed_round
 from round_context import state_for_log
+from round_state import unavailable
 from step_lib import read_events
 
 
@@ -45,18 +46,26 @@ def checked_round(record, path, defer_initial=False):
         return refuse("the round already ended or has a bundle decision")
     decision = state.next_action(active, show_unbound=False)
     if record["kind"] == "rplan.start" and decision.startswith("DECIDE "):
-        return refuse(decision)
+        return refuse(f"{decision}: {state.explain(active, show_unbound=False)}")
     if record["kind"] == "rplan.start":
         plan = record["rplan"]
-        bundle = state.bundles.get(plan["bundle"])
-        if not bundle or (bundle.status != "open" and not bundle.returned) or bundle.version != plan["bundleVersion"]:
-            return refuse("the accepted bundle changed; run round next before retrying")
+        if problem := unavailable(state, plan["bundle"]):
+            return refuse(problem)
+        bundle = state.bundles[plan["bundle"]]
+        if bundle.version != plan["bundleVersion"]:
+            return refuse(f"{bundle.id} was revised after this plan was frozen (plan: {plan['bundleVersion'][:8]}, "
+                          f"accepted: {bundle.version[:8]}); run hardev round bind again")
         intent = f"BIND {bundle.id} r{plan['n']}"
         valid = decision == intent or (bundle.returned and decision == f"{intent} (returned {bundle.returned})")
         from bundle_append import same_lane_head
 
-        if not valid or plan["head"] != record["head"] or not same_lane_head(record):
-            return refuse("the binding plan or lane HEAD changed; run round next before retrying")
+        if not valid:
+            return refuse(f'round next says "{decision}", not {intent}: {state.explain(active, show_unbound=False)}')
+        if plan["head"] != record["head"]:
+            return refuse(f"the plan was frozen at {plan['head'][:9]} but the lane HEAD is {(record['head'] or '?')[:9]}; "
+                          "run hardev round bind again")
+        if not same_lane_head(record):
+            return refuse(f"{os.environ['AUTORUN_EVENT_REF']} moved while binding; run hardev round bind again")
     else:
         body = record["round"]
         if body["kind"] == "repair" and body.get("for") not in state.bundles:

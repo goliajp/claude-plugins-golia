@@ -28,6 +28,8 @@ GIT_FLAGS = re.compile(
 SED_PRINT = re.compile(r"(?:\d+(?:,\d+)?|/[^/\n]*/)?p")
 AWK_VALUE = r'(?:\$\d+|\d+|"[^"\\]*")'
 AWK_PRINT = re.compile(rf"(?:/[^/\n]*/\s*)?\{{\s*print(?:\s+{AWK_VALUE}(?:\s*,\s*{AWK_VALUE})*)?\s*\}}")
+COMMAND_PREFIX = re.compile(r"^(?:\$?\(|`|\{|;|&|\||[A-Za-z_][A-Za-z0-9_]*=)+")
+GLOB = set("*?[")
 
 
 def ansi_escape(match):
@@ -40,8 +42,42 @@ def ansi_escape(match):
     return ANSI_CONTROL.get(escape, escape)
 
 
+def words_of(command):
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = command.split()
+    return [word.replace("'", "").replace('"', "") for word in words]
+
+
+def written_verbs(command):
+    """the word in the verb position after each `hardev … step` or `step.sh` of the command, as written"""
+    words = words_of(command)
+    for index, word in enumerate(words):
+        name = COMMAND_PREFIX.sub("", word).rsplit("/", 1)[-1].lower()
+        if name == "step.sh" and index + 1 < len(words):
+            yield words[index + 1]
+        elif name == "hardev":
+            verbs, args, options = [], iter(words[index + 1:]), True
+            for arg in args:
+                if options and arg == "--":
+                    options = False
+                elif options and arg in ("--project", "--lane"):
+                    next(args, None)
+                elif not options or (arg != "--json" and not arg.startswith(("--project=", "--lane="))):
+                    verbs.append(arg)
+                if len(verbs) == 2:
+                    if verbs[0].rstrip(")`;") == "step":
+                        yield verbs[1]
+                    break
+
+
+def nonliteral_verb(command):
+    return any("$" in verb or "`" in verb for verb in written_verbs(command))
+
+
 def mentions_ruling(command):
-    if RULING.search(RULING_CHARS.sub("", command.lower())):
+    if RULING.search(RULING_CHARS.sub("", command.lower())) or nonliteral_verb(command):
         return True
     decoded = ANSI_QUOTED.sub(lambda match: ANSI_ESCAPE.sub(ansi_escape, match[1]), command)
     return bool(RULING.search(RULING_CHARS.sub("", decoded.lower()))) or glob_ruling(command)
@@ -148,11 +184,11 @@ def glob_ruling(command):
         normalized = (RULING_CHARS.sub("", text.lower()) for text in (command, decoded))
         if not any("hardev" in text or "step.sh" in text for text in normalized):
             return False
-        try:
-            words = shlex.split(command)
-        except ValueError:
-            words = command.split()
-        return any(fnmatchcase("rule", word.replace("'", "").replace('"', "")) for word in words)
+        words = words_of(command)
+        if any(word == "step" and GLOB & set(after) and fnmatchcase("rule", after.rstrip(")`;"))
+               for word, after in zip(words, words[1:])):
+            return True
+        return any(fnmatchcase("rule", verb.rstrip(")`;")) for verb in written_verbs(command))
 
 
 def permitted(command):

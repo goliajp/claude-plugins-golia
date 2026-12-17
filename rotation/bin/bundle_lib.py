@@ -260,9 +260,11 @@ def bind_v2(args, events):
     directory = Path(bundle_dir(bundle))
     state = RoundState(e for e in events if e["_lane"] == LANE)
     state.apply_returns(events, LANE)
-    current = state.bundles.get(bundle)
-    if not current or (current.status != "open" and not current.returned) or not current.version:
-        die(f"{bundle} is not an open accepted bundle in this lane")
+    from round_state import unavailable
+
+    if problem := unavailable(state, bundle):
+        die(problem)
+    current = state.bundles[bundle]
     number = current.next_number()
     if len(args) == 3 and args[2] != str(number):
         die(f"the next plan for {bundle} is r{number}")

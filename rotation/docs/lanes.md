@@ -88,6 +88,18 @@ bash .claude/rotation-lanes/<lane>/lane_close.sh
 5. One row at line `ROTATION_INBOX_INSERT_LINE` (default 65) of `ROTATION_INBOX_FILE` (default `.claude/autorun-inbox.md`) in the main tree: a path under the worktree is taken at the same place in the main tree, and the file is created there when missing: `| <date> | lane/<lane>/<rid> ready · <N> commit · gate <N>/<F>/<S> | .claude/rotation-lanes/<lane>/handoff.md |`. The commit count is the `commitsInSession` of the row the trigger wrote; on the lane's first round that row has none (no earlier `self` row to count from) and the count is the lane's own commits, `<merge-base>..HEAD` before step 1, first-parent, without an Agent-Origin trailer. The gate triple is the round's last `gate.end`; `?` where unknown.
 6. Event `lane.ready` in the lane's log. Last line `LANE READY <tag> head=<sha>`.
 
+#### Close without delivery
+
+Only with `ROTATION_PLAN_MODE=bundles` and `ROTATION_BUNDLE_MODE` set to
+`observe` or `enforce`. When the round is bound to one bundle whose page says
+`delivery: on-met`, and that bundle has no met close of its current version
+in this round, steps 5 and 6 change. The tag is still made (step 4), but
+the close writes no inbox row and no `lane.ready`. It records `lane.held`
+instead, prints why (run `hardev bundle check B` first if the round reached
+the goal), and its last line is `LANE HELD <tag> head=<sha> bundle=<B> r<N>`.
+This is a normal end, exit 0. A round that meets the bundle delivers as
+usual.
+
 Exit: 0 · 1 a step failed (not on the lane's branch, the tag exists, the trace check, the precheck, the hook, the trigger) · 2 usage (not run through a lane's shim) · 3 merge conflict.
 
 ### Merging it, or handing it back: `lane_merge.sh`
@@ -103,7 +115,24 @@ The merge records `lane.merge.start`, runs `git merge --no-ff -m "merge: <tag> i
 
 `--returned` is for a merged tag the merging lane's checks reject: revert the merge there (`git revert -m 1 <merge>`), then record it: event `lane.returned` and an inbox row `| <date> | <tag> returned · <reason>[ · revert <sha>] | .claude/rotation-lanes/<lane>/handoff.md |` at the same line, for the lane's next round to pick up.
 
-Exit: 0 · 1 no such tag or revert commit, or the merge failed · 2 usage · 3 merge conflict.
+A tag closed without delivery (`lane.held`) and not delivered since is
+neither merged nor returned: exit 1, no event.
+
+Exit: 0 · 1 no such tag or revert commit, the tag was never delivered, or the merge failed · 2 usage · 3 merge conflict.
+
+### Correcting a return, delivering a held tag
+
+| Command | Run in | Effect |
+|---|---|---|
+| `hardev lane withdraw TAG --basis TEXT` | the merging lane that returned TAG | Takes back its latest unsettled return of TAG: event `lane.return.withdrawn` and an inbox row. |
+| `hardev lane move-return TAG --to B --basis TEXT` | TAG's own lane | Charges the return to bundle B (protocol 2) of that lane: event `lane.return.moved`. Needs `ROTATION_BUNDLE_MODE` set. |
+| `hardev lane deliver TAG --basis TEXT` | TAG's own lane | Delivers a held tag: the inbox row, then `lane.delivered` with a `lane.ready` that names it. |
+
+Each is a manager decision. With the bundle mode unset, `withdraw` and
+`deliver` still work for the session of the lane's last `manager start` or
+`spawn`. A return recorded before 2.6.0 has no event ID and can be neither
+withdrawn nor moved. Exit: 0 written, or nothing to do · 2 usage, the
+manager check, or the mode is unset · 3 refused.
 
 ### Events
 
@@ -115,6 +144,13 @@ The three kinds join on `tag` (`lane/<lane>/<rid>`): one chain per closed lane r
 | `lane.merge.start` | `tag`; `merge.branch`, `merge.baseHead` (short sha before the merge), `merge.tagHead` (short sha the tag points at) |
 | `lane.merge.end` | `tag`; `merge.status` (`ok` / `conflict` / `fail`), `merge.commit` (the merge commit, null unless ok), `merge.branch`, `merge.baseHead` |
 | `lane.returned` | `tag`; `returned.reason`, `returned.revert` (short sha or null) |
+| `lane.held` | closing lane. `tag`; `held.rid`, `held.head`, `held.commits`, `held.gate`, `held.mergedFrom`, `held.handoff`, `held.bundle`, `held.n` |
+| `lane.delivered` | closing lane. `tag`; `delivery.held` (the `lane.held` event ID), `delivery.basis`; written with a `lane.ready` whose `ready.deliveredBy` is this event's ID |
+| `lane.return.withdrawn` | merging lane, the log that holds the return. `tag`; `withdrawal.returned` (the `lane.returned` event ID), `withdrawal.basis` |
+| `lane.return.moved` | closing lane. `tag`; `move.returned`, `move.to` (bundle), `move.basis` |
+
+A tag that has a `lane.held` counts as delivered only through a `lane.ready`
+whose `ready.deliveredBy` names a `lane.delivered` of that held tag.
 
 These fields are append-only like every other event's: never renamed or removed.
 

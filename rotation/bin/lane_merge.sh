@@ -19,7 +19,10 @@
 # lane.ready (lane_close.sh), lane.merge.start / lane.merge.end and lane.returned share `tag`: one chain per tag.
 #
 # usage: lane_merge.sh <tag> | lane_merge.sh --returned <tag> <reason> [<revert commit>]
-# exit: 0 · 1 no such tag / revert commit, or the merge failed · 2 usage · 3 merge conflict
+# A tag lane_close.sh closed without delivery (lane.held) and no lane.delivered delivered since is neither merged nor
+# returned: exit 1, no event.
+#
+# exit: 0 · 1 no such tag / revert commit, the tag was never delivered, or the merge failed · 2 usage · 3 merge conflict
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -39,6 +42,18 @@ g() { "$ROTATION_VCS_BIN" -C "$PROJECT_DIR" "$@"; }
 js() { python3 -c 'import json,sys; it=iter(sys.argv[1:]); print(json.dumps({k: (None if v == "" else v) for k, v in zip(it, it)}, ensure_ascii=False))' "$@"; }
 
 tag_head=$(g rev-parse --verify --quiet --short "refs/tags/$TAG^{commit}") || { echo "lane_merge: no tag $TAG" >&2; exit 1; }
+delivered=$(ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" ROTATION_WINDOW_LOGS="$(autorun_window_logs)" \
+  python3 "$SCRIPT_DIR/round_view.py" tag-state "$EVENTS_LOG" "$TAG" "$PROJECT_DIR") || exit 1
+if [ "${delivered%% *}" = held ]; then
+  read -r _ held_bundle held_n <<< "$delivered"
+  if [ "$MODE" = returned ]; then
+    echo "lane_merge: $TAG was never delivered, so there is nothing to return" >&2
+  else
+    echo "lane_merge: $TAG was closed without delivery ($held_bundle $held_n of a bundle that delivers when met); merge the delivering tag," >&2
+    echo "or have lane $TAG_LANE's manager run: hardev --lane $TAG_LANE lane deliver $TAG --basis '<why>'" >&2
+  fi
+  exit 1
+fi
 
 if [ "$MODE" = returned ]; then
   if [ -n "$REVERT" ]; then

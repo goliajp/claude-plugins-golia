@@ -91,6 +91,19 @@ expect_eq "R26 check: accept a reason on the header" "$(chk "$(printf '%s\n' "$z
 expect_eq "R26 check: accept a none entry with a reason" "$(chk "$(good_plan | sed 's/hits=1/hits=0/; s#- src/a.rs:1 — change: update the match#- none — the entry point is new#')")" "rc=0"
 expect_has "R26 check: reject a bare none entry" "$(chk "$(good_plan | sed 's/hits=1/hits=0/; s#- src/a.rs:1 — change: update the match#- none#')")" 'hits=0 needs a reason'
 expect_has "check: an empty field" "$(chk "$(good_plan | sed 's/^- deps: none/- deps:/')")" "FAIL s1 field deps is empty"
+good_plan | sed 's/^- class: general/- class: mech/; s#^- change: `src/a.rs`#- change: `/etc/hosts` (new)#' > "$TMP/abs.md"
+out=$(run python3 - "$BIN/plan_check.py" "$TMP/abs.md" <<'PY'
+import subprocess
+import sys
+
+try:
+    done = subprocess.run([sys.executable, sys.argv[1], sys.argv[2]], capture_output=True, text=True, timeout=10)
+    print(done.stdout + done.stderr)
+except subprocess.TimeoutExpired:
+    print("TIMEOUT after 10 s")
+PY
+)
+expect_has "F: an absolute change path is refused within 10 s" "$out" "FAIL s1 change: /etc/hosts is an absolute path; write it relative to the repository root"
 expect_has "check: a path missing at the base" "$(chk "$(good_plan | sed 's#^- change: `src/a.rs`#- change: `src/b.rs`#')")" "FAIL s1 change: src/b.rs does not exist"
 expect_eq "check: a new file marked (new) is fine" "$(chk "$(good_plan | sed 's#^- change: `src/a.rs`#- change: `src/b.rs` (new)#')")" "rc=0"
 expect_has "check: file:line past the end" "$(chk "$(good_plan | sed 's#src/a.rs:3#src/a.rs:9#')")" "how: src/a.rs:9 does not resolve"
@@ -308,6 +321,15 @@ for who in main biz; do
   expect_has "state plan from $who: the bundle biz opened in lane biz" "$out" "| b9 | biz |"
   expect_has "state plan from $who: the bundle biz accepted with no bundle.open in lane biz" "$out" "| b8 | biz | accepted |"
 done
+
+# ── a park does not convert a legacy bundle: it shows as parked, not as a returned v2 bundle ──
+now=$(date +%s)
+printf '%s\n' \
+  "{\"at\":\"x\",\"ts\":$now,\"id\":\"$now-0000b7b7\",\"kind\":\"bundle.accept\",\"lane\":\"biz\",\"bundle\":{\"id\":\"b7\",\"sha256\":\"$SHA\",\"rounds\":2}}" \
+  "{\"at\":\"x\",\"ts\":$now,\"id\":\"$now-0000b7b8\",\"kind\":\"bundle.park\",\"lane\":\"biz\",\"bundleProtocol\":2,\"bundle\":{\"id\":\"b7\",\"basis\":\"later\"}}" \
+  >> "$REPO/.claude/rotation-state/lanes/biz/events.jsonl"
+view=$(lrun bash "$BIN/state.sh" bundle b7 --json 2>&1)
+expect_eq "B: a parked legacy bundle shows parked" "$(printf '%s' "$view" | python3 -c 'import json,sys; v=json.load(sys.stdin); print(v["state"], v["returnedTag"], v["roundsPlanned"])')" "parked None 2"
 
 echo "bundles_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

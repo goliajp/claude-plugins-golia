@@ -47,6 +47,9 @@ For every command marked `conf` below, in this order:
 | `lane close` | (with `--lane`) | `lane_close.sh` | — | conf | 0 · 1 a step failed · 2 usage · 3 merge conflict |
 | `lane merge` | `TAG` \| `--returned TAG REASON [REVERT]` | `lane_merge.sh` | — | conf | 0 · 1 · 2 usage · 3 merge conflict |
 | `lane return` | `TAG REASON [REVERT]` | `lane_merge.sh --returned` | — | conf | as `lane merge` |
+| `lane withdraw` | `TAG --basis TEXT` (in the merging lane) | `lane_return.sh withdraw` | — | conf | 0 · 2 usage or the manager check · 3 refused |
+| `lane move-return` | `TAG --to BUNDLE --basis TEXT` (in TAG's lane) | `lane_return.sh move` | — | conf | 0 · 2 usage, the manager check, or `ROTATION_BUNDLE_MODE` unset · 3 refused |
+| `lane deliver` | `TAG --basis TEXT` (in TAG's lane) | `lane_return.sh deliver` | — | conf | 0 · 2 usage or the manager check · 3 refused |
 | `window open` · `extend` | `NAME --until ISO\|+SECONDS\|EPOCH [--host H] [--reason R]` | `window.sh open` / `extend` | — | conf | 0 · 1 (extend) no such window open · 2 usage |
 | `window close` | `NAME [--reason R]` | `window.sh close` | — | conf | 0 · 1 no such window open · 2 usage |
 | `window status` | `[NAME]` | `window.sh status` | yes | conf | 0 a window open · 1 closed · 2 usage |
@@ -55,6 +58,8 @@ For every command marked `conf` below, in this order:
 | `claim list` | `[GLOB]` | `claim.sh list` | yes | conf | 0 · 2 usage |
 | `event add` | `KIND [key=value]...` | `event.sh` | — | conf | 0 · 2 usage or a required key missing |
 | `agent start` / `agent end` | `NAME ROLE MODEL [TASK] [REPORT]` | `agent_log.sh start` / `end` | — | conf | 0 · 2 usage |
+| `agent brief` | `TYPE` | `agent_brief.sh` | — | conf | 0 · 2 usage, family unknown (set `ROTATION_AGENT_FAMILY`) or a table error |
+| `agent codex-model` | `best\|main\|lean\|TYPE` (fable = best, opus = main) | `codex_model.sh` | — | cwd | 0 · 2 usage, no codex row for the tier, or a table error |
 | `agent launch` | `TYPE --task-file FILE [--step ID --try N] [--bundle B] [--family claude\|codex] [--worktree DIR]` | `agent_helper.sh launch` | — | conf | 0 · 1 not started · 2 usage, configuration or tables · 3 refused · 4 no account in either family · 6 marspot did not answer, run the printed wait |
 | `agent wait` | `DISPATCH_ID [--interval SECONDS]` | `agent_helper.sh wait` | — | conf | 0 · 1 no result file · 2 usage · 3 stopped at a prompt · 4 abandoned · 5 round closed · 6 wait again ([roles.md](roles.md#best-tier-roles-as-helpers)) |
 | `agent type` | `TYPE` \| `--list` | `agent_type.sh` | — | conf | 0 · 2 usage or unknown type |
@@ -70,7 +75,7 @@ For every command marked `conf` below, in this order:
 | `trigger self` | | `trigger.sh self` | — | conf | as above |
 | `trigger gate` | | `trig_gate.sh` | — | conf | 0 · 1 FAIL · 2 configuration |
 | `trigger check` | `[RID]` | `check.sh` | — | conf | 0 · 1 · 2 |
-| `reap` | | `kill_stray_shells.sh` | — | conf | 0 · 1 no Claude Code ancestor found |
+| `reap` | | `kill_stray_shells.sh` | — | conf | 0 (`REUSED` and `REFUSED` lines name registrations left alone) · 1 no Claude Code ancestor found · 3 the check could not run (`REAP CHECK FAILED`), nothing ended |
 | `watch` | `[--all] [--interval S] [--stale S] [--wake S] [--dirty S] [--once]` | `watchdog.sh` | — | conf | 10–17 the reason · 0 only with `--once` · 1 · 2 usage |
 | `recover` | `[--all] [--no-probe]` | `recover.sh` | yes | conf | 0 · 2 usage |
 | `log` | `[--tail N]` | `log.sh` | yes | conf | 0 · 2 usage |

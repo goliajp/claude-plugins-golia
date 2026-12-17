@@ -75,9 +75,10 @@ def crate_of(repo, base, path):
         for marker in ('Cargo.toml', 'package.json'):
             if at_base(repo, base, os.path.join(d, marker) if d else marker) is not None:
                 return d or '.'
-        if not d:
+        parent = os.path.dirname(d)
+        if not d or parent == d:
             return '.'
-        d = os.path.dirname(d)
+        d = parent
 
 
 def change_files(change):
@@ -131,6 +132,10 @@ def check_step(sid, f, repo, base, bundle_v2=False):
     files = change_files(f.get('change', ''))
     if f.get('change') and not files:
         out.append(f'FAIL {sid} change names no file (write each path in backquotes)')
+    for path, _ in files:
+        if path.startswith('/'):
+            out.append(f'FAIL {sid} change: {path} is an absolute path; write it relative to the repository root')
+    files = [(path, new) for path, new in files if not path.startswith('/')]
     for path, new in files:
         if not new and at_base(repo, base, path) is None:
             out.append(f'FAIL {sid} change: {path} does not exist at {base[:12]} (mark a file the step creates with (new))')

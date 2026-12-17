@@ -31,7 +31,7 @@ if "$BIN/hardev" bundle open another > refusal.log 2>&1; then
   echo 'FAIL a second active bundle was accepted' >&2
   exit 1
 fi
-grep -Fq 'close or park fix-tools first' refusal.log
+grep -Fq 'bundle: fix-tools is open: park it (hardev bundle park fix-tools --basis …) or close it first' refusal.log
 [ "$("$BIN/hardev" round next)" = 'BIND fix-tools r1' ]
 python3 - <<'PYTHON'
 import hashlib
@@ -255,6 +255,11 @@ grep -E '"kind":"bundle.reading".*"exit":1' .claude/rotation-state/events.jsonl
 AUTORUN_EVENT_HEAD_MODE=full "$BIN/hardev" event add rotation.end trigger=self next=r-300-aaaa >/dev/null
 printf 'r-300-aaaa\n' > .claude/rotation-state/rotation.current
 [ "$("$BIN/hardev" round next)" = 'DECIDE another' ]
+cp .claude/bundles/main/another/r1.plan.md .claude/bundles/main/another/r2.plan.md
+rc=0
+"$BIN/hardev" round bind another > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || { echo "rc=$rc"; cat refusal.log; exit 1; }
+grep -Fq 'round: DECIDE another: another has used 1 of 1 rounds: hardev bundle revise another --rounds N --basis …, or hardev bundle close another' refusal.log
 "$BIN/hardev" round bind --none repair --for another 'Repair the predicate' >/dev/null
 [ "$("$BIN/hardev" round next)" = 'UNBUNDLED repair' ]
 git commit -q --allow-empty -m 'Advance the integration head'
@@ -271,3 +276,147 @@ grep -q '^BUNDLE OBSERVE: the round changed' stale-marker.log
 [ "$(cat .claude/rotation-state/rotation.current)" = r-400-bbbb ]
 grep -E '"kind":"agent.start".*"id":"stale-marker-executor"' .claude/rotation-state/events.jsonl
 echo 'bundle_open_self_test: observe admits registration before the round marker advances'
+
+# A returned bundle may be parked, and a parked one with a return no longer blocks another bundle's revise.
+: > .claude/rotation-state/rotation.current
+printf 'ROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
+python3 - <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+
+page = b"goal: Hold a return\nkind: goal\npredicate: echo fixed\nexpect: fixed\nbaseline: broken\nrounds: 2\n"
+version = hashlib.sha256(page).hexdigest()
+for name in ("held", "later"):
+    folder = Path(".claude/bundles/main") / name
+    folder.mkdir(parents=True)
+    (folder / "bundle.md").write_bytes(page)
+rows = []
+for name in ("held", "later"):
+    rows += [dict(kind="bundle.open", ts=500, bundleProtocol=2, bundle=dict(id=name, sha256=version, expect="fixed")),
+             dict(kind="bundle.accept", ts=500, bundle=dict(id=name, rounds=2, sha256=version))]
+rows += [dict(kind="rplan.start", ts=510, rotationId="r-510-aaaa", rplan=dict(bundle="later", n=1)),
+         dict(kind="bundle.close", ts=511, rotationId="r-510-aaaa", bundleProtocol=2, bundle=dict(id="later", result="met", sha256=version)),
+         dict(kind="rotation.end", ts=512, rotationId="r-510-aaaa", trigger="self"),
+         dict(kind="rplan.start", ts=520, rotationId="r-520-bbbb", rplan=dict(bundle="held", n=1)),
+         dict(kind="bundle.close", ts=521, rotationId="r-520-bbbb", bundleProtocol=2, bundle=dict(id="held", result="met", sha256=version)),
+         dict(kind="lane.ready", ts=522, tag="lane/main/r-520-bbbb", ready=dict(rid="r-520-bbbb", head="0")),
+         dict(kind="rotation.end", ts=522, rotationId="r-520-bbbb", trigger="self"),
+         dict(kind="lane.returned", ts=523, tag="lane/main/r-520-bbbb")]
+Path(".claude/rotation-state/events.jsonl").write_text(
+    "".join(json.dumps(dict(id=f"{row['ts']}-{i:08x}", **row)) + "\n" for i, row in enumerate(rows)))
+PYTHON
+printf 'r-600-cccc\n' > .claude/rotation-state/rotation.current
+"$BIN/hardev" manager start >/dev/null 2>&1
+[ "$("$BIN/hardev" round next)" = 'BIND held r2 (returned lane/main/r-520-bbbb)' ]
+rc=0
+"$BIN/hardev" bundle revise later --basis 'reopen while held waits' > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || { cat refusal.log; exit 1; }
+grep -Fq 'bundle: held has an unsettled return lane/main/r-520-bbbb: bind its replacement round, move the return (hardev lane move-return lane/main/r-520-bbbb --to later --basis …), have the merging lane withdraw it (hardev lane withdraw lane/main/r-520-bbbb --basis …), or park held' refusal.log
+rc=0
+"$BIN/hardev" bundle park later --basis 'nothing to park' > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || { cat refusal.log; exit 1; }
+grep -Fq 'bundle: later is met and has no unsettled return; there is nothing to park' refusal.log
+rc=0
+"$BIN/hardev" round bind later > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || { cat refusal.log; exit 1; }
+grep -Fq 'later is met; hardev bundle revise later --basis … reopens it' refusal.log
+rc=0
+"$BIN/hardev" round bind ghost > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || { cat refusal.log; exit 1; }
+grep -Fq 'no bundle ghost in this lane' refusal.log
+"$BIN/hardev" bundle park held --basis 'the manager defers this return' > park.log 2>&1 || { cat park.log; exit 1; }
+"$BIN/hardev" round next > next.log 2> note.log
+grep -Fq 'note: held is parked with an unsettled return lane/main/r-520-bbbb' note.log
+"$BIN/hardev" bundle revise later --basis 'reopen while held waits' > revise.log 2>&1 || { cat revise.log; exit 1; }
+[ "$("$BIN/hardev" round next 2>/dev/null)" = 'BIND later r2' ]
+"$BIN/hardev" state bundle held --json > state-held.log
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+view = json.loads(Path("state-held.log").read_text())
+assert view["state"] == "parked" and view["deferredReturn"] == "lane/main/r-520-bbbb" and view["returnedTag"] == "", view
+PYTHON
+echo 'bundle_open_self_test: a parked bundle holds its return without blocking'
+python3 - "$BIN" <<'PYTHON'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from bundle_page import PageError, page_fields
+
+page = b"goal: g\npredicate: p\nexpect: e\nbaseline: b\nrounds: 2\n"
+assert "delivery" not in page_fields(page)
+assert page_fields(page + b"delivery: on-met\n")["delivery"] == "on-met"
+try:
+    page_fields(page + b"delivery: weekly\n")
+    raise AssertionError("a delivery value other than on-met or each-round was accepted")
+except PageError as problem:
+    assert str(problem) == "bundle delivery must be on-met or each-round", problem
+PYTHON
+echo 'bundle_open_self_test: the delivery field takes on-met or each-round'
+python3 - "$BIN" <<'PYTHON'
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+os.environ.pop("ROTATION_WINDOW_LOGS", None)
+from bundle_append import checked_bundle
+from round_append import checked_round
+from round_state import RoundState
+
+work = Path(tempfile.mkdtemp())
+head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+(work / "intent").write_text("r-900-aaaa\n")
+os.environ.update(AUTORUN_EVENT_INTENT=str(work / "intent"), AUTORUN_EVENT_ROTATIONS=str(work / "none"),
+                  AUTORUN_EVENT_INITIAL=str(work / "initial"), AUTORUN_EVENT_VCS="git",
+                  AUTORUN_EVENT_PROJECT=os.getcwd(), AUTORUN_EVENT_REF="HEAD")
+log = work / "events.jsonl"
+rows = [dict(kind="bundle.open", bundleProtocol=2, bundle=dict(id="b", sha256="v" * 64)),
+        dict(kind="bundle.accept", bundle=dict(id="b", sha256="v" * 64, rounds=2))]
+log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+def refusal(check, record):
+    stream = io.StringIO()
+    with contextlib.redirect_stderr(stream):
+        out, rc = check(record, str(log))
+    assert out == [] and rc, (record, out, rc)
+    return stream.getvalue()
+
+
+def bind(n=1, version="v" * 64, plan_head=head, record_head=head, bundle="b"):
+    return dict(kind="rplan.start", rotationId="r-900-aaaa", head=record_head, managerStart="x",
+                rplan=dict(bundle=bundle, n=n, bundleVersion=version, head=plan_head))
+
+
+texts = [
+    (bind(bundle="ghost"), "round: no bundle ghost in this lane"),
+    (bind(version="w" * 64), "round: b was revised after this plan was frozen (plan: wwwwwwww, accepted: vvvvvvvv); run hardev round bind again"),
+    (bind(n=2), 'round: round next says "BIND b r1", not BIND b r2: b is the lane\'s open bundle'),
+    (bind(plan_head="0" * 40, record_head="0" * 40), "round: HEAD moved while binding; run hardev round bind again"),
+    (bind(plan_head="1" * 40), f"round: the plan was frozen at 111111111 but the lane HEAD is {head[:9]}; run hardev round bind again"),
+]
+for record, text in texts:
+    said = refusal(checked_round, record)
+    assert text in said, (text, said)
+with log.open("a") as out:
+    out.write(json.dumps(dict(kind="rplan.start", rotationId="r-900-aaaa", rplan=dict(bundle="b", n=1))) + "\n")
+said = refusal(checked_bundle, dict(kind="bundle.park", rotationId="r-900-aaaa", managerStart="x", bundleProtocol=2,
+                                    bundle=dict(id="b", basis="x")))
+assert "bundle: b is bound to the active round r-900-aaaa; park it after the round closes" in said, said
+both_open = RoundState([dict(kind="bundle.accept", bundle=dict(id=name, sha256="v", rounds=1)) for name in ("a", "b")])
+assert both_open.explain("") == "a and b are both open; park or close one", both_open.explain("")
+returned = RoundState([dict(kind="bundle.accept", bundle=dict(id=name, sha256="v", rounds=1)) for name in ("a", "b")])
+returned.bundles["a"].protocol = returned.bundles["b"].protocol = 2
+returned.bundles["a"].returned, returned.bundles["b"].returned = "T1", "T2"
+assert returned.explain("") == ("a (returned T1) and b (returned T2) both wait for a replacement round; park all but one "
+                                "(hardev bundle park …), or move or withdraw a return"), returned.explain("")
+PYTHON
+echo 'bundle_open_self_test: each refusal names its real reason'
