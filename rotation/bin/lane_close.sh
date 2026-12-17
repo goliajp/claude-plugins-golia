@@ -207,7 +207,12 @@ print(json.dumps({"rid": sys.argv[2], "head": sys.argv[3], "commits": n["commits
                   "mergedFrom": sys.argv[4], "handoff": sys.argv[5], "bundle": sys.argv[6], "n": int(sys.argv[7][1:])},
                  ensure_ascii=False))' \
     "$nums" "$rid" "$head" "$base" "${HANDOFF_FILE#"$PROJECT_DIR"/}" "$held_bundle" "$held_n")
-  autorun_record_event lane.held "tag=$tag" "held=raw:$held"
+  # a tag with neither lane.held nor lane.ready reads as delivered: take the tag back when the event is not written
+  autorun_record_event lane.held "tag=$tag" "held=raw:$held" || {
+    g tag -d "$tag" >/dev/null 2>&1
+    echo "lane_close: could not record lane.held for $tag; the tag is removed and nothing was delivered" >&2
+    exit 1
+  }
   echo "lane_close: $held_bundle delivers when met and has no met reading in this round (run hardev bundle check $held_bundle if this round reached the goal); closed without delivery"
   echo "LANE HELD $tag head=$head bundle=$held_bundle $held_n"
   exit 0
