@@ -246,6 +246,13 @@ accept_case unread tools tools merge
 need 'lane biz is in enforce and has no reading of tools at the ready head'
 accept_case enforced tools tools merge good-reading
 [ "$rc" -eq 0 ] || { cat receipt.log; exit 1; }
+# a source lane whose configuration cannot be read is refused, not taken as a lane without a mode
+cp .claude/rotation-lanes/biz/rotation.conf biz.conf.kept
+printf 'not a setting\n' >> .claude/rotation-lanes/biz/rotation.conf
+accept_case unreadable tools tools merge
+[ "$rc" -eq 2 ] && [ "$(receipts)" -eq 0 ] || { cat receipt.log; echo 'FAIL an unreadable source lane mode was not refused' >&2; exit 1; }
+need 'lane accept: cannot read the bundle mode of lane biz'
+mv biz.conf.kept .claude/rotation-lanes/biz/rotation.conf
 printf 'ROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation-lanes/biz/rotation.conf
 echo 'lane_accept_self_test: the met head may be an ancestor of the ready head'
 
