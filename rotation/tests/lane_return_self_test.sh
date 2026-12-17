@@ -263,7 +263,7 @@ put(state / "events.jsonl", [
 folder = Path(".claude/bundles/biz/captured")
 folder.mkdir(parents=True)
 (folder / "bundle.md").write_text("# Captured stack\ngoal: Own the captured stack\npredicate: echo pending\n"
-                                  "expect: owned\nbaseline: shared\nrounds: 5\n")
+                                  "expect: owned\nbaseline: shared\nrounds: 5\ndelivery: on-met\n")
 (folder / "r3.plan.md").write_text("# Round 3\n- goal: Own the captured stack\n- expect: Fewer shared frames\n"
                                    "- budget: 1 round\n## step tools\n- intent: Update one fixture\n- claim: test/\n"
                                    "- accept: `make test`\n- expect: 2\n- baseline: 1\n")
@@ -280,6 +280,10 @@ expect_rc 0 as merger "$BIN/hardev" lane withdraw lane/biz/r-260-1d6d --basis 'a
 expect_rc 0 as manager "$BIN/hardev" --lane biz lane move-return lane/biz/r-210-44e4 --to captured --basis 'the defect belongs to captured'
 [ "$(next)" = 'BIND captured r3 (returned lane/biz/r-210-44e4)' ] || fail "torajs step 7: $(next)"
 expect_rc 0 as manager "$BIN/hardev" --lane biz round bind captured --n 3
+# step 9: the page's delivery line, through the revise, holds r3 at its close until captured is met
+held=$(ROTATION_LANE_LABEL=biz ROTATION_WINDOW_LOGS="$PWD/$biz_log:$PWD/$main_log" \
+  python3 "$BIN/round_view.py" delivery "$biz_log" r-300-aaaa "$PWD")
+[ "$held" = 'hold captured r3' ] || fail "torajs step 9: lane_close would deliver r3 ($held)"
 "$BIN/hardev" --lane biz state bundle fnctor --json > state.log
 python3 - <<'PYTHON'
 import json

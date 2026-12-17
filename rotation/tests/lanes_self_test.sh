@@ -589,6 +589,22 @@ expect_not "held not written: no LANE HELD" "$out" "LANE HELD"
 expect_has "held not written: says so" "$out" "^lane_close: could not record lane.held for lane/r/r-1999999999-0015"
 expect_eq "held not written: the tag is taken back, no lane.held, no lane.ready" \
   "$(gr tag -l lane/r/r-1999999999-0015):$(grep -c '"kind":"lane.held"' "$REV"):$(grep -c '"tag":"lane/r/r-1999999999-0015"' "$REV")" ":$held_before:0"
+# the page's delivery line reaches the close through hardev bundle revise, not only through a written event:
+# from an each-round version, a revise of the page with the line holds the next close
+ronce '{"kind":"bundle.revise","bundleProtocol":2,"bundle":{"id":"goal","sha256":"v-each-2","expect":"done","rounds":9,"basis":"b","text":"t"}}'
+mkdir -p "$R/.claude/bundles/r/goal"
+printf 'goal: Reach the goal\npredicate: echo pending\nexpect: done\nbaseline: open\nrounds: 9\ndelivery: on-met\n' \
+  > "$R/.claude/bundles/r/goal/bundle.md"
+# (the stubbed kernel has no hardev; bundle.sh is what `hardev --lane r bundle revise` runs)
+out=$(cd "$R" && env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_AGENT_ID -u ROTATION_AGENT_FAMILY ROTATION_LANE=r CODEX_THREAD_ID=rmgr \
+  bash "$KP/bin/bundle.sh" revise goal --basis 'deliver when met' 2>&1); rc=$?
+expect_eq "page revise: exit 0" "$rc" 0
+expect_eq "page revise: bundle.revise carries delivery on-met" \
+  "$(grep '"kind":"bundle.revise"' "$REV" | tail -1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["bundle"].get("delivery"))')" on-met
+ronce '{"kind":"rplan.start","rotationId":"r-1999999999-0016","rplan":{"bundle":"goal","n":6}}'
+echo 6 > "$RW/r6.txt"; grw add -A; grw commit -q -m "feat: lane r six"
+out=$(rclose r-1999999999-0017); rc=$?
+expect_has "page revise: the next close is LANE HELD" "$rc:$(printf '%s\n' "$out" | tail -1)" "^0:LANE HELD lane/r/r-1999999999-0016 "
 
 # ── --all: each lane from the caller's environment, not the previous lane's ──
 # project.sh in the template's style (`${ROTATION_STAMP_DIR:-…}`) keeps an inherited value, so a lane run after
