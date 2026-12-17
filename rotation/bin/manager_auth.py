@@ -99,6 +99,26 @@ def legacy_record_manager(record, events):
     return None
 
 
+def unproven(events, session, takeover_command):
+    """why SESSION, registered by the lane's last manager start, still has no proof; None when it is not that"""
+    start = None
+    for row in events:
+        if row.get("kind") == "manager.start":
+            start = row
+        elif row.get("kind") == "manager.stop":
+            start = None
+    if not start or start.get("managerSession") != session or start.get("managerProof"):
+        return None
+    at = start.get("at") or start.get("ts")
+    if start.get("managerProofProblem"):
+        return (f"this session registered at {at}, but no proof was recorded ({start['managerProofProblem']}). "
+                "A Claude manager's proof comes from the rotation plugin's PreToolUse permit hook, which this session "
+                "does not have: it was opened before the plugin update or without the plugin. Open a new session and "
+                f"run {takeover_command}")
+    return (f"this session registered at {at} while ROTATION_BUNDLE_MODE was unset, when no proof is recorded. "
+            f"Set the mode to observe or enforce, then run {takeover_command.split(' --takeover')[0]} again")
+
+
 def authorization(record, events):
     kind = record["kind"]
     lane = environ.get("ROTATION_LANE")
@@ -135,14 +155,17 @@ def authorization(record, events):
                 manager["warning"] = "Codex rollout missing or unrecognized; thread kind is unknown"
         if active and active != session:
             manager.update(replaces=current.get("id"), reason=takeover)
+    elif not active and (reason := unproven(events, session, takeover_command)):
+        return reason, None
     elif not active or active != session:
         since = f" since {current.get('at') or current.get('ts')}" if active else ""
         action = takeover_command if active else start
         return (f"requires the current manager session ({active or 'unregistered'}{since}); use {action}", None)
     proof = {"kind": "codex-thread"} if codex else claim(session, environ.get("HARDEV_MANAGER_DIGEST"))
     if not proof:
-        return ("no permit for this call; run a single hardev command from the manager session "
-                "with the current plugin loaded and single-quote literal arguments containing shell characters", None)
+        return ("no permit for this call. Either this session has no rotation permit hook (opened before the plugin "
+                "update, or the plugin is not loaded: open a new session), or the command was not one literal hardev "
+                "call (single-quote arguments containing shell characters)", None)
     record.update(managerSession=session, managerStart=record.get("id") if kind == "manager.start" else current.get("id"))
     if kind == "lane.accepted":
         record["acceptance"]["managerSession"] = session
@@ -165,6 +188,16 @@ def finish(record, proof):
 
 
 def check(path):
+    if environ.get("ROTATION_BUNDLE_MODE") not in ("observe", "enforce"):
+        lane = environ.get("ROTATION_LANE") or environ.get("ROTATION_LANE_NAME") or "main"
+        try:
+            legacy = manager_session(read_events(path)) or "none"
+        except FileNotFoundError:
+            legacy = "none"
+        print(f"manager: lane {lane} has ROTATION_BUNDLE_MODE unset: manager proof is recorded and checked only in "
+              f"observe or enforce (legacy commands accept the session of the last manager start: {legacy})",
+              file=sys.stderr)
+        return 2
     try:
         with open(path, encoding="utf-8") as log:
             fcntl.flock(log, fcntl.LOCK_EX)
