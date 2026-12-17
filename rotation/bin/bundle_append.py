@@ -72,7 +72,8 @@ def checked_bundle(record, path):
             return refuse(f"close or park {', '.join(other)} first")
         return [record], 0
     if verb == "bundle.park":
-        if current.status != "open" or (current.id in state.bound.get(active, {}) and active not in state.ends):
+        if (current.status != "open" and not current.returned) or (
+                current.id in state.bound.get(active, {}) and active not in state.ends):
             return refuse("only an open bundle between rounds can be parked")
         return [record], 0
     if verb == "bundle.close" and body.get("migrationBasis"):

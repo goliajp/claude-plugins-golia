@@ -1,5 +1,40 @@
 [
   {
+    "name": "a parked bundle's return is deferred and does not block the open bundle",
+    "rid": "r-300-ffff",
+    "action": "BIND beta r1",
+    "stderr": "note: alpha is parked with an unsettled return lane/main/r-110-0001",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"lane.returned","ts":112,"id":"112-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"bundle.park","ts":113,"bundleProtocol":2,"bundle":{"id":"alpha","basis":"defer"}},
+      {"kind":"bundle.open","ts":114,"bundleProtocol":2,"bundle":{"id":"beta","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":114,"bundle":{"id":"beta","sha256":"v2-page","rounds":3}}
+    ]
+  },
+  {
+    "name": "a revise that reopens the parked bundle brings its return back",
+    "rid": "r-300-ffff",
+    "action": "BIND alpha r2 (returned lane/main/r-110-0001)",
+    "events": [
+      {"kind":"bundle.open","ts":100,"bundleProtocol":2,"bundle":{"id":"alpha","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":100,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3}},
+      {"kind":"rplan.start","ts":110,"rotationId":"r-110-0001","rplan":{"bundle":"alpha","n":1}},
+      {"kind":"lane.ready","ts":111,"tag":"lane/main/r-110-0001","ready":{"rid":"r-110-0001","head":"0"}},
+      {"kind":"rotation.end","ts":111,"rotationId":"r-110-0001","trigger":"self"},
+      {"kind":"lane.returned","ts":112,"id":"112-r1","tag":"lane/main/r-110-0001"},
+      {"kind":"bundle.park","ts":113,"bundleProtocol":2,"bundle":{"id":"alpha","basis":"defer"}},
+      {"kind":"bundle.open","ts":114,"bundleProtocol":2,"bundle":{"id":"beta","lane":"main","text":"goal","sha256":"v2-page"}},
+      {"kind":"bundle.accept","ts":114,"bundle":{"id":"beta","sha256":"v2-page","rounds":3}},
+      {"kind":"bundle.close","ts":115,"bundleProtocol":2,"bundle":{"id":"beta","result":"unmet","next":"drop","sha256":"v2-page"}},
+      {"kind":"bundle.revise","ts":116,"bundleProtocol":2,"bundle":{"id":"alpha","sha256":"v2-page","rounds":3,"basis":"resume","text":"goal"}}
+    ]
+  },
+  {
     "name": "a v2 park does not convert a legacy bundle, so a return of its tag binds nothing",
     "rid": "r-300-ffff",
     "action": "BIND beta r2",

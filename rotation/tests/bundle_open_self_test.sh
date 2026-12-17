@@ -271,3 +271,53 @@ grep -q '^BUNDLE OBSERVE: the round changed' stale-marker.log
 [ "$(cat .claude/rotation-state/rotation.current)" = r-400-bbbb ]
 grep -E '"kind":"agent.start".*"id":"stale-marker-executor"' .claude/rotation-state/events.jsonl
 echo 'bundle_open_self_test: observe admits registration before the round marker advances'
+
+# A returned bundle may be parked, and a parked one with a return no longer blocks another bundle's revise.
+: > .claude/rotation-state/rotation.current
+printf 'ROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
+python3 - <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+
+page = b"goal: Hold a return\nkind: goal\npredicate: echo fixed\nexpect: fixed\nbaseline: broken\nrounds: 2\n"
+version = hashlib.sha256(page).hexdigest()
+for name in ("held", "later"):
+    folder = Path(".claude/bundles/main") / name
+    folder.mkdir(parents=True)
+    (folder / "bundle.md").write_bytes(page)
+rows = []
+for name in ("held", "later"):
+    rows += [dict(kind="bundle.open", ts=500, bundleProtocol=2, bundle=dict(id=name, sha256=version, expect="fixed")),
+             dict(kind="bundle.accept", ts=500, bundle=dict(id=name, rounds=2, sha256=version))]
+rows += [dict(kind="rplan.start", ts=510, rotationId="r-510-aaaa", rplan=dict(bundle="later", n=1)),
+         dict(kind="bundle.close", ts=511, rotationId="r-510-aaaa", bundleProtocol=2, bundle=dict(id="later", result="met", sha256=version)),
+         dict(kind="rotation.end", ts=512, rotationId="r-510-aaaa", trigger="self"),
+         dict(kind="rplan.start", ts=520, rotationId="r-520-bbbb", rplan=dict(bundle="held", n=1)),
+         dict(kind="bundle.close", ts=521, rotationId="r-520-bbbb", bundleProtocol=2, bundle=dict(id="held", result="met", sha256=version)),
+         dict(kind="lane.ready", ts=522, tag="lane/main/r-520-bbbb", ready=dict(rid="r-520-bbbb", head="0")),
+         dict(kind="rotation.end", ts=522, rotationId="r-520-bbbb", trigger="self"),
+         dict(kind="lane.returned", ts=523, tag="lane/main/r-520-bbbb")]
+Path(".claude/rotation-state/events.jsonl").write_text(
+    "".join(json.dumps(dict(id=f"{row['ts']}-{i:08x}", **row)) + "\n" for i, row in enumerate(rows)))
+PYTHON
+printf 'r-600-cccc\n' > .claude/rotation-state/rotation.current
+"$BIN/hardev" manager start >/dev/null 2>&1
+[ "$("$BIN/hardev" round next)" = 'BIND held r2 (returned lane/main/r-520-bbbb)' ]
+rc=0
+"$BIN/hardev" bundle revise later --basis 'reopen while held waits' > refusal.log 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || { cat refusal.log; exit 1; }
+"$BIN/hardev" bundle park held --basis 'the manager defers this return' > park.log 2>&1 || { cat park.log; exit 1; }
+"$BIN/hardev" round next > next.log 2> note.log
+grep -Fq 'note: held is parked with an unsettled return lane/main/r-520-bbbb' note.log
+"$BIN/hardev" bundle revise later --basis 'reopen while held waits' > revise.log 2>&1 || { cat revise.log; exit 1; }
+[ "$("$BIN/hardev" round next 2>/dev/null)" = 'BIND later r2' ]
+"$BIN/hardev" state bundle held --json > state-held.log
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+view = json.loads(Path("state-held.log").read_text())
+assert view["state"] == "parked" and view["deferredReturn"] == "lane/main/r-520-bbbb" and view["returnedTag"] == "", view
+PYTHON
+echo 'bundle_open_self_test: a parked bundle holds its return without blocking'

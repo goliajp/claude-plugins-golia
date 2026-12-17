@@ -26,6 +26,9 @@ def main(argv):
     if verb == "next":
         enabled = os.environ.get("ROTATION_PLAN_MODE") == "bundles" and os.environ.get("ROTATION_BUNDLE_MODE") in ("observe", "enforce")
         print(state.next_action(rid, show_unbound=enabled))
+        for bundle in state.bundles.values():
+            if bundle.deferred_return:
+                print(f"note: {bundle.id} is parked with an unsettled return {bundle.deferred_return}", file=sys.stderr)
         return 0
     if rid and rid not in state.ends:
         bound = state.bound.get(rid)

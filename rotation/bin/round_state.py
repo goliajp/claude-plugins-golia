@@ -25,6 +25,7 @@ class Bundle:
     protocol: int = 1
     returned: str = ""
     returns: list = field(default_factory=list)
+    deferred_return: str = ""
     budget_start: int = 0
     bindings: dict = field(default_factory=dict)
 
@@ -95,6 +96,10 @@ class RoundState:
                 bundle = self.bundles.get(name)
                 # A manual unmet disposition settles prior returns, including events in the same second.
                 if not bundle or bundle.protocol != 2 or item.at <= unmet_at.get(name, -1):
+                    continue
+                # a parked bundle holds its return until a revise reopens it
+                if bundle.status == "parked":
+                    bundle.deferred_return = item.tag
                     continue
                 bundle.returned = item.tag
                 bundle.returns.append(item)

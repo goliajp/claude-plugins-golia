@@ -204,6 +204,7 @@ def bundle_view(events, b):
             'plan': text, 'planFile': frozen, 'planProblem': why,
             'reading': readings[-1]["reading"] if readings else obj(close[-1], 'bundle').get('reading') if close else None,
             'readings': readings, 'attributedRounds': attribution, 'returnedTag': bundle.returned if v2 else None,
+            'deferredReturn': (bundle.deferred_return or None) if bundle else None,
             'returns': [{'tag': r.tag, 'returned': r.id, 'movedBy': r.moved_by or None} for r in bundle.returns] if bundle else [],
             'rplans': [{'n': r['n'], 'version': r['version'], 'stage': r['stage'], 'revisions': r['revisions'],
                         'rounds': [x['rotationId'] for x in r['rounds']],
