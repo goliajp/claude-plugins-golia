@@ -32,6 +32,7 @@
 #   rules         the close rules table parses (close_lib.py load_rules) and is not empty
 #   executors     running rotation executors of this round ≤ 1 (recover.sh's reading)
 #   git           a work tree; the base branch (ROTATION_BASE_BRANCH, else the current branch) exists
+#   tables, agents.model, best.via   the tables in force and the best-tier roles (doctor_tables.sh)
 #   plan.*        onboard_check.sh's steps 3, 5 and 7: plan.queue (the queue table), plan.l4 (the L4 trigger
 #                 predicates, no percentage), plan.handoff (the trigger section's axis: / closed: / gate:); a plan
 #                 file or handoff that does not exist yet is a WARN
@@ -39,7 +40,7 @@
 #   kernel.path   PASS when the project's kernel.path names a release (kernel_release.sh); WARN when it names a
 #                 directory of a git working tree on a branch, which changes with every checkout there (printed
 #                 only in these two cases)
-#   agents        the kernel's agents/*.md equal what bin/gen_agents.sh writes from roles.tsv and tiers.tsv
+#   agents        the kernel's agents/*.md equal what bin/gen_agents.sh writes from the kernel's own tables
 #                 (printed only when they differ)
 #   agent.override  each ROTATION_AGENT_TYPE_<TYPE> of the conf names a type of roles.tsv and a definition the
 #                 project has (.claude/agents/<name>.md; a plugin type `x:y` is taken as given; printed only when set)
@@ -248,6 +249,8 @@ else
   fail git "not a $ROTATION_VCS_KIND work tree: $PROJECT_DIR"
 fi
 
+. "$SCRIPT_DIR/doctor_tables.sh"
+
 # ── the plan's shape (onboarding steps 3, 5 and 7) ──────────────────────
 plan_out=$(bash "$SCRIPT_DIR/onboard_check.sh" --doctor 2>&1)
 rc=$?
@@ -284,9 +287,9 @@ elif [ -n "$kpath" ] && [ -d "$kpath" ] && kbranch=$(git -C "$kpath" symbolic-re
 fi
 
 # ── agent types: the kernel's generated definitions, the project's overrides ──
-# silent while agents/ matches roles.tsv and tiers.tsv and the conf names no override
+# silent while agents/ matches the kernel's tables and the conf names no override
 agents_out=$(bash "$SCRIPT_DIR/gen_agents.sh" --check 2>&1)
-[ "$?" -eq 0 ] || fail agents "agents/ does not match roles.tsv / tiers.tsv (run the kernel's bin/gen_agents.sh): $(printf '%s' "$agents_out" | tr '\n' ' ')"
+[ "$?" -eq 0 ] || fail agents "agents/ does not match roles.tsv / tasks.tsv / tiers.tsv (run the kernel's bin/gen_agents.sh): $(printf '%s' "$agents_out" | tr '\n' ' ')"
 while IFS= read -r ov; do
   [ -n "$ov" ] || continue
   key=${ov%%=*}; val=${ov#*=}

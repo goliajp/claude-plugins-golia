@@ -23,8 +23,8 @@ requires enforce in a registered round and does not take permits.
 A dispatch of a project's own type (ROTATION_AGENT_TYPE_<TYPE>) has no expectation: the project's definition sets its
 model and effort, so its stop is checked as agent.unverified reason="project type".
 
-The expected model and effort of a dispatch come from roles.tsv (type → tier) and the tiers.tsv claude row in force
-for that tier, or from an unused `permit.issue` event of this log (a one-time escalation; the dispatch that takes it
+The expected model and effort of a dispatch come from the tables (tables_lib.py: type → task → tier → the claude row
+in force), or from an unused `permit.issue` event of this log (a one-time escalation; the dispatch that takes it
 records `permit.use`). A permit is taken only by a dispatch of the current round (ROTATION_CURRENT_ID, the rotationId
 the issue event carries), of its type, for its step (`permit.step`, and `permit.attempt` when the permit names one,
 against the description's `<step>#<attempt>`), that passes `model` explicitly (and `effort` only when equal); a
@@ -38,36 +38,16 @@ import hashlib, json, os, re, secrets, sys
 sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; leave no __pycache__ in it
 from dispatch_audit import CHECK_KINDS, line, read_events  # noqa: E402
 from dispatch_holds import SONNET_WORKER, holds  # noqa: E402
-from dispatch_policy import SONNET_TYPE, deny_dispatch, in_force, sonnet_hold  # noqa: E402
+from dispatch_policy import SONNET_TYPE, deny_dispatch, helper_hold, sonnet_hold  # noqa: E402
 from review_identity import reviewer_type  # noqa: E402
 from review_lifecycle import late_stop, lifecycle, originating_round  # noqa: E402
 from manager_auth import manager_session  # noqa: E402,F401
 from permit_lib import claim, free_permits, model_matches, permit_fits  # noqa: E402
+from tables_lib import Tables  # noqa: E402
 from transcript_lib import actual, first_prompt, own_running_tasks, tool_use_id  # noqa: E402
 
 # a dispatch's description starts with `<step>#<attempt>` (`s3#2 fix the parser`): the step it runs and the how-many-th try
 STEP_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)#([0-9]+)(?:\s|$)")
-
-
-def table(kdir, name):
-    path = os.path.join(kdir, name)
-    raw = open(path, encoding="utf-8").read()
-    rows, header = [], None
-    for line in raw.split("\n"):
-        if not line or line.startswith("#"):
-            continue
-        cells = line.split("\t")
-        if header is None:
-            header = cells
-            continue
-        rows.append(dict(zip(header, cells)))
-    return rows, hashlib.sha256(raw.encode()).hexdigest()[:12]
-
-
-def tables(kdir):
-    roles, roles_sha = table(kdir, "roles.tsv")
-    tiers, tiers_sha = table(kdir, "tiers.tsv")
-    return {r["type"]: r for r in roles}, tiers, {"roles": roles_sha, "tiers": tiers_sha}
 
 
 def overrides():
@@ -120,11 +100,11 @@ def in_round(events, payload):
                              for e in events)
 
 
-def type_list(roles, tiers):
+def type_list(tables):
     ov = {v: k for k, v in overrides().items()}
     parts = []
-    for ty, r in roles.items():
-        row = in_force(tiers, r["tier"])
+    for ty, r in tables.roles.items():
+        row = tables.row(r["tier"])
         parts.append(f"{ov.get(ty) or 'rotation:' + ty} ({r['tier']}: {row['model'] if row else '?'} {row['effort'] if row else '?'})")
     return ", ".join(parts)
 
@@ -138,7 +118,8 @@ def pre(payload, log, kdir):
     events = read_events(log)
     if not in_round(events, payload):
         return ["DENY worker-sonnet requires a registered round"] if st == SONNET_TYPE else []
-    roles, tiers, shas = tables(kdir)
+    tables = Tables(kdir)
+    roles = tables.roles
     ty = kernel_type(st, roles)
     given_model, given_effort = ti.get("model"), ti.get("effort")
     m = STEP_RE.match(ti.get("description") or "") if isinstance(ti.get("description"), str) else None
@@ -148,10 +129,11 @@ def pre(payload, log, kdir):
     held = holds(events, rid, ty, step)
     if ty == SONNET_WORKER:
         held.extend(sonnet_hold(events, rid, step, attempt, mode, st))
+    held.extend(helper_hold(tables, ty))
     blocked = (mode == "enforce" or ty == SONNET_WORKER) and bool(held)
     project_type = ty is not None and not st.startswith("rotation:")
     if ty and not project_type:
-        row = in_force(tiers, roles[ty]["tier"])
+        row = tables.row(roles[ty]["tier"])
         if row:
             expected = {"model": row["model"], "effort": row["effort"], "tier": roles[ty]["tier"], "row": row["id"]}
         permits = () if ty == SONNET_WORKER else free_permits(events, rid)
@@ -179,7 +161,7 @@ def pre(payload, log, kdir):
         "step": step, "attempt": attempt,
         "toolUseId": payload.get("tool_use_id"),
         "promptSha": hashlib.sha256(prompt.encode()).hexdigest()[:16] if prompt else None,
-        "expected": expected, "projectType": project_type, "mismatch": mismatch, "held": held, "tables": shas,
+        "expected": expected, "projectType": project_type, "mismatch": mismatch, "held": held, "tables": tables.shas,
     }
     out = [line("agent.dispatch", dispatch=doc)]
     if not refuse and reviewer_type(doc) and not (step and attempt):
@@ -187,7 +169,7 @@ def pre(payload, log, kdir):
     if permit and not refuse:
         out.append(line("permit.use", permit={"id": permit["id"], "dispatch": doc["id"]}))
     if refuse:
-        out.append(deny_dispatch(st, ti, expected, mismatch, held, mode, lambda: type_list(roles, tiers)))
+        out.append(deny_dispatch(st, ti, expected, mismatch, held, mode, lambda: type_list(tables)))
     return out
 
 

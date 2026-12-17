@@ -43,6 +43,7 @@ if [ "$conf_parsed" -eq 1 ]; then
       [ "${ROTATION_PLAN_MODE:-}" = bundles ] || { fail conf.ROTATION_BUNDLE_MODE "requires ROTATION_PLAN_MODE=bundles"; keys_bad=1; } ;;
     *) fail conf.ROTATION_BUNDLE_MODE "must be observe or enforce when set"; keys_bad=1 ;;
   esac
+  case "${ROTATION_BEST_VIA:-subagent}" in subagent|helper) ;; *) fail conf.ROTATION_BEST_VIA "must be subagent or helper, got '$ROTATION_BEST_VIA'"; keys_bad=1 ;; esac
   case "${ROTATION_TRIG8_GATE_COVERAGE:-off}" in on|off) ;; *) fail conf.ROTATION_TRIG8_GATE_COVERAGE "must be on or off, got '$ROTATION_TRIG8_GATE_COVERAGE'"; keys_bad=1 ;; esac
   case "${ROTATION_TRIG9_VERDICT_RED:-off}" in on|off) ;; *) fail conf.ROTATION_TRIG9_VERDICT_RED "must be on or off, got '$ROTATION_TRIG9_VERDICT_RED'"; keys_bad=1 ;; esac
   [ -n "$(printf '%s' "${ROTATION_AXES:-}" | tr -d ' ,')" ] || { fail conf.ROTATION_AXES "must name at least one axis"; keys_bad=1; }

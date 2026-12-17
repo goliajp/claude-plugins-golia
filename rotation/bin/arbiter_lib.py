@@ -26,9 +26,9 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dispatch_holds import COMMITTING, SONNET_WORKER  # noqa: E402
-from dispatch_policy import in_force  # noqa: E402
 from step_lib import SIZE, TIERS, bound, class_rows, git, read_events, steps, table  # noqa: E402,F401
 from rework_lib import calculate  # noqa: E402
+from tables_lib import Tables  # noqa: E402
 from review_accounting import Reviews  # noqa: E402
 from evidence_lib import (CHECK_REMOTES, check_of, covers, for_step, launch_of, review_events_for_arbiter,  # noqa: E402,F401
                           review_try_matches, same, window)
@@ -174,7 +174,7 @@ def ladder_down(st, tr, sig, b, rungs):
 
 
 def would_permit(events, st, tr, to_tier, kdir):
-    row = in_force(table(os.path.join(kdir, 'tiers.tsv')), to_tier) or {}
+    row = Tables(kdir).row(to_tier) or {}
     disp = [e['dispatch'] for e in events if e.get('kind') == 'agent.dispatch' and isinstance(e.get('dispatch'), dict)
             and e['dispatch'].get('step') == st['id']]
     sub = disp[-1].get('subagentType') if disp else None

@@ -5,19 +5,20 @@
 # A call of the lane's round is recorded as agent.dispatch: one from the manager session (the session id of the last
 # manager.start / manager.spawn, no manager.stop since) or from an agent of its chain (registered by agent.start, or
 # started by a dispatch this log recorded). Other sessions of the project are left alone. The record holds who dispatched, the
-# subagent_type, the model and effort passed explicitly, the expected model and effort (roles.tsv → tier →
+# subagent_type, the model and effort passed explicitly, the expected model and effort (roles.tsv → tasks.tsv →
 # tiers.tsv, or a one-time permit.issue), and the versions of both tables. The SubagentStop hook later compares
 # the agent's transcript with the expectation (agent.verified / agent.deviation / agent.unverified).
 #
 # rotation.conf ROTATION_DISPATCH_MODE:
 #   observe (default)  record only
-#   enforce            also refuse general-purpose, and a model or effort that differs from the expectation; the
-#                      refusal lists the types to dispatch instead
+#   enforce            also refuse general-purpose, a model or effort that differs from the expectation (the refusal
+#                      lists the types to dispatch instead), and, with ROTATION_BEST_VIA=helper, the best-tier roles
+#                      (they are started with `hardev agent launch`)
 #   off                skip ordinary dispatches; refuse worker-sonnet and record it only if it belongs to the round
 #
 # The lane: the one whose events register the caller's agent_id, else the lane of the payload's cwd, else the
 # first lane. A refusal is the permissionDecision on stdout. Ordinary calls keep exit 0 after lane handoff. A failure of the hook itself (no
-# python3, tiers.tsv unreadable or short of a column, a payload that is not JSON) allows the call, as it must not
+# python3, a table unreadable or short of a column, a payload that is not JSON) allows the call, as it must not
 # break the session, and adds one line to rotation-state/hook-errors.log, which doctor.sh reports: under enforce
 # that line is the only sign the call went through unchecked. worker-sonnet requires enforce and a successful
 # policy check, so it is refused if the check fails or the selected release does not have the type.
@@ -79,7 +80,7 @@ fi
 
 command -v python3 >/dev/null 2>&1 || { autorun_hook_error dispatch_hook "python3 not found"; deny_unchecked_sonnet; exit 0; }
 err=$(mktemp "${TMPDIR:-/tmp}/rotation-hook.XXXXXX") || { deny_unchecked_sonnet; exit 0; }
-out=$(printf '%s' "$input" | ROTATION_CURRENT_ID=$(autorun_current_rotation_id) \
+out=$(printf '%s' "$input" | ROTATION_CURRENT_ID=$(autorun_current_rotation_id) ROTATION_PROJECT_DIR="$PROJECT_DIR" \
   python3 "$SCRIPT_DIR/dispatch_lib.py" pre - "$EVENTS_LOG" "$(cd "$SCRIPT_DIR/.." && pwd)" 2>"$err")
 rc=$?
 [ "$rc" -eq 0 ] || autorun_hook_error dispatch_hook "exit $rc: $(grep . "$err" | tail -1)"
