@@ -47,6 +47,9 @@ For every command marked `conf` below, in this order:
 | `lane close` | (with `--lane`) | `lane_close.sh` | — | conf | 0 · 1 a step failed · 2 usage · 3 merge conflict |
 | `lane merge` | `TAG` \| `--returned TAG REASON [REVERT]` | `lane_merge.sh` | — | conf | 0 · 1 · 2 usage · 3 merge conflict |
 | `lane return` | `TAG REASON [REVERT]` | `lane_merge.sh --returned` | — | conf | as `lane merge` |
+| `lane withdraw` | `TAG --basis TEXT` (in the merging lane) | `lane_return.sh withdraw` | — | conf | 0 · 2 usage or the manager check · 3 refused |
+| `lane move-return` | `TAG --to BUNDLE --basis TEXT` (in TAG's lane) | `lane_return.sh move` | — | conf | 0 · 2 usage, the manager check, or `ROTATION_BUNDLE_MODE` unset · 3 refused |
+| `lane deliver` | `TAG --basis TEXT` (in TAG's lane) | `lane_return.sh deliver` | — | conf | 0 · 2 usage or the manager check · 3 refused |
 | `window open` · `extend` | `NAME --until ISO\|+SECONDS\|EPOCH [--host H] [--reason R]` | `window.sh open` / `extend` | — | conf | 0 · 1 (extend) no such window open · 2 usage |
 | `window close` | `NAME [--reason R]` | `window.sh close` | — | conf | 0 · 1 no such window open · 2 usage |
 | `window status` | `[NAME]` | `window.sh status` | yes | conf | 0 a window open · 1 closed · 2 usage |

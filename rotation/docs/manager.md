@@ -117,7 +117,14 @@ collection, live executor, dirty tree, or foreign commits. Run
 Use `hardev round prompt` to fill `next:` before dispatch. Exit 3 means the
 round needs a binding or declaration. Register with `ROTATION_AGENT_TYPE=executor`.
 A merging manager signs a returned bundle's replacement only after the
-merging round closes and passes report verification.
+merging round closes and passes report verification. Before that, a return
+can be corrected: the returned lane's manager charges it to the one bundle
+that should carry it (`hardev lane move-return TAG --to B --basis TEXT`),
+or the merging lane's manager takes it back (`hardev lane withdraw TAG
+--basis TEXT`). A tag that `lane_close.sh` held is delivered by its lane's
+manager with `hardev lane deliver TAG --basis TEXT`. One session managing
+two lanes registers in both (`hardev --lane <lane> manager start` in each),
+because each of these commands checks the manager of the lane it writes to.
 
 ## Start (each round)
 

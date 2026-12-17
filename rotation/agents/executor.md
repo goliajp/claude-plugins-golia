@@ -67,7 +67,7 @@ Read `.claude/handoff.md` in full → clear what `leftover:` names → ship the 
 - Every background shell begins with `bash .claude/rotation/event.sh process.start process.pid=int:$$ process.what=<label>`; `… process.end process.pid=int:<pid>` when it finished on its own. A shell you never registered is yours to end by PID before the trigger.
 - A rate limit you stop for: `bash .claude/rotation/event.sh quota.hit quota.resets=<time> quota.agent=<id>`.
 - The manager sends "Session restarted": `bash .claude/rotation/recover.sh` first, then act on its page.
-- In a lane, the task names the lane's shim directory and close command (`lane_close.sh`); use them where this page says `.claude/rotation/` and `trigger.sh self`.
+- In a lane, the task names the lane's shim directory and close command (`lane_close.sh`); use them where this page says `.claude/rotation/` and `trigger.sh self`. `lane_close.sh` normally ends with `LANE READY` (inbox row, `lane.ready`). For a round bound to a `delivery: on-met` bundle that is not met it only tags, and the last line is `LANE HELD`: a normal end. In the round that reaches the goal, run `hardev bundle check <bundle>` before `lane_close.sh`.
 
 ## The report (the last message, ≤ 60 lines, first line fixed)
 
