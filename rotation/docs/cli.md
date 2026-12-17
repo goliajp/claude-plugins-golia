@@ -55,6 +55,8 @@ For every command marked `conf` below, in this order:
 | `claim list` | `[GLOB]` | `claim.sh list` | yes | conf | 0 · 2 usage |
 | `event add` | `KIND [key=value]...` | `event.sh` | — | conf | 0 · 2 usage or a required key missing |
 | `agent start` / `agent end` | `NAME ROLE MODEL [TASK] [REPORT]` | `agent_log.sh start` / `end` | — | conf | 0 · 2 usage |
+| `agent brief` | `TYPE` | `agent_brief.sh` | — | conf | 0 · 2 usage, family unknown (set `ROTATION_AGENT_FAMILY`) or a table error |
+| `agent codex-model` | `best\|main\|lean\|TYPE` (fable = best, opus = main) | `codex_model.sh` | — | cwd | 0 · 2 usage, no codex row for the tier, or a table error |
 | `agent launch` | `TYPE --task-file FILE [--step ID --try N] [--bundle B] [--family claude\|codex] [--worktree DIR]` | `agent_helper.sh launch` | — | conf | 0 · 1 not started · 2 usage, configuration or tables · 3 refused · 4 no account in either family · 6 marspot did not answer, run the printed wait |
 | `agent wait` | `DISPATCH_ID [--interval SECONDS]` | `agent_helper.sh wait` | — | conf | 0 · 1 no result file · 2 usage · 3 stopped at a prompt · 4 abandoned · 5 round closed · 6 wait again ([roles.md](roles.md#best-tier-roles-as-helpers)) |
 | `agent type` | `TYPE` \| `--list` | `agent_type.sh` | — | conf | 0 · 2 usage or unknown type |
