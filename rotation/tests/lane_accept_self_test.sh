@@ -136,3 +136,155 @@ export CODEX_THREAD_ID="$manager"
 "$BIN/hardev" --lane biz bundle open successor >/dev/null
 [ "$("$BIN/hardev" --lane biz round next)" = 'BIND successor r1' ]
 echo 'lane_accept_self_test: an unmet decision settles the returned bundle'
+
+# The receipt for a replacement tag that is not the met head itself: each scenario writes both logs afresh.
+scenario() {
+  python3 - "$@" <<'PYTHON'
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+name, holders, bound, shape = sys.argv[1:5]
+flags = set(sys.argv[5:])
+key = hashlib.sha256(name.encode()).hexdigest()[:4]
+seq = int(hashlib.sha256(name.encode()).hexdigest()[:6], 16) % 900 + 100
+old, new, merger = f"r-{seq}0-{key}", f"r-{seq}1-{key}", f"r-{seq}2-{key}"
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], text=True).strip()
+
+
+tree = git("rev-parse", "HEAD^{tree}")
+base = git("rev-parse", "HEAD")
+commit = lambda message, *parents: git("commit-tree", tree, *sum((["-p", p] for p in parents), []), "-m", message)
+returned_commit = commit("old " + name, base)
+repaired = commit("repaired " + name, returned_commit)
+side = commit("base moved " + name, base)
+merged = commit("merge " + name, repaired, side)
+met_head, target = repaired, merged
+if shape == "hook":
+    target = commit("hook " + name, merged)
+elif shape == "unrelated":
+    met_head = commit("elsewhere " + name, side)
+git("tag", f"lane/biz/{old}", returned_commit)
+git("tag", f"lane/biz/{new}", target)
+short = lambda sha: git("rev-parse", "--short", sha)
+page = b"goal: Repair tools\nkind: goal\npredicate: echo pending\nexpect: fixed\nbaseline: broken\nrounds: 5\n"
+version = hashlib.sha256(page).hexdigest()
+biz, main = [], []
+for bundle in sorted(set(holders.split(",")) | set(bound.split(","))):
+    biz += [dict(kind="bundle.open", ts=90, bundleProtocol=2, bundle=dict(id=bundle, sha256=version, expect="fixed")),
+            dict(kind="bundle.accept", ts=91, bundle=dict(id=bundle, rounds=5, sha256=version))]
+biz += [dict(kind="rplan.start", ts=100, rotationId=old, rplan=dict(bundle=b, n=1)) for b in holders.split(",")]
+biz += [dict(kind="lane.ready", ts=101, tag=f"lane/biz/{old}", ready=dict(rid=old, head=short(returned_commit))),
+        dict(kind="rotation.end", ts=102, rotationId=old, trigger="self")]
+biz += [dict(kind="rplan.start", ts=103, rotationId=new, rplan=dict(bundle=b, n=2)) for b in bound.split(",")]
+first = bound.split(",")[0]
+biz.append(dict(kind="bundle.close", ts=104, rotationId=new, head=met_head, bundleProtocol=2,
+                bundle=dict(id=first, result="met", sha256=version)))
+if "bad-reading" in flags:
+    biz.append(dict(kind="bundle.reading", ts=106, rotationId=new, head=target, bundleProtocol=2,
+                    bundle=dict(id=first, sha256=version, reading="broken", exit=0)))
+if "good-reading" in flags:
+    biz.append(dict(kind="bundle.reading", ts=106, rotationId=new, head=target, bundleProtocol=2,
+                    bundle=dict(id=first, sha256=version, reading="fixed", exit=0)))
+biz += [dict(kind="lane.ready", ts=110, tag=f"lane/biz/{new}", ready=dict(rid=new, head=short(target))),
+        dict(kind="rotation.end", ts=111, rotationId=new, trigger="self")]
+main.append(dict(kind="lane.returned", ts=105, id="105-00000001", tag=f"lane/biz/{old}"))
+if "twice" in flags:
+    main.append(dict(kind="lane.returned", ts=105, id="105-00000002", tag=f"lane/biz/{old}"))
+if "moved" in flags:
+    biz.append(dict(kind="lane.return.moved", ts=107, id="107-00000003", tag=f"lane/biz/{old}",
+                    move=dict(returned="105-00000001", to=first, basis="the defect is in " + first)))
+if "withdrawn" in flags:
+    main.append(dict(kind="lane.return.withdrawn", ts=108, id="108-00000004", tag=f"lane/biz/{old}",
+                     withdrawal=dict(returned="105-00000001", basis="an intermediate tag")))
+main += [dict(kind="lane.merge.end", ts=112, rotationId=merger, tag=f"lane/biz/{new}", merge=dict(status="ok", commit=target)),
+         dict(kind="rotation.end", ts=113, rotationId=merger, trigger="self", next="r-999-eeee", head=target),
+         dict(kind="report.saved", ts=114, report=dict(rid=merger))]
+state = Path(".claude/rotation-state")
+for log, rows in ((state / "lanes/biz/events.jsonl", biz), (state / "events.jsonl", main)):
+    log.write_text("".join(json.dumps(dict(id=row.pop("id", f"{row['ts']}-{i:08x}"), **row)) + "\n"
+                           for i, row in enumerate(rows)))
+print(f"lane/biz/{new} lane/biz/{old} {merger}")
+PYTHON
+}
+# accept_case NAME HOLDERS BOUND SHAPE [FLAGS…]: build the scenario, verify the merging round, sign; exit code in rc
+accept_case() {
+  local tags
+  tags=$(scenario "$@")
+  set -- $tags
+  printf '%s\n' r-999-eeee > .claude/rotation-state/rotation.current
+  "$BIN/hardev" manager start >/dev/null 2>&1
+  "$BIN/hardev" manager verify --rid "$3" 1=pass 2=pass 3=pass 4=pass 5=pass 6=pass 7=pass 8=pass 9=pass >/dev/null 2>&1
+  rc=0
+  "$BIN/hardev" lane accept "$1" --replaces "$2" --rid "$3" > receipt.log 2>&1 || rc=$?
+  receipt=$*
+}
+receipts() { grep -c '"kind":"lane.accepted"' .claude/rotation-state/events.jsonl || true; }
+need() { grep -Fq -- "$1" receipt.log || { echo "FAIL receipt: [$1] not in:" >&2; cat receipt.log >&2; exit 1; }; }
+
+accept_case merged tools tools merge
+[ "$rc" -eq 0 ] && [ "$(receipts)" -eq 1 ] || { cat receipt.log; echo 'FAIL a met head merged with the base was not accepted' >&2; exit 1; }
+accept_case hooked tools tools hook
+[ "$rc" -eq 0 ] && [ "$(receipts)" -eq 1 ] || { cat receipt.log; echo 'FAIL a close hook commit after the merge' >&2; exit 1; }
+accept_case unrelated tools tools unrelated
+[ "$rc" -eq 3 ] || { cat receipt.log; exit 1; }
+need 'is not an ancestor of the ready head'
+accept_case misread tools tools merge bad-reading
+[ "$rc" -eq 3 ] || { cat receipt.log; exit 1; }
+need "tools reads 'broken' at the ready head"
+need "expected 'fixed'"
+accept_case wellread tools tools merge good-reading
+[ "$rc" -eq 0 ] || { cat receipt.log; exit 1; }
+printf 'ROTATION_BUNDLE_MODE=enforce\n' >> .claude/rotation-lanes/biz/rotation.conf
+accept_case unread tools tools merge
+[ "$rc" -eq 3 ] || { cat receipt.log; exit 1; }
+need 'lane biz is in enforce and has no reading of tools at the ready head'
+accept_case enforced tools tools merge good-reading
+[ "$rc" -eq 0 ] || { cat receipt.log; exit 1; }
+printf 'ROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation-lanes/biz/rotation.conf
+echo 'lane_accept_self_test: the met head may be an ancestor of the ready head'
+
+accept_case unmoved tools,cargo shelf merge
+[ "$rc" -eq 3 ] || { cat receipt.log; exit 1; }
+need 'is held by cargo, tools, but the replacement round'
+need 'is bound to shelf'
+need "lane move-return $(echo "$receipt" | cut -d' ' -f2) --to shelf"
+accept_case moved tools,cargo shelf merge moved
+[ "$rc" -eq 0 ] || { cat receipt.log; exit 1; }
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+row = json.loads(Path(".claude/rotation-state/events.jsonl").read_text().splitlines()[-1])
+assert row["kind"] == "lane.accepted" and row["acceptance"]["moved"] == "107-00000003", row
+assert row["acceptance"]["bundle"] == "shelf", row
+PYTHON
+echo 'lane_accept_self_test: the replacement round must be bound to the bundle that holds the return'
+
+accept_case withdrawn tools tools merge withdrawn
+[ "$rc" -eq 3 ] || { cat receipt.log; exit 1; }
+need 'was withdrawn by 108-00000004; there is nothing to accept'
+accept_case repeated tools tools merge
+[ "$rc" -eq 0 ] || { cat receipt.log; exit 1; }
+set -- $receipt
+"$BIN/hardev" lane accept "$1" --replaces "$2" --rid "$3" > receipt.log 2>&1
+[ "$(receipts)" -eq 1 ] || { echo 'FAIL a repeated receipt was written again' >&2; exit 1; }
+accept_case doubled tools tools merge twice
+[ "$rc" -eq 0 ] || { cat receipt.log; exit 1; }
+set -- $receipt
+"$BIN/hardev" lane accept "$1" --replaces "$2" --rid "$3" > receipt.log 2>&1 || { cat receipt.log; exit 1; }
+"$BIN/hardev" lane accept "$1" --replaces "$2" --rid "$3" > receipt.log 2>&1 || { cat receipt.log; exit 1; }
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+rows = [json.loads(l) for l in Path(".claude/rotation-state/events.jsonl").read_text().splitlines()]
+settled = [row["acceptance"]["returned"] for row in rows if row["kind"] == "lane.accepted"]
+assert settled == ["105-00000002", "105-00000001"], settled
+PYTHON
+echo 'lane_accept_self_test: withdrawn, repeated and doubled returns'

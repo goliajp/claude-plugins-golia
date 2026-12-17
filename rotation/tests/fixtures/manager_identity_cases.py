@@ -140,7 +140,7 @@ def decisions(f):
     desired = {
         "bundle.open", "bundle.accept", "bundle.revise", "bundle.park", "bundle.close",
         "rplan.accept", "rplan.start", "rplan.revise", "plan.revise", "round.unbundled", "round.attributed",
-        "step.ruling", "lane.accepted", "manager.start", "manager.verify", "manager.spawn", "manager.resume",
+        "step.ruling", "lane.accepted", "lane.return.withdrawn", "lane.return.moved", "manager.start", "manager.verify", "manager.spawn", "manager.resume",
         "manager.stop",
     }
     assert DECISIONS == desired

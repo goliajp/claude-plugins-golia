@@ -70,6 +70,8 @@ step.reclass|"step":{"id":"s1","from":"general","to":"hard"}
 arbiter.suggest|"arbiter":{"key":"k","action":"pass","step":"s1"}
 review.result|"review":{"step":"s1","verdict":"pass","reviewer":"rv"}
 debug.result|"debug":{"step":"s1","cause":"code"}
+lane.return.withdrawn|"tag":"lane/b/r-1-aaaa","withdrawal":{"returned":"1-a","basis":"b"}
+lane.return.moved|"tag":"lane/b/r-1-aaaa","move":{"returned":"1-a","to":"b2","basis":"b"}
 zz.unlisted|"x":{"y":1}'
 
 # scenario <name>: write the events that make it a WAKE or QUOTA
@@ -132,6 +134,14 @@ case "$id" in "$ts"-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9
 run bash "$BIN/event.sh" bundle.open bundle.id=b2 bundle.text=goal >/dev/null 2>&1
 id2=$(tail -1 "$EV" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id"))')
 [ "$id" != "$id2" ] && ok "event: two events, two ids" || bad "event: two events, two ids" "$id $id2"
+
+# the rows of the kinds the lane corrections add, exactly
+while IFS= read -r want; do
+  if grep -Fxq -- "$want" "$BIN/../kinds.tsv"; then ok "row: ${want%%	*}"; else bad "row: ${want%%	*}" "[$want] not in kinds.tsv"; fi
+done <<'ROWS'
+lane.return.withdrawn	manager	no	tag withdrawal.returned withdrawal.basis	hardev lane withdraw
+lane.return.moved	manager	no	tag move.returned move.to move.basis	hardev lane move-return
+ROWS
 
 echo "kinds_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

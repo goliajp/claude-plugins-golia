@@ -31,6 +31,7 @@ rc = 0
 review_receipt = None
 close_next = None
 registered = None
+recorded_return = None
 fd = os.open(dest, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
 mode = os.environ.get("ROTATION_BUNDLE_MODE")
@@ -112,6 +113,13 @@ elif out["kind"] == "lane.accepted":
     from lane_receipt import checked_lane_acceptance
 
     records, rc = checked_lane_acceptance(out, dest)
+elif out["kind"] in ("lane.return.withdrawn", "lane.return.moved", "lane.delivered"):
+    sys.dont_write_bytecode = True
+    from return_append import checked_return
+
+    records, rc = checked_return(out, dest)
+    if rc == 0 and any(row is out for row in records):
+        recorded_return = out["id"]
 elif out["kind"] == "rotation.end":
     sys.dont_write_bytecode = True
     from rework_append import close_with_carry
@@ -160,6 +168,8 @@ while data:
 os.close(fd)
 if registered is not None:
     print(registered)
+if recorded_return is not None and os.environ.get("ROTATION_CAPTURE_RETURN") == "1":
+    print(recorded_return)
 if review_receipt is not None and os.environ.get("ROTATION_CAPTURE_REVIEW_RECEIPT") == "1":
     print(json.dumps(review_receipt))
 if close_next is not None and os.environ.get("ROTATION_CAPTURE_CLOSE_NEXT") == "1":

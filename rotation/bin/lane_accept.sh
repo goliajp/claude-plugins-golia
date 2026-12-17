@@ -10,6 +10,15 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 export ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}"
 export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
 export ROTATION_BUNDLE_VCS="$ROTATION_VCS_BIN"
+# the source lane's own mode decides whether its ready head must carry a reading
+source_lane=$(printf '%s' "$3" | cut -d/ -f2)
+case "$source_lane" in ''|*[!a-z0-9-]*) source_lane="" ;; esac
+[ -n "$source_lane" ] && [ -f "$CLAUDE_DIR/rotation-lanes/$source_lane/rotation.conf" ] || source_lane=""
+ROTATION_SOURCE_BUNDLE_MODE=$(env -u ROTATION_STATE_DIR -u ROTATION_CONF -u ROTATION_PROJECT_SH -u ROTATION_EVENTS_LOG \
+  -u ROTATION_ROTATIONS_LOG -u HARDEV_EVENTS_LOG -u HARDEV_ROTATIONS_LOG -u ROTATION_MANAGER_ACTIVE -u ROTATION_REPO \
+  -u ROTATION_BUNDLE_MODE ROTATION_LANE="$source_lane" ROTATION_PROJECT_DIR="$PROJECT_DIR" \
+  bash -c '. "$1/lib.sh" >/dev/null 2>&1 && printf "%s" "${ROTATION_BUNDLE_MODE:-}"' _ "$SCRIPT_DIR" </dev/null)
+export ROTATION_SOURCE_BUNDLE_MODE
 data=$(PYTHONPATH="$SCRIPT_DIR" python3 -B - "$3" "$5" <<'PY'
 import json
 import sys

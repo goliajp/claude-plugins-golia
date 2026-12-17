@@ -20,6 +20,8 @@ lane	close	lane_close.sh	-	no	env	conf	lane_close.sh		close the lane's round: me
 lane	merge	lane_merge.sh	-	no	env	conf	lane_merge.sh	TAG | --returned TAG REASON [REVERT]	merge a lane's tag (or hand it back)
 lane	accept	lane_accept.sh	-	no	env	conf	-	TAG --replaces TAG --rid ROUND	sign off a verified replacement of a returned tag
 lane	return	lane_merge.sh	--returned	no	env	conf	-	TAG REASON [REVERT]	hand a lane's tag back (lane.returned)
+lane	withdraw	lane_return.sh	withdraw	no	env	conf	-	TAG --basis TEXT	take back a return this lane recorded (lane.return.withdrawn)
+lane	move-return	lane_return.sh	move	no	env	conf	-	TAG --to BUNDLE --basis TEXT	charge the return of this lane's tag to a v2 bundle (lane.return.moved)
 window	open	window.sh	open	no	env	conf	window.sh	NAME --until T [--host H] [--reason R]	open a window on a host (window.open; an open window is extended)
 window	extend	window.sh	extend	no	env	conf	-	NAME --until T [--host H] [--reason R]	move an open window's end (window.extend)
 window	close	window.sh	close	no	env	conf	-	NAME [--reason R]	close a window (window.close)
