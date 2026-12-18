@@ -23,9 +23,10 @@ WRITER = ('SCRIPT_DIR=$0; . "$SCRIPT_DIR/lib.sh"; . "$SCRIPT_DIR/review_effects.
 
 
 class MarspotError(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code, message, answer=None):
         super().__init__(message)
         self.code = code
+        self.answer = answer  # the refusal as marspot sent it, when it sent one
 
 
 def marspot(*args, text=None):
@@ -48,7 +49,7 @@ def marspot(*args, text=None):
         code, message = answer.get("error") or "no_answer", answer.get("message") or done.stdout.strip()
         if code == "not_supported" or (code == "bad_request" and str(message).startswith("unknown op")):
             code = "unsupported"
-        raise MarspotError(code, message)
+        raise MarspotError(code, message, answer)
     return fields(answer.get("result"))
 
 

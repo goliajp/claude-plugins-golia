@@ -8,7 +8,7 @@
 #
 #   launch  records agent.dispatch (via=helper), starts the helper on the model and effort of the tables, records
 #           agent.start and prints the wait command. When marspot answers no_account the dispatch is recorded as
-#           abandoned and the other family is tried once. One work (--work, else <project>.<round>.<step>-<type> with
+#           abandoned and, unless ROTATION_QUOTA_CMD says to wait or leave, the other family is tried once. One work (--work, else <project>.<round>.<step>-<type> with
 #           --step) is started once: EXISTS for an open dispatch of its rev and try, CONFLICT for other content, a
 #           higher rev stops the lower revs' helpers first (abandoned, reason stale).
 #   cancel  stops the helpers of a work's open dispatches, keeping their drafts, and ends them abandoned, reason cancelled.
@@ -23,8 +23,10 @@
 # exit, launch: 0 started, queued, or EXISTS · 1 marspot could not start it · 2 usage, configuration, a table error,
 #               CONFLICT, a lower or cancelled rev · 3 refused (the caller is not of this round, or a hold) · 4 neither
 #               family has an account for its model, or the dispatch was cancelled as it started · 6 marspot did not
-#               answer in time, the helper may be running (the wait command it prints finds out), or a lower rev's helper
-#               could not be stopped
+#               answer in time, the helper may be running (the wait command it prints finds out), a lower rev's helper
+#               or a cancelled start could not be stopped, or the results lock was not free in 5 minutes · 7 not now,
+#               nothing running: QUOTA-WAIT until=<time> (ROTATION_QUOTA_CMD said wait or retry) or PANE-FULL (marspot's
+#               pane is full)
 # exit, wait:   0 result collected · 1 the helper finished without a result file · 2 usage · 3 it is stopped at a prompt
 #               (nothing recorded: answer it, then wait again) · 4 the helper is gone and left no result · 5 the round had
 #               closed: the result is kept, the review does not count, or stale · 6 marspot does not answer, the start is

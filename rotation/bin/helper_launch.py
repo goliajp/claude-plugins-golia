@@ -12,6 +12,7 @@ import sys
 
 from dispatch_audit import read_events
 from dispatch_holds import holds
+import quota_lib
 import work_lib
 from helper_lib import KDIR, STOP, MarspotError, ending, find_start, hardev, marspot, record
 from manager_auth import caller_session, manager_session
@@ -199,7 +200,11 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
         if e.code in ("timeout", "garbled"):  # it may have started all the same: `wait` finds it by its label, or ends the dispatch
             die(f"{e}; the helper may be running. Find out with: {shlex.join(hardev('agent', 'wait', ident))}", 6)
         abandon(a, role, row, ident, round_id, e.code)
+        if e.code in quota_lib.PANE_FULL:
+            quota_lib.pane_full(ident, e)
         if e.code == "no_account":
+            if compared:
+                quota_lib.no_account(read_events(log), round_id, work, ident, family, row["model"], role["task"])
             return None, f"{family} {row['model']}: {e}"
         die(f"marspot did not start {family} {row['model']} ({e.code}): {e}", 1)
     if started is None:
