@@ -2,12 +2,16 @@
 #
 # rotation kernel — run a best-tier role (tasks.tsv run=helper: designer, reviewer-plan, debug) as a marspot helper.
 #
-# usage: agent_helper.sh launch <type> --task-file FILE [--step ID --try N] [--bundle B] [--family claude|codex] [--worktree DIR]
+# usage: agent_helper.sh launch <type> --task-file FILE [--step ID --try N] [--work W] [--rev N] [--bundle B] [--family claude|codex] [--worktree DIR]
 #        agent_helper.sh wait <dispatch id> [--interval SECONDS]
+#        agent_helper.sh cancel <work>
 #
 #   launch  records agent.dispatch (via=helper), starts the helper on the model and effort of the tables, records
 #           agent.start and prints the wait command. When marspot answers no_account the dispatch is recorded as
-#           abandoned and the other family is tried once.
+#           abandoned and the other family is tried once. One work (--work, else <project>.<round>.<step>-<type> with
+#           --step) is started once: EXISTS for an open dispatch of its rev and try, CONFLICT for other content, a
+#           higher rev stops the lower revs' helpers first (abandoned, reason stale).
+#   cancel  stops the helpers of a work's open dispatches, keeping their drafts, and ends them abandoned, reason cancelled.
 #   wait    asks for the helper's state every SECONDS (default 15) until it has finished; extends its budget while it
 #           works; then copies its result to rotation-state/results/<dispatch id>.md, records the check
 #           (agent.verified | agent.deviation | agent.unverified), for a review the verdict in the result's first line
@@ -16,12 +20,16 @@
 #
 # Needs ROTATION_BEST_VIA=helper in rotation.conf and marspot-peer on PATH; there is no fallback to a subagent.
 #
-# exit, launch: 0 started · 1 marspot could not start it · 2 usage, configuration or a table error · 3 refused (the
-#               caller is not of this round, or a hold) · 4 neither family has an account for its model · 6 marspot did not
-#               answer in time, the helper may be running (the wait command it prints finds out)
+# exit, launch: 0 started, queued, or EXISTS · 1 marspot could not start it · 2 usage, configuration, a table error,
+#               CONFLICT, a lower or cancelled rev · 3 refused (the caller is not of this round, or a hold) · 4 neither
+#               family has an account for its model, or the dispatch was cancelled as it started · 6 marspot did not
+#               answer in time, the helper may be running (the wait command it prints finds out), or a lower rev's helper
+#               could not be stopped
 # exit, wait:   0 result collected · 1 the helper finished without a result file · 2 usage · 3 it is stopped at a prompt
 #               (nothing recorded: answer it, then wait again) · 4 the helper is gone and left no result · 5 the round had
-#               closed: the result is kept, the review does not count · 6 marspot does not answer, or the end could not be recorded (wait again)
+#               closed: the result is kept, the review does not count, or stale · 6 marspot does not answer, the start is
+#               queued, or the end could not be recorded (wait again). cancelled is 4
+# exit, cancel: 0 cancelled · 1 nothing open · 2 usage · 3 refused · 6 a helper could not be confirmed gone
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

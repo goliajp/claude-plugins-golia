@@ -106,20 +106,33 @@ The model and effort a dispatch passes override the definition's, so a dispatch 
 `rotation.conf` `ROTATION_BEST_VIA=helper` runs the three types of the best tier (`designer`, `reviewer-plan`, `debug`) as marspot helpers (agents the marspot terminal runs in panes of their own) instead of subagents: a helper takes any account that still has quota for the model, a subagent only the session's own. It needs `marspot-peer` on `PATH` (`doctor.sh` FAILs `best.via` without it); nothing falls back to a subagent. The default is `subagent`.
 
 ```
-hardev agent launch reviewer-plan --step s3 --try 1 --task-file task.md [--bundle B] [--family claude|codex] [--worktree DIR]
+hardev agent launch reviewer-plan --step s3 --try 1 --task-file task.md [--work W] [--rev N] [--bundle B] [--family claude|codex] [--worktree DIR]
 hardev agent wait h-0123456789abcdef
+hardev agent cancel W
 ```
 
 `launch` runs in the round's manager session, its executor, or a registered Codex executor. It writes `agent.dispatch` (`via=helper`, an id `h-<16 hex digits>`), starts the helper with the model and effort of the table in force, registers it as `marspot-<id>` and prints the `wait` command. The helper's task is the role file's path, the task file and, for a `reviewer-plan` with `--step` and `--try`, where its verdict is read from. Without them a review is advisory. When no account of the caller's family can take the model, that dispatch ends as `abandoned` `reason=no_account` and the other family's best tier is started; `--family` says which to try first.
 
+One piece of work is started once. A dispatch records its work id (`work`), the version of its requirement (`rev`, `--rev`, default 1) and the sha256 of its task file (`contentSha`). The work id is `--work`; without it a dispatch with `--step` belongs to `<project>.<round>.<step>-<type>`, and one with neither is its own work, never compared with another (as before work ids). Reading the log and recording the dispatch happen under the lock of `rotation-state/results/`, the lock `wait` collects under; for the same work:
+
+- an open dispatch of the same rev and try: nothing is started, `launch` prints `EXISTS dispatch=<id>` and its `wait` command and exits 0
+- a dispatch of the same rev and try with another task file, open or collected: `CONFLICT`, exit 2; a new try or rev is needed
+- a rev below the work's highest, or a rev that was cancelled: exit 2
+- a rev above: the helpers of the lower revs' open dispatches are first stopped as by `cancel`, their dispatches end `abandoned` `reason=stale`; when one cannot be confirmed gone, exit 6 and nothing starts. A verdict collected for a lower rev no longer counts once a higher rev is dispatched
+- otherwise it starts, as a failed try is dispatched again
+
+`hardev agent cancel <work>` (the callers of `launch`) takes each open dispatch of the work, copies the helper's draft to `rotation-state/results/<dispatch id>.md` (marspot deletes a stopped helper's files), stops the helper or its queued start, sees it gone from marspot's list and only then records `agent.end` `abandoned` `reason=cancelled`. Exit 0 cancelled · 1 nothing open · 2 usage · 3 refused · 6 a helper could not be confirmed gone (its dispatch stays open). A launch whose dispatch was cancelled while its helper was starting stops that helper and registers nothing.
+
+marspot may queue a start: `launch` then prints `QUEUED dispatch=<id>` and the `wait` command and exits 0. When `wait` finds no helper for a dispatch it asks marspot for the start by its dispatch id: queued or starting is exit 6, wait again; only when marspot knows nothing of it, two minutes after the dispatch, is it ended `abandoned` `reason=launch cut off`. A marspot without that query is treated as one that knows nothing of it; one that does not answer is exit 6.
+
 | `launch` exit | |
 |---|---|
-| 0 | started |
+| 0 | started, queued by marspot, or already running (`EXISTS`) |
 | 1 | marspot did not start or the kernel could not register the helper |
-| 2 | usage, configuration or tables |
+| 2 | usage, configuration or tables; `CONFLICT`, a lower rev, a cancelled rev |
 | 3 | refused: the caller is not of the round, no round is open, or a hold in enforce mode |
-| 4 | no account in either family; nothing is running |
-| 6 | marspot did not answer within a minute and the helper may be running: the `wait` command it prints finds out |
+| 4 | no account in either family, nothing is running; or the dispatch was cancelled while its helper started, which was stopped |
+| 6 | marspot did not answer within a minute, or its answer was not readable, and the helper may be running: the `wait` command it prints finds out; or a lower rev's helper could not be stopped |
 
 `wait` polls the helper every 15 seconds and extends its budget when less than 10 minutes are left, up to 6 hours in all. It copies the result to `rotation-state/results/<dispatch id>.md`, compares the model and effort the helper ran on with the dispatch (`agent.verified`, `agent.deviation`, or `agent.unverified` when they cannot be read), records a review's verdict, writes `agent.end`, stops the helper and prints the path. A helper that left no result gets an `agent.end` and no check. Run it in a background shell (Claude) or poll its shell session (Codex), and read the result file when it ends. It can be interrupted and run again, and after the end is on record it only repeats the report. The check carries the sha256 of the result (`resultSha`): a run again takes `results/<dispatch id>.md` for the helper's result only when it has that checksum.
 
@@ -129,9 +142,9 @@ hardev agent wait h-0123456789abcdef
 | 1 | the helper stopped without a result file; the end of its screen is printed, the dispatch is recorded as failed |
 | 2 | usage, or no such helper dispatch |
 | 3 | the helper is stopped at a prompt, which is printed; nothing is recorded: have it answered, then wait again |
-| 4 | abandoned: the helper is gone and left no result, or its launch was cut off |
-| 5 | the round closed first: the result is kept, the review does not count |
-| 6 | marspot does not answer, the launch is still under way, or the end could not be recorded (the helper is then left running): wait again |
+| 4 | abandoned: the helper is gone and left no result, its launch was cut off, or it was cancelled (the first line ends `reason=cancelled`) |
+| 5 | the round closed first: the result is kept, the review does not count; or a higher rev replaced it (the first line ends `reason=stale`) |
+| 6 | marspot does not answer, the start is queued or still under way, or the end could not be recorded (the helper is then left running): wait again |
 
 The verdict is the first line of the result, `REVIEW pass n=0` or `REVIEW changes n=<findings>`: `wait` records it as `design.review` with `hook.event=HelperStop`. Any other first line records no verdict, and the review does not count. Only `launch` and `wait` write these records: `event.sh` refuses `agent.dispatch`, the check events, any `agent.start` or `agent.end` of a helper or its dispatch, and a `design.review` for a helper from anyone, the helper included. In enforce mode the dispatch hook refuses an `Agent` call of the three types (hold `best-via`) and names the `launch` command; in observe mode it records the hold. Permits and `ROTATION_AGENT_TYPE_<TYPE>` do not apply to a helper: it runs on the table's row with the kernel's role file.
 
