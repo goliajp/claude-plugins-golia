@@ -72,7 +72,10 @@ Put `r<N>.plan.md` beside the bundle page. Its header has `goal`, `expect`
 and `budget`. Each `## step <id>` has `intent`, `claim`, `accept` (with the
 command in backquotes), `expect` and `baseline`. General and hard steps must include `affected` call-site
 evidence. Add file references and implementation guidance when needed. A supplied file reference
-must resolve at the lane HEAD. Run `hardev rplan check B N` before handing
+must resolve at the lane HEAD. Where `ROTATION_PLAN_REVIEW` is on, have the plan reviewed before the round opens
+(`hardev agent launch reviewer-plan --plan FILE --bundle B --task-file FILE`, FILE being `r<n>.plan.md`): the bound
+round opens only on the bundle's newest review of its own round plan in the version it was bound to, not on one of `bundle.md`, of another round's
+plan or of any other file. Run `hardev rplan check B N` before handing
 off the plan. In flight, update work using `step replan`, `step add` and
 `step drop`.
 

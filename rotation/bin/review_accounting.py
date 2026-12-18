@@ -20,6 +20,7 @@ class Reviews:
                                  and e.get("rotationId") != rid
                                  and fields(fields(e.get("agent")).get("review")).get("family") == "codex"}
         self.dispatches = {}
+        self.revs = {}  # the highest rev of each work dispatched in the round
         self.names = defaultdict(set)
         self.declared = {}
         self.trusted = {}
@@ -50,8 +51,16 @@ class Reviews:
     def add_dispatch(self, event):
         d = fields(event.get("dispatch"))
         role = reviewer_type(d)
+        if d.get("decision") == "allow" and d.get("work") and isinstance(d.get("rev"), int):
+            self.revs[d["work"]] = max(self.revs.get(d["work"], 0), d["rev"])
         if role and d.get("decision") == "allow" and d.get("id"):
-            self.new_dispatch(d["id"], subject(d, role), d.get("family") or "claude", event.get("id"), d.get("via"))
+            row = self.new_dispatch(d["id"], subject(d, role), d.get("family") or "claude", event.get("id"), d.get("via"))
+            row.setdefault("work", (d.get("work"), d.get("rev")))
+
+    def superseded(self, ident):
+        """a verdict for a rev below the work's latest no longer counts"""
+        work, rev = self.dispatches[ident].get("work") or (None, None)
+        return isinstance(rev, int) and rev < self.revs.get(work, rev)
 
     def new_dispatch(self, ident, target, family, evidence, via=None):
         if ident in self.dispatches:
@@ -237,7 +246,7 @@ class Reviews:
                                          "points": verdict.get("points"), "sha": verdict.get("sha"),
                                          "ordinal": verdict.get("ordinal"), "type": verdict.get("type"),
                                          "authority": "confirmed" if trusted else "pending"})
-            if trusted and len(self.outcomes[ident]) == 1:
+            if trusted and len(self.outcomes[ident]) == 1 and not self.superseded(ident):
                 self.effective.append(event)
 
     def report(self):

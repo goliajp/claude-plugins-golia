@@ -1,11 +1,27 @@
 #!/usr/bin/env python3
 """A stand-in for marspot-peer: the answers have the shape of the real command's --json output.
 
-State in $STANDIN: helpers.json (the list), <id>/result.md, <id>/screen, starts.jsonl (argv and task of every start),
-calls (the first three words of every call). no_account lists the families without an account; while `down` exists
-nothing is answered, while `hang` exists nothing is answered for 5 seconds (with `hang_start`, a start has
-happened by then). Every `list` call first applies one line of steps.jsonl, {"<id>": {<row fields>} | null}, so a
-helper can change while it is waited for."""
+State in $STANDIN: helpers.json (the list), <id>/result.md, <id>/screen, starts.jsonl (argv and task of every start
+request), launched (the label of every helper that actually started, one per line), calls (the first three words of
+every call). no_account lists the families without an account; while `down` exists nothing is answered, while `hang`
+exists nothing is answered for 5 seconds (with `hang_start`, a start has happened by then; with `hang_query`, only the
+status query hangs). Every `list` call first applies one line of steps.jsonl, {"<id>": {<row fields>} | null}, so a
+helper can change while it is waited for.
+
+What marspot does not have yet, written ahead of it (the names follow the plan until marspot settles them):
+- queue: a start is queued instead of started; queue.json maps its label (the dispatch id) to its request and state
+  (queued | starting). `marspot-peer test dequeue <label>` (the tests' own call) starts it. A queued request is cancelled with
+  `helper stop <label>`; with dequeue_on_stop that stop finds it just dequeued: the helper starts and the stop answers
+  no_such_pane
+- QUERY, the state of a start by dispatch id: queued | starting | running | absent, from queue.json and the list;
+  query_states ({label: state}) overrides it. query_mode answers it as a marspot that does not know it: exit2 (exit 2,
+  nothing on stdout), unknown_op (bad_request "unknown op …"), not_supported, or bad_args (an ordinary bad_request)
+- limit: {"error": "limit_count" | "limit_rate", "retry_after": s}: a start is refused for the pane limit
+- slow_start: seconds a start takes before its helper is listed and the answer comes
+- garble: a start is taken and the helper started, but the answer is not JSON
+- stuck: helper ids a stop acknowledges and leaves running; stop_refuses: helper ids a stop refuses (busy)
+- stop_removes: a stop deletes the helper's directory, result.md with it, as marspot's HelperStop does"""
+import fcntl
 import json
 import os
 import sys
@@ -13,14 +29,19 @@ import time
 
 STATE = os.environ["STANDIN"]
 EFFECTIVE = {"source": "claude status line", "at_ms": 1797490000000, "after_task_delivered": True}
+QUERY = ["helper", "status"]
 
 
 def path(*parts):
     return os.path.join(STATE, *(str(p) for p in parts))
 
 
+def exists(name):
+    return os.path.exists(path(name))
+
+
 def load(name, default):
-    if not os.path.exists(path(name)):
+    if not exists(name):
         return default
     with open(path(name)) as f:
         return json.load(f)
@@ -31,48 +52,100 @@ def save(name, value):
         json.dump(value, f)
 
 
+def locked():
+    """one call at a time changes the state: a start that sleeps lets go first"""
+    fd = os.open(path(".lock"), os.O_CREAT | os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
+
+
+def unlock(fd):
+    os.close(fd)
+
+
 def answer(result):
     print(json.dumps({"ok": True, "result": result}))
     sys.exit(0)
 
 
-def refuse(code, message):
-    print(json.dumps({"ok": False, "error": code, "message": message}))
+def refuse(code, message, **extra):
+    print(json.dumps({"ok": False, "error": code, "message": message, **extra}))
     sys.exit(1)
 
 
-def start(argv, rows):
-    def opt(name):
-        return argv[argv.index(name) + 1] if name in argv else None
+def opt(argv, name):
+    return argv[argv.index(name) + 1] if name in argv else None
 
-    family, model, effort = opt("--agent"), opt("--model"), opt("--effort")
+
+def new_helper(argv):
+    """add a running helper for this start request to the list: its row"""
+    family, model, effort = opt(argv, "--agent"), opt(argv, "--model"), opt(argv, "--effort")
+    ident = load("next", 1701)
+    save("next", ident + 1)
+    os.makedirs(path(ident), exist_ok=True)
+    name, thread = f"repo#{ident}", f"01a28265-f4b9-71f0-b09b-{ident:012d}"
+    launched = {"model": model, "model_from": "asked", "effort": effort, "effort_from": "asked", "at_ms": 1797490000000}
+    row = {"name": name, "id": ident, "thread_id": thread, "parent": "repo#1", "agent": family, "model": model,
+           "account": "P2", "isolation": "host", "state": "running", "task": "Read", "label": opt(argv, "--name") or "",
+           "running_s": 60, "budget_left_s": 60 * int(opt(argv, "--budget")) - 60, "quiet_s": 0,
+           "result_path": path(ident, "result.md"), "requested": {"model": model, "effort": effort},
+           "launched": launched, "effective_differs": None if family == "codex" else False,
+           "effective": None if family == "codex" else dict(EFFECTIVE, model=model, effort=effort)}
+    save("helpers.json", load("helpers.json", []) + [row])
+    with open(path("launched"), "a") as f:
+        f.write(row["label"] + "\n")
+    return row
+
+
+def start(argv):
+    family, model, effort = opt(argv, "--agent"), opt(argv, "--model"), opt(argv, "--effort")
     with open(path("starts.jsonl"), "a") as f:
         f.write(json.dumps({"argv": argv, "text": sys.stdin.read()}) + "\n")
     if family in load("no_account", []):
         refuse("no_account", f"no {family} account can take {model} now (weekly limit), and no other model is used "
                              "instead; each takes work again: P1 at 2026-12-18T03:00:00+00:00 (weekly limit), P2 at an unknown time")
-    ident = load("next", 1701)
-    save("next", ident + 1)
-    os.makedirs(path(ident))
-    name, thread = f"repo#{ident}", f"01a28265-f4b9-71f0-b09b-{ident:012d}"
-    launched = {"model": model, "model_from": "asked", "effort": effort, "effort_from": "asked", "at_ms": 1797490000000}
-    rows.append({"name": name, "id": ident, "thread_id": thread, "parent": "repo#1", "agent": family, "model": model,
-                 "account": "P2", "isolation": "host", "state": "running", "task": "Read", "label": opt("--name") or "",
-                 "running_s": 60, "budget_left_s": 60 * int(opt("--budget")) - 60, "quiet_s": 0,
-                 "result_path": path(ident, "result.md"), "requested": {"model": model, "effort": effort},
-                 "launched": launched, "effective_differs": None if family == "codex" else False,
-                 "effective": None if family == "codex" else dict(EFFECTIVE, model=model, effort=effort)})
-    save("helpers.json", rows)
-    if os.path.exists(path("hang_start")):
+    if exists("limit"):
+        limit = load("limit", {})
+        extra = {"retry_after": limit["retry_after"]} if "retry_after" in limit else {}
+        refuse(limit["error"], f"{limit['error']}: the top-level pane has no room for another helper", **extra)
+    label = opt(argv, "--name") or ""
+    if exists("queue"):
+        fd = locked()
+        queue = load("queue.json", {})
+        queue[label] = {"argv": argv, "state": "queued"}
+        save("queue.json", queue)
+        unlock(fd)
+        answer({"label": label, "state": "queued", "position": len(queue), "agent": family, "model": model})
+    if exists("slow_start"):
+        with open(path("slow_start")) as f:
+            time.sleep(float(f.read().strip() or 2))
+    fd = locked()
+    row = new_helper(argv)
+    unlock(fd)
+    if exists("hang_start"):
         time.sleep(5)
-    answer({"name": name, "id": ident, "state": "running", "agent": family, "account": "P2", "model": model, "mode": "auto",
-            "class": "bypass", "isolation": "host", "result_path": path(ident, "result.md"), "others_in_cwd": [],
-            "stop_at": 50, "requested": {"model": model, "effort": effort}, "launched": launched, "effective": None,
-            "effective_differs": None, **({"thread_id": thread} if family == "codex" else {})})
+    if exists("garble"):
+        print('{"ok": true, "result": {"name": "repo#')
+        sys.exit(0)
+    answer({"name": row["name"], "id": row["id"], "state": "running", "agent": family, "account": "P2", "model": model,
+            "mode": "auto", "class": "bypass", "isolation": "host", "result_path": row["result_path"], "others_in_cwd": [],
+            "stop_at": 50, "requested": {"model": model, "effort": effort}, "launched": row["launched"], "effective": None,
+            "effective_differs": None, **({"thread_id": row["thread_id"]} if family == "codex" else {})})
 
 
-def listing(rows):
-    if os.path.exists(path("steps.jsonl")):
+def dequeue(label):
+    """the queued request with this label starts now: its row, or None"""
+    queue = load("queue.json", {})
+    request = queue.pop(label, None)
+    if request is None:
+        return None
+    save("queue.json", queue)
+    return new_helper(request["argv"])
+
+
+def listing():
+    rows = load("helpers.json", [])
+    if exists("steps.jsonl"):
         with open(path("steps.jsonl")) as f:
             first, _, rest = f.read().partition("\n")
         with open(path("steps.jsonl"), "w") as f:
@@ -84,27 +157,76 @@ def listing(rows):
     answer({"helpers": rows})
 
 
+def query(argv):
+    mode = open(path("query_mode")).read().strip() if exists("query_mode") else ""
+    if mode == "exit2":
+        print("marspot-peer: unrecognized subcommand 'status'", file=sys.stderr)
+        sys.exit(2)
+    if mode == "unknown_op":
+        refuse("bad_request", "unknown op: " + " ".join(argv[:2]))
+    if mode == "not_supported":
+        refuse("not_supported", "this marspot does not track starts by dispatch id")
+    if mode == "bad_args":
+        refuse("bad_request", "helper status needs a dispatch id")
+    if exists("hang_query"):
+        time.sleep(5)
+    label = argv[2] if len(argv) > 2 else ""
+    override = load("query_states", {})
+    row = next((r for r in load("helpers.json", []) if r.get("label") == label), None)
+    queued = load("queue.json", {}).get(label)
+    state = override.get(label) or (queued["state"] if queued else "running" if row else "absent")
+    answer({"dispatch": label, "state": state, **({"helper": row} if row and state == "running" else {})})
+
+
+def stop(argv):
+    rows, target = load("helpers.json", []), argv[2]
+    row = next((r for r in rows if r["name"] == target), None)
+    if row is None:
+        queue = load("queue.json", {})
+        if target in queue:
+            if exists("dequeue_on_stop"):
+                dequeue(target)
+                refuse("no_such_pane", f"no helper {target}")
+            queue.pop(target)
+            save("queue.json", queue)
+            answer({"stopped": [target]})
+        refuse("no_such_pane", f"no helper {target}")
+    if row["id"] in load("stop_refuses", []):
+        refuse("busy", f"{target} could not be stopped")
+    if row["id"] not in load("stuck", []):
+        save("helpers.json", [r for r in rows if r is not row])
+        if exists("stop_removes"):
+            for name in ("result.md", "screen"):
+                if os.path.exists(path(row["id"], name)):
+                    os.remove(path(row["id"], name))
+    answer({"stopped": [target]})
+
+
 def main(argv):
-    rows = load("helpers.json", [])
     with open(path("calls"), "a") as log:
         log.write(" ".join(argv[:3]) + "\n")
-    if os.path.exists(path("down")):
+    if exists("down"):
         print("marspot-peer: the app is not running", file=sys.stderr)
         sys.exit(3)
-    if os.path.exists(path("hang")):
+    if exists("hang"):
         time.sleep(5)
     if argv[:2] == ["helper", "start"]:
-        start(argv, rows)
+        start(argv)
+    if argv[:2] == QUERY:
+        query(argv)
+    fd = locked()
+    if argv[:2] == ["test", "dequeue"]:
+        answer(dequeue(argv[2]))
     if argv[:2] == ["helper", "list"]:
-        listing(rows)
-    if argv[:2] not in (["helper", "stop"], ["helper", "extend"], ["pane", "read"]):
+        listing()
+    if argv[:2] == ["helper", "stop"]:
+        stop(argv)
+    if argv[:2] not in (["helper", "extend"], ["pane", "read"]):
         refuse("bad_request", "unknown call: " + " ".join(argv))
+    rows = load("helpers.json", [])
     row = next((r for r in rows if r["name"] == argv[2]), None)
     if row is None:
         refuse("no_such_pane", f"no helper {argv[2]}")
-    if argv[1] == "stop":
-        save("helpers.json", [r for r in rows if r is not row])
-        answer({"stopped": [argv[2]]})
     if argv[1] == "extend":
         row["budget_left_s"] += 60 * int(argv[argv.index("--minutes") + 1])
         save("helpers.json", rows)
@@ -116,4 +238,5 @@ def main(argv):
     answer({"pane": argv[2], "id": row["id"], "text": text, "pos": 1, "cols": 120, "rows": 40, "cursor": [0, 0]})
 
 
-main(sys.argv[1:])
+if __name__ == "__main__":
+    main(sys.argv[1:])

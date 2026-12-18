@@ -33,7 +33,10 @@
 #     ROTATION_AGENT_SCRATCH   its scratch directory on the runner
 #     ROTATION_AGENT_GATE_LOG  the log of the gate it runs
 #
-# exit: 0 recorded · 2 usage (including an executor's start without ROTATION_AGENT_ID, or any start whose id is its name)
+# With ROTATION_PLAN_REVIEW=observe|enforce a `start … rotation` looks for the review of the round's plan
+# (plan_review.py): observe warns without one, enforce refuses.
+#
+# exit: 0 recorded · 3 an executor refused (its round, or the review of its plan) · 2 usage (including an executor's start without ROTATION_AGENT_ID, or any start whose id is its name)
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -149,6 +152,8 @@ fi
 
 # a rotation executor starting or ending moves the manager marker the
 # resume hook reads: present while a round is being managed
+marker_before=$(cat "$MANAGER_ACTIVE_FILE" 2>/dev/null)
+cold_rid=""
 if [ "$ROLE" = rotation ]; then
   if [ "$PHASE" = start ] && [ "$bundle_activation" -eq 0 ]; then
     mkdir -p "$(dirname "$MANAGER_ACTIVE_FILE")"
@@ -195,7 +200,12 @@ if [ "$ROLE" = rotation ] && [ "$PHASE" = start ]; then
   else
     rc=0
     autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" "managerSession=raw:$session_json" || rc=$?
-    if [ "$rc" -eq 5 ]; then exit 3; elif [ "$rc" -ne 0 ]; then exit "$rc"; fi
+    if [ "$rc" -eq 5 ]; then
+      # no round opened: what was set up for it goes back to what it was
+      [ -z "$cold_rid" ] || rm -f "$STATE_DIR/rotation.current"
+      if [ -n "$marker_before" ]; then printf '%s\n' "$marker_before" > "$MANAGER_ACTIVE_FILE"; else rm -f "$MANAGER_ACTIVE_FILE"; fi
+      exit 3
+    elif [ "$rc" -ne 0 ]; then exit "$rc"; fi
     # a rotation executor starting is the round's active start: the wall the
     # active measure counts from (lib.sh autorun_round_measures) begins here,
     # not at the handover that opened the round

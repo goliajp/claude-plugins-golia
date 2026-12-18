@@ -106,22 +106,50 @@ The model and effort a dispatch passes override the definition's, so a dispatch 
 `rotation.conf` `ROTATION_BEST_VIA=helper` runs the three types of the best tier (`designer`, `reviewer-plan`, `debug`) as marspot helpers (agents the marspot terminal runs in panes of their own) instead of subagents: a helper takes any account that still has quota for the model, a subagent only the session's own. It needs `marspot-peer` on `PATH` (`doctor.sh` FAILs `best.via` without it); nothing falls back to a subagent. The default is `subagent`.
 
 ```
-hardev agent launch reviewer-plan --step s3 --try 1 --task-file task.md [--bundle B] [--family claude|codex] [--worktree DIR]
+hardev agent launch reviewer-plan --step s3 --try 1 --task-file task.md [--work W] [--rev N] [--bundle B] [--family claude|codex] [--worktree DIR]
+hardev agent launch reviewer-plan --plan plan.md [--bundle B] --task-file task.md [--family claude|codex]
 hardev agent wait h-0123456789abcdef
+hardev agent cancel W
 ```
 
 `launch` runs in the round's manager session, its executor, or a registered Codex executor. It writes `agent.dispatch` (`via=helper`, an id `h-<16 hex digits>`), starts the helper with the model and effort of the table in force, registers it as `marspot-<id>` and prints the `wait` command. The helper's task is the role file's path, the task file and, for a `reviewer-plan` with `--step` and `--try`, where its verdict is read from. Without them a review is advisory. When no account of the caller's family can take the model, that dispatch ends as `abandoned` `reason=no_account` and the other family's best tier is started; `--family` says which to try first.
 
+With `ROTATION_QUOTA_CMD` in rotation.conf, a dispatch of a work with `--work` or `--step` first asks that command ([configuration.md](configuration.md)) and records its answer as `dispatch.quota`; a dispatch without either does not ask. `wait` and `retry`: nothing starts, exit 7, the first line `QUOTA-WAIT until=<UTC time>` (now plus `waitS`, a minute for `retry`); run the same launch again then, and the work is started once. A line break or other control character in `why` is printed as a space. `switch_family`: the other family is tried. `defer` and `give_up`: exit 4. A command that fails, times out or answers out of shape is recorded as `cmd_failed` and the other family is tried at once, as without the command. The rule of when to wait is the command's: the kernel only counts `retried`, `waited` and `tried` since the work's last helper start and passes them on.
+
+When marspot refuses a start because the top-level pane is full (`limit_count`: it has 8 helper panes; `limit_rate`: 6 opened in the last minute), the dispatch ends `abandoned` with that reason, the other family is not tried, and `launch` exits 7 with the first line `PANE-FULL dispatch=<id> reason=<code>`, with `retry_after=<s>` when marspot gives one. It is no failure of the work: launch again when a helper of the pane has ended.
+
+One piece of work is started once. A dispatch records its work id (`work`), the version of its requirement (`rev`, `--rev`, default 1) and the sha256 of its task file (`contentSha`). The work id is `--work`; without it a dispatch with `--step` belongs to `<project>.<round>.<step>-<type>`, and one with neither is its own work, never compared with another (as before work ids). Reading the log and recording the dispatch happen under the lock of `rotation-state/results/`, the lock `wait` collects under; for the same work:
+
+- an open dispatch of the same rev and try: nothing is started, `launch` prints `EXISTS dispatch=<id>` and its `wait` command and exits 0
+- a dispatch of the same rev and try with another task file, open or collected: `CONFLICT`, exit 2; a new try or rev is needed
+- a `--work` that starts with `<project>.plan.`: exit 2; those ids belong to the reviews of plans ([below](#the-review-of-a-plan-before-its-round))
+- a rev below the work's highest, or a rev that was cancelled: exit 2
+- a rev above: the helpers of the lower revs' open dispatches are first stopped as by `cancel`, their dispatches end `abandoned` `reason=stale`; when one cannot be confirmed gone, exit 6 and nothing starts. A verdict collected for a lower rev no longer counts once a higher rev is dispatched
+- otherwise it starts, as a failed try is dispatched again
+
+A work id names one role's work: the default id of a step carries its type, so a step's design and the review of that design are two works. When a design is revised under a higher `--rev`, give its review a higher `--rev` too, or the verdict collected for the old design still counts. To have a second reviewer on the same try while the first still runs, or after it, give that review its own `--work` or a higher `--rev`: the same work, rev and try is one dispatch (`EXISTS`, or `CONFLICT` with another task file).
+
+The lock is held while marspot is asked to stop a helper, up to a minute each. A command that waits for it says after 10 seconds which process holds it, and after 5 minutes gives up with exit 6, nothing recorded.
+
+`hardev agent cancel <work>` (the callers of `launch`) takes each open dispatch of the work, copies the helper's draft to `rotation-state/results/<dispatch id>.md` (marspot deletes a stopped helper's files), stops the helper or its queued start, sees it gone from marspot's list and only then records `agent.end` `abandoned` `reason=cancelled`. A work with no open dispatch whose latest dispatch ended for no account or a full pane may still be on its way: its launch is asking `ROTATION_QUOTA_CMD`, or was told `QUOTA-WAIT` or `PANE-FULL` and is to run again. cancel then records `dispatch.quota` `decision=cancelled` for that work and rev and prints `CANCELLED work=… rev=…`; the launch still deciding, and every later launch of that rev, exits 2 saying it was cancelled, and a higher `--rev` starts the work. When marspot keeps answering running for a start its list does not show, cancel exits 6 until the 20th time in a row, as `wait` does, and then ends it `cancelled`. Exit 0 cancelled · 1 nothing open · 2 usage · 3 refused · 6 a helper could not be confirmed gone (its dispatch stays open), or the cancel could not be recorded. A launch whose dispatch was cancelled while its helper was starting stops that helper and registers nothing; when that helper cannot be stopped it exits 6. When marspot refuses the start of a dispatch that was cancelled, or replaced by a higher rev, meanwhile, the launch exits 4 too: no second end is recorded, `ROTATION_QUOTA_CMD` is not asked and the other family is not tried.
+
+Like `launch`, cancel of a work other than a plan review needs a round in progress: between two rounds it exits 3, and a helper left over from the last round can be cancelled once the next round is open. Until then it runs on, or is collected with `wait`.
+
+A start that timed out (launch exit 6) may still come up. When a dispatch has no helper yet and marspot cannot be asked about its start, cancel and a higher rev leave it open until two minutes after the dispatch (exit 6, try again then). Once a dispatch has ended without a helper on record, `wait` stops a helper that comes up under its id afterwards. Before it stops a helper, cancel or a higher rev writes `results/<dispatch id>.ending` with its reason; when it is killed before recording the end, the `wait` that finds the helper gone ends the dispatch with that reason (exit 4 `cancelled`, 5 `stale`).
+
+marspot may queue a start: `launch` then prints `QUEUED dispatch=<id>` and the `wait` command and exits 0. When `wait` finds no helper for a dispatch it asks marspot for the start by its dispatch id: queued or starting is exit 6, wait again; running while its list shows no such helper is exit 6 up to the 20th `wait` in a row, then treated as unknown; only when marspot knows nothing of it, two minutes after the dispatch, is it ended `abandoned` `reason=launch cut off`. A marspot without that query is treated as one that knows nothing of it; one that does not answer is exit 6.
+
 | `launch` exit | |
 |---|---|
-| 0 | started |
+| 0 | started, queued by marspot, or already running (`EXISTS`) |
 | 1 | marspot did not start or the kernel could not register the helper |
-| 2 | usage, configuration or tables |
+| 2 | usage, configuration or tables; `CONFLICT`, a lower rev, a cancelled rev |
 | 3 | refused: the caller is not of the round, no round is open, or a hold in enforce mode |
-| 4 | no account in either family; nothing is running |
-| 6 | marspot did not answer within a minute and the helper may be running: the `wait` command it prints finds out |
+| 4 | no account in either family, or `ROTATION_QUOTA_CMD` decided `defer` or `give_up`: nothing is running; or the dispatch was cancelled, or replaced by a higher rev, while its helper started (it was stopped) or while marspot refused the start |
+| 6 | marspot did not answer within a minute, or its answer was not readable, and the helper may be running: the `wait` command it prints finds out; a lower rev's helper could not be stopped; the dispatch was cancelled while its helper started and that helper could not be stopped; or the lock was not free within 5 minutes |
+| 7 | not now, nothing is running: `QUOTA-WAIT until=…` (wait for a quota reset, then launch again) or `PANE-FULL` (marspot's pane is full) |
 
-`wait` polls the helper every 15 seconds and extends its budget when less than 10 minutes are left, up to 6 hours in all. It copies the result to `rotation-state/results/<dispatch id>.md`, compares the model and effort the helper ran on with the dispatch (`agent.verified`, `agent.deviation`, or `agent.unverified` when they cannot be read), records a review's verdict, writes `agent.end`, stops the helper and prints the path. A helper that left no result gets an `agent.end` and no check. Run it in a background shell (Claude) or poll its shell session (Codex), and read the result file when it ends. It can be interrupted and run again, and after the end is on record it only repeats the report. The check carries the sha256 of the result (`resultSha`): a run again takes `results/<dispatch id>.md` for the helper's result only when it has that checksum.
+`wait` polls the helper every 15 seconds and extends its budget when less than 10 minutes are left, up to 6 hours in all. It copies the result to `rotation-state/results/<dispatch id>.md`, compares the model and effort the helper ran on with the dispatch (`agent.verified`, `agent.deviation`, or `agent.unverified` when they cannot be read), records a review's verdict, writes `agent.end`, stops the helper and prints the path. A helper that left no result gets an `agent.end` and no check. Run it in a background shell (Claude) or poll its shell session (Codex), and read the result file when it ends. It can be interrupted and run again, and after the end is on record it only repeats the report. When the helper has a result file and no output for over 5 minutes while marspot still reports it running, `wait` says so once and goes on waiting. marspot does that to a Claude helper whose working directory has a dot in its path (a worktree under `.tmp/` or `.claude/`): it does not find the transcript, and never reports the helper stopped. Look at its pane; until marspot is corrected, give such a helper a directory without a dot. `cancel` keeps what it wrote in `rotation-state/results/<dispatch id>.md`, but as a draft: a review cancelled so does not count. The check carries the sha256 of the result (`resultSha`): a run again takes `results/<dispatch id>.md` for the helper's result only when it has that checksum.
 
 | `wait` exit | |
 |---|---|
@@ -129,13 +157,29 @@ hardev agent wait h-0123456789abcdef
 | 1 | the helper stopped without a result file; the end of its screen is printed, the dispatch is recorded as failed |
 | 2 | usage, or no such helper dispatch |
 | 3 | the helper is stopped at a prompt, which is printed; nothing is recorded: have it answered, then wait again |
-| 4 | abandoned: the helper is gone and left no result, or its launch was cut off |
-| 5 | the round closed first: the result is kept, the review does not count |
-| 6 | marspot does not answer, the launch is still under way, or the end could not be recorded (the helper is then left running): wait again |
+| 4 | abandoned: the helper is gone and left no result, its launch was cut off, or it was cancelled (the first line ends `reason=cancelled`) |
+| 5 | the round closed first: the result is kept, the review does not count; or a higher rev replaced it (the first line ends `reason=stale`) |
+| 6 | marspot does not answer, the start is queued or still under way, or the end could not be recorded (the helper is then left running): wait again |
 
 The verdict is the first line of the result, `REVIEW pass n=0` or `REVIEW changes n=<findings>`: `wait` records it as `design.review` with `hook.event=HelperStop`. Any other first line records no verdict, and the review does not count. Only `launch` and `wait` write these records: `event.sh` refuses `agent.dispatch`, the check events, any `agent.start` or `agent.end` of a helper or its dispatch, and a `design.review` for a helper from anyone, the helper included. In enforce mode the dispatch hook refuses an `Agent` call of the three types (hold `best-via`) and names the `launch` command; in observe mode it records the hold. Permits and `ROTATION_AGENT_TYPE_<TYPE>` do not apply to a helper: it runs on the table's row with the kernel's role file.
 
 `debug` is read-only unless `--worktree` names a worktree the caller made for it; the caller also lands its commits and removes the worktree. `recover.sh` lists every helper dispatch without an end and the command that collects it.
+
+### The review of a plan before its round
+
+`hardev agent launch reviewer-plan --plan FILE [--bundle B] --task-file FILE` has a plan reviewed before the round that carries it out opens; no round needs to be in progress. Only the lane's registered manager session may submit it, not an agent of that session (exit 3). `--step`, `--try`, `--work` and `--rev` do not go with it: the work id is `<project>.plan.<bundle or file name>.<first 8 of the plan's sha256>`, so the same version submitted while its review is open is `EXISTS` and a changed plan is another work. Its `contentSha` is the plan's sha256, so another task file for the same version is no `CONFLICT`. A collected or cancelled version can be submitted again. `hardev agent cancel <work>` by the manager session works without a round too; when the review is waiting on the quota command, or was told `QUOTA-WAIT`, the cancel stops only the launch that was deciding when it came (that launch exits 2 instead of trying the other family), and the same plan submitted after the cancel launches. So the launch run again at the time `QUOTA-WAIT` named starts the review although it was cancelled: stop whatever would repeat it. A launch that had read the log before the cancel is stopped by it. The cancel's `dispatch.quota` belongs to no round either.
+
+A plan can be submitted while a round runs, whatever `ROTATION_PLAN_REVIEW` says. It is then not held by the holds of that round either ([dispatch records](#dispatch-records)). None of its events belongs to a round (`rotationId` null), whichever is in progress, so a round that opens or closes before it is collected does not make it late. `wait` records the verdict as `plan.review`, which `event.sh` refuses from anyone; no other review that passes leaves one. `event.sh` also refuses a `rotation.start` and an `agent.start` carrying `agent.reopened`, in every mode: the first is written only by `agent_log.sh start … rotation` after the check, the second only by `trigger.sh self`, so neither can register an executor past the check.
+
+With `ROTATION_PLAN_REVIEW=observe` or `enforce`, the registration of an executor looks for a review its round may open on and records its dispatch id in `rotation.start` (and `agent.start`) as `planReview`:
+
+- a round bound to a bundle takes the newest review submitted with that `--bundle` of this round's plan, `r<n>.plan.md` or its frozen copy `r<n>.plan.<sha8>.md` in the bundle's directory, and only when the reviewed sha256 is that of the version the round was bound to: a file that merely has the name of a frozen copy opens nothing; a review of `bundle.md`, of another round's plan or of any other file of the bundle opens no round
+- a round declared outside every bundle (`round bind --none`) takes reviews submitted without `--bundle`
+- in a project without bundles that sets `ROTATION_PLAN_FILE` in `rotation.conf`, only a review of that file counts; one that does not set it takes the newest review of any path, so set it before turning `enforce` on
+
+It is valid when its verdict is pass, its `agent.end` is `ok`, the file still has the reviewed sha256, and no other round opened on it. Without one, `observe` prints `PLAN REVIEW WARNING` and `enforce` `PLAN REVIEW REFUSED` (exit 3, nothing registered), each with the reason. A further executor of the same round goes on the review the round was opened on. A round opened while `ROTATION_PLAN_REVIEW` was `off` (or in `observe` without a valid review) has none: when `enforce` is turned on while it is open, its next executor registers with a `PLAN REVIEW WARNING`, and the check starts with the next round. Progress written into the plan meanwhile does not stop it: it gets a warning, and `planSha256` in its `rotation.start` is the file's sha256 at that time (null when the file is gone).
+
+With `enforce`, a round that an executor has opened takes no bundle and no other version of its round plan any more: `round bind` and `rplan start` are refused (exit 3, `PLAN REVIEW REFUSED`), since the plan of that bundle would be carried out without a check. Bind the round before its executor registers. `observe` and `off` still record a late binding.
 
 ### Dispatch records
 

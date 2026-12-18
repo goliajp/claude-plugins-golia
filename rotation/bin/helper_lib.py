@@ -16,6 +16,7 @@ from review_identity import fields
 BIN = os.path.dirname(os.path.abspath(__file__))
 KDIR = os.path.dirname(BIN)
 STOP = {"event": "HelperStop"}
+OUTSIDE = ""  # the round of an event that belongs to none: its rotationId is null, not the round in progress
 VERDICT = re.compile(r"REVIEW (pass|changes) n=(\d+)\s*")
 TIMEOUT = 60  # seconds one marspot-peer call may take
 WRITER = ('SCRIPT_DIR=$0; . "$SCRIPT_DIR/lib.sh"; . "$SCRIPT_DIR/review_effects.sh"; '
@@ -23,9 +24,10 @@ WRITER = ('SCRIPT_DIR=$0; . "$SCRIPT_DIR/lib.sh"; . "$SCRIPT_DIR/review_effects.
 
 
 class MarspotError(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code, message, answer=None):
         super().__init__(message)
         self.code = code
+        self.answer = answer  # the refusal as marspot sent it, when it sent one
 
 
 def marspot(*args, text=None):
@@ -41,9 +43,14 @@ def marspot(*args, text=None):
     except ValueError:
         answer = None
     if not isinstance(answer, dict):
-        raise MarspotError("no_answer", (done.stderr or done.stdout).strip() or f"marspot-peer exit {done.returncode}")
+        why = (done.stderr or done.stdout).strip() or f"marspot-peer exit {done.returncode}"
+        # exit 0 with no JSON: the request was taken and its answer lost. exit 2 with none: a call it does not know
+        raise MarspotError({0: "garbled", 2: "unsupported"}.get(done.returncode, "no_answer"), why)
     if answer.get("ok") is not True:
-        raise MarspotError(answer.get("error") or "no_answer", answer.get("message") or done.stdout.strip())
+        code, message = answer.get("error") or "no_answer", answer.get("message") or done.stdout.strip()
+        if code == "not_supported" or (code == "bad_request" and str(message).startswith("unknown op")):
+            code = "unsupported"
+        raise MarspotError(code, message, answer)
     return fields(answer.get("result"))
 
 
@@ -56,10 +63,10 @@ def listed():
 
 
 def record(kind, round_id=None, **body):
-    """append one event through the kernel's writer; its exit code"""
+    """append one event through the kernel's writer; its exit code. Without round_id it gets the round in progress"""
     env = dict(os.environ)
     env.pop("ROTATION_REVIEW_ROUND", None)
-    if round_id:
+    if round_id is not None:
         env["ROTATION_REVIEW_ROUND"] = round_id
     pairs = [f"{key}=raw:{json.dumps(value, ensure_ascii=False, separators=(',', ':'))}" for key, value in body.items()]
     return subprocess.run(["bash", "-c", WRITER, BIN, kind, *pairs], env=env).returncode
@@ -77,22 +84,32 @@ def find_dispatch(events, ident):
                  and e["dispatch"].get("via") == "helper"), None)
 
 
+def round_of(event):
+    """the round to record a dispatch's later events under"""
+    return event.get("rotationId") or OUTSIDE
+
+
 def find_start(events, ident):
     return next((e["agent"] for e in events if e.get("kind") == "agent.start" and fields(e.get("agent")).get("via") == "helper"
                  and fields(e.get("dispatch")).get("id") == ident), None)
 
 
-def outcome(events, ident):
-    """how a helper dispatch ended: ok | fail | abandoned, `late` when its round had closed before, None while open"""
+def ending(events, ident):
+    """how a helper dispatch ended, (status, reason): status ok | fail | abandoned, `late` when its round had closed
+    before; None while open"""
     for e in events:
         if (e.get("kind") == "agent.end" and fields(e.get("hook")).get("event") == "HelperStop"
                 and fields(e.get("dispatch")).get("id") == ident):
-            return e["agent"].get("status")
+            return e["agent"].get("status"), e["agent"].get("reason")
         rejection = fields(e.get("reviewRejection"))
         if (e.get("kind") == "review.rejected" and rejection.get("class") == "late-end"
                 and rejection.get("dispatch") == ident):
-            return "late"
+            return "late", None
     return None
+
+
+def outcome(events, ident):
+    return (ending(events, ident) or (None,))[0]
 
 
 # the kinds only the kernel writes (writer=hook, or refused by event.sh): an event of any other kind is anybody's

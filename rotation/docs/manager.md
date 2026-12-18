@@ -32,6 +32,17 @@ do (`docs/roles.md`, Best-tier roles as helpers). marspot also sends you a notic
 when a helper stops, titled `design:`, `plan-review:` or `debug:`: do not act on
 it or forward it, end your turn. The `wait` is what collects the result.
 
+### Review of a plan before its round opens
+
+With `ROTATION_BEST_VIA=helper`, submit the next round's plan before you register its executor, with or without a
+round in progress: `hardev agent launch reviewer-plan --plan FILE [--bundle B] --task-file FILE`, then the `wait`
+command it prints. Only the lane's registered manager session may submit one. After findings, change the plan and
+submit it again: the changed file is another piece of work. With `ROTATION_PLAN_REVIEW=enforce` the registration of
+an executor is refused (exit 3, `PLAN REVIEW REFUSED: …` with the reason) until a valid review is on record; with
+`observe` it warns. A round bound to a bundle needs the review of its own `r<n>.plan.md`, not of `bundle.md`, and must be bound before its executor registers; a project
+without bundles that sets `ROTATION_PLAN_FILE` submits that file. The rules are in
+[roles.md](roles.md#the-review-of-a-plan-before-its-round).
+
 ## Red lines
 
 - No commits, no source changes, no builds, no gate / sweep / bench / close segment by hand, no diff review, no workers of your own, no `trigger.sh self`. `trigger.sh manual` only when the operator says so, and only the operator's terminal can run it.

@@ -85,7 +85,7 @@ A `reviewer-plan` started with `hardev agent launch` is registered by the kernel
 ([roles.md](roles.md#best-tier-roles-as-helpers)).
 
 A second result for the same dispatch is refused and logged with its reason. Separate reviewers on one try each
-have their own dispatch and result. An early Claude result is recorded as pending until the real SubagentStop
+have their own dispatch and result (as helpers, each with its own `--work` or `--rev`). An early Claude result is recorded as pending until the real SubagentStop
 check confirms the same identity and dispatch. Before that check, it cannot affect the arbiter or redesign,
 including a passing design review. The first effective implementation result automatically calls the arbiter
 after the event is written, for the result's step and try while that try is current and the round is open.
