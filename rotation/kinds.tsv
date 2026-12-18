@@ -17,7 +17,7 @@ plan.review	hook	no	-	agent wait: the verdict of a plan review made outside any 
 permit.issue	executor	no	permit.id permit.type permit.model permit.effort permit.step	one escalated dispatch
 permit.use	hook	no	-	the dispatch hook took a permit
 deviation.reported	job	no	-	watchdog.sh: the deviations it reported
-rotation.start	executor	yes	-	agent_log.sh start of an executor
+rotation.start	executor	yes	-	agent_log.sh start of an executor; event.sh refuses it
 rotation.end	job	yes	-	trigger.sh
 trigger.result	job	yes	-	trigger.sh
 executor.waiting	executor	yes	-	what the executor waits on; event.sh checks the alternatives

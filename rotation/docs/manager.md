@@ -39,7 +39,9 @@ round in progress: `hardev agent launch reviewer-plan --plan FILE [--bundle B] -
 command it prints. Only the lane's registered manager session may submit one. After findings, change the plan and
 submit it again: the changed file is another piece of work. With `ROTATION_PLAN_REVIEW=enforce` the registration of
 an executor is refused (exit 3, `PLAN REVIEW REFUSED: …` with the reason) until a valid review is on record; with
-`observe` it warns. The rules are in [roles.md](roles.md#the-review-of-a-plan-before-its-round).
+`observe` it warns. A round bound to a bundle needs the review of its own `r<n>.plan.md`, not of `bundle.md`; a project
+without bundles that sets `ROTATION_PLAN_FILE` submits that file. The rules are in
+[roles.md](roles.md#the-review-of-a-plan-before-its-round).
 
 ## Red lines
 
