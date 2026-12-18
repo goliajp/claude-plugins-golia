@@ -23,12 +23,12 @@
 # Needs ROTATION_BEST_VIA=helper in rotation.conf and marspot-peer on PATH; there is no fallback to a subagent.
 #
 # exit, launch: 0 started, queued, or EXISTS · 1 marspot could not start it · 2 usage, configuration, a table error,
-#               CONFLICT, a lower or cancelled rev · 3 refused (the caller is not of this round, or a hold) · 4 neither
-#               family has an account for its model, or the dispatch was cancelled as it started · 6 marspot did not
-#               answer in time, the helper may be running (the wait command it prints finds out), a lower rev's helper
-#               or a cancelled start could not be stopped, or the results lock was not free in 5 minutes · 7 not now,
-#               nothing running: QUOTA-WAIT until=<time> (ROTATION_QUOTA_CMD said wait or retry) or PANE-FULL (marspot's
-#               pane is full)
+#               CONFLICT, a lower or cancelled rev, a --work of a plan review · 3 refused (the caller is not of this
+#               round, or a hold) · 4 neither family has an account for its model, or the dispatch was cancelled or
+#               replaced as it started · 6 marspot did not answer in time, the helper may be running (the wait command
+#               it prints finds out), a lower rev's helper or a cancelled start could not be stopped, or the results
+#               lock was not free in 5 minutes · 7 not now, nothing running: QUOTA-WAIT until=<time>
+#               (ROTATION_QUOTA_CMD said wait or retry) or PANE-FULL (marspot's pane is full)
 # exit, wait:   0 result collected · 1 the helper finished without a result file · 2 usage · 3 it is stopped at a prompt
 #               (nothing recorded: answer it, then wait again) · 4 the helper is gone and left no result · 5 the round had
 #               closed: the result is kept, the review does not count, or stale · 6 marspot does not answer, the start is

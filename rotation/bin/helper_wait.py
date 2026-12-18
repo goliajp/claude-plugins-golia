@@ -26,6 +26,7 @@ LONGEST = 360       # minutes, marspot's own limit
 # polls a helper may be stopped with neither a result nor a prompt (it can be waiting on its own background command),
 # and polls marspot may fail to answer, before `wait` gives up
 PATIENCE = 20
+QUIET = 300  # seconds without output after which a running helper with a result file is remarked on
 EXITS = {"ok": 0, "fail": 1, "abandoned": 4, "late": 5}
 REASONS = {"cancelled": 4, "stale": 5}  # an abandoned dispatch ended by cancel, or by a launch of a higher rev
 CHOICE = re.compile(r"^\s*[│|]?\s*[❯›>]\s*\d+\.\s", re.M)
@@ -68,10 +69,19 @@ def extend(row):
     return True
 
 
+def remark(row, answered):
+    """whether it was said that a helper marspot reports running looks finished; `wait` goes on waiting all the same"""
+    quiet = row.get("quiet_s")
+    if looks_done := isinstance(quiet, int) and quiet > QUIET and answered():
+        say(f"{row['name']} has a result file and no output for {quiet // 60} min, but marspot still reports it running: look "
+            "at its pane. marspot misses the stop of a Claude helper whose working directory has a dot in its path. Still waiting")
+    return looks_done
+
+
 def poll(helper, interval, answered):
     """wait until the helper has finished or is gone: (state, its last row, screen), state being done | silent | gone |
     prompt | unreachable. `answered` tells whether its result is there"""
-    row, idle, deaf, extending = None, 0, 0, True
+    row, idle, deaf, extending, remarked = None, 0, 0, True, False
     while True:
         try:
             rows = listed()
@@ -98,6 +108,7 @@ def poll(helper, interval, answered):
         else:
             idle = 0
             extending = extending and extend(row)
+            remarked = remarked or remark(row, answered)
         time.sleep(interval)
 
 

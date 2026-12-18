@@ -78,7 +78,7 @@ ROTATION_WORKER_STALE=1200
 # ROTATION_PLAN_REVIEW=observe
 # with helpers: the command asked whether to wait for a quota reset or try the other family when marspot has no account
 # (one JSON line in on stdin, one out); unset = the other family at once. Its time limit in seconds, kernel default 60
-# ROTATION_QUOTA_CMD=
+# ROTATION_QUOTA_CMD=<absolute path>/bin/dispatch quota-decide
 # ROTATION_QUOTA_TIMEOUT_S=60
 # the gate: adapter_run.sh exports the gated commit clean and runs the gate command with ROTATION_GATE_TREE (sync
 # that, not the main tree) and ROTATION_GATE_SHA; 0 = off. Kernel default 1

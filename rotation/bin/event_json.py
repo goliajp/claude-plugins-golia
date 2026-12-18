@@ -75,6 +75,14 @@ if out["kind"] in ("agent.start", "rotation.start") and os.environ.get("ROTATION
         print(f"PLAN REVIEW {'REFUSED' if refused else 'WARNING'}: {said}", file=sys.stderr)
     if refused:
         sys.exit(5)
+if out["kind"] == "rplan.start" and os.environ.get("ROTATION_PLAN_REVIEW") == "enforce":
+    sys.dont_write_bytecode = True
+    from dispatch_audit import read_events
+    from plan_review import late_binding
+
+    if problem := late_binding(out, read_events(dest)):
+        print(f"PLAN REVIEW REFUSED: {problem}", file=sys.stderr)
+        sys.exit(5)
 records = [out]
 if origin := out.pop("reviewHookRound", None):
     sys.dont_write_bytecode = True

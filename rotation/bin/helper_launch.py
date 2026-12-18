@@ -26,8 +26,8 @@ BUDGET = {"reviewer-plan": 60}
 DEFAULT_BUDGET = 180
 
 
-def die(message, code=2):
-    print(f"agent launch: {message}", file=sys.stderr)
+def die(message, code=2, verb="launch"):
+    print(f"agent {verb}: {message}", file=sys.stderr)
     sys.exit(code)
 
 
@@ -57,6 +57,8 @@ def arguments(argv):
         if why:
             die(why)
         a.work = plan_review.work_id(a.plan)
+    elif a.work and a.work.startswith(reserved := plan_review.work_prefix()):
+        die(f"--work {a.work}: the work ids that start with {reserved} are those of plan reviews (launch reviewer-plan --plan FILE)")
     return a
 
 
@@ -72,15 +74,16 @@ def running_agent(events, ident):
     return bool(live)
 
 
-def caller_of(events):
+def caller_of(events, verb="launch"):
     """the round's manager session, an executor subagent of it (same session id), or a registered Codex executor"""
     session = caller_session(strict=True)
     if not session:
-        die("run it from one Claude or Codex session; set ROTATION_AGENT_FAMILY if both session ids are present")
+        die("run it from one Claude or Codex session; set ROTATION_AGENT_FAMILY if both session ids are present",
+            verb=verb)
     thread = session.removeprefix("codex:")
     registered = thread != session and running_agent(events, thread)
     if not registered and session != manager_session(events):
-        die(f"session {session} is neither this round's manager nor a registered executor", 3)
+        die(f"session {session} is neither this round's manager nor a registered executor", 3, verb)
     return {"agentId": thread if registered else os.environ.get("CLAUDE_CODE_AGENT_ID"), "agentType": None,
             "effort": None, "session": session}
 
@@ -124,6 +127,18 @@ def abandon(a, role, row, ident, round_id, reason, **known):
     record("agent.end", round_id, dispatch={"id": ident}, hook=STOP,
            agent=dict({"name": f"{a.type}-{ident}", "role": role["kernel_role"], "model": row["model"], "via": "helper",
                        "status": "abandoned", "reason": reason}, **known))
+
+
+def not_started(a, role, row, ident, round_id, error, log, state_dir):
+    """marspot refused the start: end the dispatch, unless a cancel or a higher rev has ended it meanwhile; then the
+    launch stops here"""
+    with work_lib.locked(state_dir):
+        ended = ending(read_events(log), ident)
+        if ended is None:
+            abandon(a, role, row, ident, round_id, error.code)
+    if ended:
+        die(f"{ident} ended {'/'.join(filter(None, ended))} while marspot answered its start ({error.code}): nothing is "
+            "running and nothing else is tried", 4)
 
 
 def register(a, role, row, ident, round_id, title, started, log, state_dir):
@@ -211,7 +226,7 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
     except MarspotError as e:
         if e.code in ("timeout", "garbled"):  # it may have started all the same: `wait` finds it by its label, or ends the dispatch
             die(f"{e}; the helper may be running. Find out with: {shlex.join(hardev('agent', 'wait', ident))}", 6)
-        abandon(a, role, row, ident, round_id, e.code)
+        not_started(a, role, row, ident, round_id, e, log, state_dir)
         if e.code in quota_lib.PANE_FULL:
             quota_lib.pane_full(ident, e)
         if e.code == "no_account":

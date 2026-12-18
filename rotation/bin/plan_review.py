@@ -39,11 +39,15 @@ def submitted(a):
             "path": canonical(a.plan, os.environ["ROTATION_PROJECT_DIR"]), "sha256": sha}, None
 
 
+def work_prefix():
+    """what the work id of every plan review of this project starts with; launch refuses it as a --work"""
+    return f"{os.environ.get('ROTATION_PROJECT_NAME') or project_name()}.plan."
+
+
 def work_id(plan):
     """a changed plan is another piece of work"""
-    project = os.environ.get("ROTATION_PROJECT_NAME") or project_name()
     subject = re.sub(r"[^A-Za-z0-9._-]", "-", plan["bundle"] or os.path.basename(plan["path"]))
-    return f"{project}.plan.{subject}.{plan['sha256'][:8]}"
+    return f"{work_prefix()}{subject}.{plan['sha256'][:8]}"
 
 
 def brief(plan):
@@ -66,10 +70,11 @@ def submitter(events):
 def not_cancelled(events, since):
     """the log without the plan reviews that were cancelled: only the manager submits and cancels them, so a version
     submitted again after a cancel is meant. A cancel recorded after `since`, where this launch read the log first,
-    was of this launch while it waited on the quota command: it still stops it"""
+    came to this launch while it was under way: it still stops it"""
+    before = events[:since]
     return [e for i, e in enumerate(events)
             if not (e.get("kind") == "agent.dispatch" and fields(e.get("dispatch")).get("plan")
-                    and ending(events, e["dispatch"]["id"]) == ("abandoned", "cancelled"))
+                    and ending(before, e["dispatch"]["id"]) == ("abandoned", "cancelled"))
             and not (i < since and e.get("kind") == "dispatch.quota" and fields(e.get("quota")).get("decision") == "cancelled")]
 
 
@@ -92,13 +97,15 @@ def conclude(events, dispatch, agent, content):
 
 def of_this_round(review, bound, project):
     """whether a review is one the round may open on: for a round bound to a bundle, of that bundle's plan for this
-    round (r<n>.plan.md or its frozen copy; bundle.md and other files of the bundle are no round plan); for a round
+    round (r<n>.plan.md or its frozen copy; bundle.md and other files of the bundle are no round plan) with the content
+    the round was bound to, since a file's name does not say it is the frozen copy; for a round
     bound to none, of a plan submitted without a bundle; in a project without bundles, of ROTATION_PLAN_FILE when
     rotation.conf sets it, else of any file"""
     if bound:
         plan = bound.get(review.get("bundle"))
         number = ROUND_PLAN.fullmatch(os.path.basename(review["path"]))
-        return plan is not None and number is not None and int(number[1]) == plan.get("n")
+        return (plan is not None and number is not None and int(number[1]) == plan.get("n")
+                and review.get("sha256") == plan.get("sha256"))
     if os.environ.get("ROTATION_PLAN_MODE") == "bundles":
         return not review.get("bundle")
     named = os.environ.get("ROTATION_PLAN_FILE")
@@ -167,9 +174,24 @@ def opening(start, events, log):
             return {"planReview": review["dispatch"]}, None
         flaws.append(why)
     named = os.environ.get("ROTATION_PLAN_FILE") if os.environ.get("ROTATION_PLAN_MODE") != "bundles" else None
-    what = (f"bundle {' '.join(bound)}" if bound else f"{canonical(named, project)} (ROTATION_PLAN_FILE)" if named
+    plans = " ".join(f"{bundle} r{plan.get('n')} as bound (sha256 {str(plan.get('sha256'))[:8]})" for bundle, plan in bound.items())
+    what = (f"bundle {plans}" if bound else f"{canonical(named, project)} (ROTATION_PLAN_FILE)" if named
             else "a plan of this lane")
     return None, f"{'; '.join(flaws) or f'no review of {what} is on record'}; {SUBMIT}"
+
+
+def late_binding(row, events):
+    """why a round plan cannot be bound to the round now, or None: an executor has opened the round, on another review
+    or on none, and goes on without a check of this plan. A repeat of the binding it opened with is not looked at here"""
+    rid, plan = row.get("rotationId"), fields(row.get("rplan"))
+    start = next((e for e in events if e.get("kind") == "rotation.start" and e.get("rotationId") == rid), None)
+    if not rid or not start or any(
+            e.get("kind") == "rplan.start" and e.get("rotationId") == rid and all(
+                fields(e.get("rplan")).get(key) == plan.get(key) for key in ("bundle", "n", "sha256")) for e in events):
+        return None
+    on = f"the review {start['planReview']}" if start.get("planReview") else "no plan review"
+    return (f"round {rid} was opened on {on}: {plan.get('bundle')} r{plan.get('n')} cannot be bound to it any more; "
+            "bind a round before its executor registers")
 
 
 def admit(row, events, log):

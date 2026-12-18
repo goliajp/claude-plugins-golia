@@ -127,3 +127,21 @@ pause_at() {
   wait "$job" 2>/dev/null
   return 0
 }
+
+# a gate in front of the stand-in: while $STANDIN/gate_start exists, a start says $STANDIN/starting and is answered once
+# $TMP/release is there
+gated_marspot() {
+  local real
+  real=$(readlink "$TMP/path/marspot-peer")
+  cat > "$TMP/gated" <<SH
+#!/bin/sh
+if [ "\$1 \$2" = "helper start" ] && [ -f "\$STANDIN/gate_start" ]; then
+  touch "\$STANDIN/starting"; i=0
+  while [ ! -f "$TMP/release" ] && [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done
+fi
+exec "$real" "\$@"
+SH
+  chmod +x "$TMP/gated"
+  mv -f "$TMP/gated" "$TMP/path/marspot-peer"
+}
+appears() { local i=0; until [ -e "$1" ] || [ $i -ge 300 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }
