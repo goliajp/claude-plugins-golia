@@ -41,9 +41,14 @@ def marspot(*args, text=None):
     except ValueError:
         answer = None
     if not isinstance(answer, dict):
-        raise MarspotError("no_answer", (done.stderr or done.stdout).strip() or f"marspot-peer exit {done.returncode}")
+        why = (done.stderr or done.stdout).strip() or f"marspot-peer exit {done.returncode}"
+        # exit 0 with no JSON: the request was taken and its answer lost. exit 2 with none: a call it does not know
+        raise MarspotError({0: "garbled", 2: "unsupported"}.get(done.returncode, "no_answer"), why)
     if answer.get("ok") is not True:
-        raise MarspotError(answer.get("error") or "no_answer", answer.get("message") or done.stdout.strip())
+        code, message = answer.get("error") or "no_answer", answer.get("message") or done.stdout.strip()
+        if code == "not_supported" or (code == "bad_request" and str(message).startswith("unknown op")):
+            code = "unsupported"
+        raise MarspotError(code, message)
     return fields(answer.get("result"))
 
 
@@ -82,17 +87,22 @@ def find_start(events, ident):
                  and fields(e.get("dispatch")).get("id") == ident), None)
 
 
-def outcome(events, ident):
-    """how a helper dispatch ended: ok | fail | abandoned, `late` when its round had closed before, None while open"""
+def ending(events, ident):
+    """how a helper dispatch ended, (status, reason): status ok | fail | abandoned, `late` when its round had closed
+    before; None while open"""
     for e in events:
         if (e.get("kind") == "agent.end" and fields(e.get("hook")).get("event") == "HelperStop"
                 and fields(e.get("dispatch")).get("id") == ident):
-            return e["agent"].get("status")
+            return e["agent"].get("status"), e["agent"].get("reason")
         rejection = fields(e.get("reviewRejection"))
         if (e.get("kind") == "review.rejected" and rejection.get("class") == "late-end"
                 and rejection.get("dispatch") == ident):
-            return "late"
+            return "late", None
     return None
+
+
+def outcome(events, ident):
+    return (ending(events, ident) or (None,))[0]
 
 
 # the kinds only the kernel writes (writer=hook, or refused by event.sh): an event of any other kind is anybody's

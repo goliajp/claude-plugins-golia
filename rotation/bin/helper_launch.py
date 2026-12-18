@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Start a best-tier role as a marspot helper and put it on the round's record (agent_helper.sh launch)."""
 import argparse
+import contextlib
 import hashlib
 import os
 import re
@@ -11,7 +12,8 @@ import sys
 
 from dispatch_audit import read_events
 from dispatch_holds import holds
-from helper_lib import KDIR, STOP, MarspotError, hardev, marspot, record
+import work_lib
+from helper_lib import KDIR, STOP, MarspotError, ending, find_start, hardev, marspot, record
 from manager_auth import caller_session, manager_session
 from review_append import current_round, observed_round
 from review_identity import fields
@@ -36,7 +38,11 @@ def arguments(argv):
     p.add_argument("--bundle")
     p.add_argument("--family", choices=FAMILIES)
     p.add_argument("--worktree")
+    p.add_argument("--work")
+    p.add_argument("--rev", type=int, default=1)
     a = p.parse_args(argv)
+    if a.work is not None and not work_lib.WORK.fullmatch(a.work) or a.rev < 1:
+        die("--work is a work id ([A-Za-z0-9._-]), --rev a positive number")
     if (a.step is None) != (a.attempt is None):
         die("--step and --try go together")
     if a.step is not None and not (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.step) and a.attempt > 0):
@@ -97,6 +103,8 @@ def start(a, role, row, ident, title, text):
     if row["family"] == "claude" and role["claude_md"] == "omit":
         words += ["--setting-sources", "", "--strict-mcp-config"]
     started = marspot(*words, "--json", "-", text=text)
+    if started.get("state") in work_lib.WAITING and not started.get("id"):
+        return None
     if not started.get("id") or not started.get("name"):
         raise MarspotError("no_answer", f"the start answer names no helper: {started}")
     return started
@@ -108,8 +116,23 @@ def abandon(a, role, row, ident, round_id, reason, **known):
                        "status": "abandoned", "reason": reason}, **known))
 
 
-def register(a, role, row, ident, round_id, title, started):
+def register(a, role, row, ident, round_id, title, started, log, state_dir):
     """agent.start under the helper's id; a review also declares the dispatch it answers"""
+    with work_lib.locked(state_dir):
+        events = read_events(log)
+        if agent := find_start(events, ident):  # a wait found it first
+            return agent
+        if ended := ending(events, ident):
+            try:
+                marspot("helper", "stop", started["name"], "--json")
+            except MarspotError as e:
+                die(f"{ident} ended {'/'.join(filter(None, ended))} while its helper started, and {started['name']} "
+                    f"could not be stopped ({e.code}): {e}", 4)
+            die(f"{ident} ended {'/'.join(filter(None, ended))} while its helper started: stopped {started['name']}", 4)
+        return enroll(a, role, row, ident, round_id, title, started)
+
+
+def enroll(a, role, row, ident, round_id, title, started):
     agent = {"name": f"{a.type}-{ident}", "role": role["kernel_role"], "model": row["model"], "task": title, "report": None,
              "id": f"marspot-{started['id']}", "type": a.type, "family": row["family"], "via": "helper",
              "helper": {"name": started["name"], "id": str(started["id"]), "account": started.get("account"),
@@ -127,7 +150,23 @@ def register(a, role, row, ident, round_id, title, started):
     die(f"{started['name']} could not be registered (the round may have closed): stopped it", 1)
 
 
-def launch(a, tables, family, caller, held, round_id, task):
+def claim(a, log, state_dir, work, sha):
+    """with the lock held: whether this work may start now; prints EXISTS and exits 0 when it runs already"""
+    verdict, found = work_lib.judge(read_events(log), work, a.rev, a.attempt, sha)
+    if verdict == "exists":
+        print(f"EXISTS dispatch={found['id']} work={work} rev={a.rev}")
+        print(f"wait: {shlex.join(hardev('agent', 'wait', found['id']))}")
+        sys.exit(0)
+    if verdict == "conflict":
+        die(f"CONFLICT: {found['id']} is rev {a.rev} of {work} with another task file: give it --rev {a.rev + 1}")
+    if verdict == "refuse":
+        die(found)
+    for d in found if verdict == "stale" else ():
+        if why := work_lib.stop_dispatch(log, state_dir, d["id"], "stale"):
+            die(f"rev {d.get('rev') or 1} of {work} is still running and was not stopped, nothing started: {why}", 6)
+
+
+def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
     """one family's try: (agent, None), or (None, why) when marspot has no account for its model"""
     role, row = tables.resolve(a.type, family)
     ident = f"h-{secrets.token_hex(8)}"
@@ -143,24 +182,31 @@ def launch(a, tables, family, caller, held, round_id, task):
            "promptSha": hashlib.sha256(text.encode()).hexdigest()[:16],
            "expected": {"model": row["model"], "effort": row["effort"], "tier": role["tier"], "row": row["id"]},
            "projectType": False, "mismatch": [], "held": held, "tables": tables.shas}
-    if record("agent.dispatch", round_id, dispatch=doc) != 0:
-        die("the dispatch could not be recorded; nothing was started", 1)
+    work, compared = work_lib.work_of(a, round_id, ident)
+    doc.update(work=work, rev=a.rev, contentSha=work_lib.sha_of(a.task_file))
+    with work_lib.locked(state_dir) if compared else contextlib.nullcontext():
+        if compared and not refused:
+            claim(a, log, state_dir, work, doc["contentSha"])
+        if record("agent.dispatch", round_id, dispatch=doc) != 0:
+            die("the dispatch could not be recorded; nothing was started", 1)
     if refused:
         die("; ".join(h["why"] for h in held), 3)
     try:
         started = start(a, role, row, ident, title, text)
     except MarspotError as e:
-        if e.code == "timeout":  # it may have started all the same: `wait` finds it by its label, or ends the dispatch
+        if e.code in ("timeout", "garbled"):  # it may have started all the same: `wait` finds it by its label, or ends the dispatch
             die(f"{e}; the helper may be running. Find out with: {shlex.join(hardev('agent', 'wait', ident))}", 6)
         abandon(a, role, row, ident, round_id, e.code)
         if e.code == "no_account":
             return None, f"{family} {row['model']}: {e}"
         die(f"marspot did not start {family} {row['model']} ({e.code}): {e}", 1)
-    return (ident, register(a, role, row, ident, round_id, title, started), row), None
+    if started is None:
+        return (ident, None, row), None
+    return (ident, register(a, role, row, ident, round_id, title, started, log, state_dir), row), None
 
 
 def main(argv):
-    log, _, *rest = argv
+    log, state_dir, *rest = argv
     a = arguments(rest)
     if os.environ.get("ROTATION_BEST_VIA") != "helper":
         die("rotation.conf does not set ROTATION_BEST_VIA=helper: dispatch this role as a subagent (hardev agent brief)")
@@ -188,7 +234,7 @@ def main(argv):
         held = holds(events, round_id, a.type, a.step)
         refusals = []
         for fam in (family, *(f for f in FAMILIES if f != family)):
-            done, why = launch(a, tables, fam, caller, held, round_id, task)
+            done, why = launch(a, tables, fam, caller, held, round_id, task, log, state_dir)
             if done:
                 break
             refusals.append(why)
@@ -198,6 +244,10 @@ def main(argv):
     except TableError as e:
         die(e)
     ident, agent, row = done
+    if agent is None:
+        print(f"QUEUED dispatch={ident} family={row['family']} model={row['model']}: marspot starts it when it has room")
+        print(f"wait: {shlex.join(hardev('agent', 'wait', ident))}")
+        return 0
     print(f"LAUNCHED dispatch={ident} helper={agent['helper']['name']} agent={agent['name']} id={agent['id']} "
           f"family={row['family']} model={row['model']} effort={row['effort']}")
     if agent["role"] == "reviewer" and not a.step:

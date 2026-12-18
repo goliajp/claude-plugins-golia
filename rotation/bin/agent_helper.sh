@@ -29,8 +29,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lane_lib.sh"
 
 case "${1:-}" in
-  launch|wait) verb=$1; shift ;;
-  *) echo "usage: agent_helper.sh launch <type> --task-file FILE [options] | wait <dispatch id> [--interval SECONDS]" >&2; exit 2 ;;
+  launch|wait|cancel) verb=$1; shift ;;
+  *) echo "usage: agent_helper.sh launch <type> --task-file FILE [options] | wait <dispatch id> [--interval SECONDS] | cancel <work>" >&2; exit 2 ;;
 esac
 if [ -z "$ROTATION_LANE" ] && in_lane=$(autorun_lane_of_cwd) && [ -n "$in_lane" ]; then
   echo "agent $verb: $PWD is lane $in_lane's tree: run it with hardev --lane $in_lane" >&2

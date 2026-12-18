@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Wait for a helper dispatch, then collect its result and record what it ran on (agent_helper.sh wait)."""
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -11,12 +10,13 @@ import time
 
 from dispatch_audit import CHECK_KINDS, checked_ids, read_events
 from dispatch_lib import compare
-from helper_lib import STOP, MarspotError, find_dispatch, find_start, listed, marspot, outcome, record, \
-    result_of, verdict_in, vouched_copy
+from helper_lib import STOP, MarspotError, ending, find_dispatch, listed, marspot, outcome, record, result_of, \
+    verdict_in, vouched_copy
 from review_accounting import Reviews
 from review_append import current_round, round_end
 from review_identity import reviewer_type
 from transcript_lib import find_transcript
+from work_lib import locked, registered, unfound
 
 EXTEND_BELOW = 600  # seconds of budget left
 EXTEND_BY = 30      # minutes
@@ -26,6 +26,7 @@ LONGEST = 360       # minutes, marspot's own limit
 PATIENCE = 20
 LAUNCHING = 120     # seconds after its dispatch in which a launch may still be on its way to agent.start
 EXITS = {"ok": 0, "fail": 1, "abandoned": 4, "late": 5}
+REASONS = {"cancelled": 4, "stale": 5}  # an abandoned dispatch ended by cancel, or by a launch of a higher rev
 CHOICE = re.compile(r"^\s*[│|]?\s*[❯›>]\s*\d+\.\s", re.M)
 CONFIRM = re.compile(r"(esc to cancel|enter to (confirm|select|continue)|\(esc\))", re.I)
 
@@ -170,29 +171,26 @@ def write_end(origin, dispatch, agent, helper, row, status, reason, log, content
 
 def collect(log, saved, origin, dispatch, agent, helper, row, status, reason, content):
     """keep the result and record the end once, whichever of several waits gets here first"""
-    results = os.path.dirname(saved)
-    os.makedirs(results, exist_ok=True)
-    lock = os.open(results, os.O_RDONLY)
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    if outcome(read_events(log), dispatch["id"]) is None:
-        if content is not None:
-            with open(saved + ".part", "wb") as f:
-                f.write(content)
-            os.replace(saved + ".part", saved)
-        write_end(origin, dispatch, agent, helper, row, status, reason, log, content)
-    os.close(lock)
+    with locked(os.path.dirname(os.path.dirname(saved))):
+        if outcome(read_events(log), dispatch["id"]) is None:
+            if content is not None:
+                with open(saved + ".part", "wb") as f:
+                    f.write(content)
+                os.replace(saved + ".part", saved)
+            write_end(origin, dispatch, agent, helper, row, status, reason, log, content)
     return outcome(read_events(log), dispatch["id"])
 
 
 def report(log, saved, origin, dispatch):
     """what is on record for an ended dispatch, as output and exit code"""
     events, ident = read_events(log), dispatch["id"]
-    ended = outcome(events, ident)
+    ended, why = ending(events, ident) or (None, None)
     kept = vouched_copy(events, ident, saved) is not None
     if ended is None:
         say(f"the end of {ident} could not be recorded; run the same command again")
         return 6
-    print(f"COLLECTED dispatch={ident} type={dispatch['type']} status={ended} result={saved if kept else '-'}")
+    print(f"COLLECTED dispatch={ident} type={dispatch['type']} status={ended} result={saved if kept else '-'}"
+          + (f" reason={why}" if why in REASONS else ""))
     check = next((e for e in events if e.get("kind") in CHECK_KINDS and (e.get("check") or {}).get("dispatch") == ident), None)
     if check:
         c = check["check"]
@@ -205,7 +203,7 @@ def report(log, saved, origin, dispatch):
         if not Reviews(events, origin).outcomes.get(ident):
             say("the result does not start with `REVIEW pass n=0` or `REVIEW changes n=<findings>`: no verdict is "
                 "recorded and the review does not count; launch another")
-    return EXITS.get(ended, 1)
+    return REASONS.get(why) or EXITS.get(ended, 1)
 
 
 def adopt(dispatch):
@@ -221,17 +219,6 @@ def adopt(dispatch):
             **({"review": {"type": dispatch["type"], "family": dispatch["family"], "dispatch": dispatch["id"],
                            "step": dispatch["step"], "attempt": dispatch["attempt"]}}
                if dispatch["role"] == "reviewer" and dispatch["step"] else {})}
-
-
-def registered(log, origin, event):
-    """the dispatch's agent, registered now when the launch did not get that far, or None"""
-    dispatch = event["dispatch"]
-    if agent := find_start(read_events(log), dispatch["id"]):
-        return agent
-    agent = adopt(dispatch)
-    if agent:
-        record("agent.start", origin, agent=agent, dispatch={"id": dispatch["id"]})
-    return agent
 
 
 def main(argv):
@@ -250,18 +237,16 @@ def main(argv):
     if outcome(events, a.dispatch) is not None:
         return report(log, saved, origin, dispatch)
     try:
-        agent = registered(log, origin, event)
+        agent = registered(log, state_dir, event, adopt)
+        if agent is None and outcome(read_events(log), a.dispatch) is None:
+            if waiting := unfound(log, state_dir, event, time.time() - event["ts"], LAUNCHING):
+                say(waiting[1])
+                return waiting[0]
+            say(f"the launch of {a.dispatch} was cut off before its helper started: launch again")
     except MarspotError as e:
         say(f"marspot does not answer ({e.code}): {e}")
         return 6
     if agent is None:
-        if time.time() - event["ts"] < LAUNCHING:
-            say(f"{a.dispatch} is not registered yet and its launch may still be running: wait again")
-            return 6
-        record("agent.end", origin, dispatch={"id": a.dispatch}, hook=STOP, agent={
-            "name": f"{dispatch['type']}-{a.dispatch}", "role": dispatch["role"], "model": dispatch["model"],
-            "via": "helper", "status": "abandoned", "reason": "launch cut off"})
-        say(f"the launch of {a.dispatch} was cut off before its helper started: launch again")
         return report(log, saved, origin, dispatch)
     helper = agent["helper"]
     if dispatch["role"] != "manager":

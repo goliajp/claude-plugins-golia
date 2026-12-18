@@ -47,6 +47,18 @@ eq "$M: without --work and --step, two launches start two helpers" "$first $rc $
 eq "$M: …each dispatch is its own work" \
   "$(py 'len(of("agent.dispatch")), all(e["dispatch"].get("work") == e["dispatch"]["id"] for e in of("agent.dispatch"))')" '(2, True)'
 
+# an old call: what 2.8.1 records, and the three fields of the work
+fresh "$M"
+started designer --task-file "$TASK"; first=$rc
+if [ "$M" = codex ]; then finish 1701 gpt-6.3-astra medium; else finish 1701; fi
+collected
+eq "$M: an old call starts and is collected as in 2.8.1" "$first $rc $(launched)" '0 0 1'
+eq "$M: …its dispatch has the fields of 2.8.1 and work, rev, contentSha" \
+  "$(py 'sorted(last("agent.dispatch")["dispatch"])')" \
+  "['attempt', 'background', 'caller', 'contentSha', 'decision', 'description', 'effort', 'expected', 'family', 'held', 'id', 'mismatch', 'mode', 'model', 'projectType', 'promptSha', 'rev', 'role', 'step', 'subagentType', 'tables', 'toolUseId', 'type', 'via', 'work']"
+eq "$M: …and the events of 2.8.1" "$(py '[e["kind"] for e in events if e["kind"].startswith(("agent.", "process."))][-5:]')" \
+  "['agent.dispatch', 'agent.start', 'agent.verified', 'agent.end']"
+
 # ── once ────────────────────────────────────────────────────────────────
 fresh "$M"
 echo 2 > "$STANDIN/slow_start"
