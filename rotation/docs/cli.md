@@ -60,9 +60,9 @@ For every command marked `conf` below, in this order:
 | `agent start` / `agent end` | `NAME ROLE MODEL [TASK] [REPORT]` | `agent_log.sh start` / `end` | — | conf | 0 · 2 usage |
 | `agent brief` | `TYPE` | `agent_brief.sh` | — | conf | 0 · 2 usage, family unknown (set `ROTATION_AGENT_FAMILY`) or a table error |
 | `agent codex-model` | `best\|main\|lean\|TYPE` (fable = best, opus = main) | `codex_model.sh` | — | cwd | 0 · 2 usage, no codex row for the tier, or a table error |
-| `agent launch` | `TYPE --task-file FILE [--step ID --try N] [--work W] [--rev N] [--bundle B] [--family claude\|codex] [--worktree DIR]` | `agent_helper.sh launch` | — | conf | 0 started, queued or `EXISTS` · 1 not started · 2 usage, configuration, tables, `CONFLICT` or rev · 3 refused · 4 no account in either family, or cancelled while starting · 6 marspot did not answer, run the printed wait; or a lower rev not stopped |
+| `agent launch` | `TYPE --task-file FILE [--step ID --try N] [--work W] [--rev N] [--bundle B] [--family claude\|codex] [--worktree DIR]` | `agent_helper.sh launch` | — | conf | 0 started, queued or `EXISTS` · 1 not started · 2 usage, configuration, tables, `CONFLICT` or rev · 3 refused · 4 no account in either family, or cancelled while starting · 6 marspot did not answer, run the printed wait; a lower rev or a cancelled start not stopped; the lock not free |
 | `agent wait` | `DISPATCH_ID [--interval SECONDS]` | `agent_helper.sh wait` | — | conf | 0 · 1 no result file · 2 usage · 3 stopped at a prompt · 4 abandoned or cancelled · 5 round closed, or stale · 6 wait again ([roles.md](roles.md#best-tier-roles-as-helpers)) |
-| `agent cancel` | `WORK` | `agent_helper.sh cancel` | — | conf | 0 · 1 nothing open · 2 usage · 3 refused · 6 a helper not confirmed gone |
+| `agent cancel` | `WORK` | `agent_helper.sh cancel` | — | conf | 0 · 1 nothing open · 2 usage · 3 refused · 6 a helper not confirmed gone, or a start marspot cannot account for yet |
 | `agent type` | `TYPE` \| `--list` | `agent_type.sh` | — | conf | 0 · 2 usage or unknown type |
 | `manager start` · `spawn` · `resume` · `verify` · `stop` | as `manager_log.sh` | `manager_log.sh <verb>` | — | conf | 0 · 2 usage |
 | `remote run` | `HOST COMMAND FIELD...` | `remote_run.sh` | — | conf | ssh's (255 link died) · 2 usage · 65 no pid line |
