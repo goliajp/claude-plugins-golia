@@ -66,17 +66,13 @@ def timeout_s():
     return value if value > 0 else None
 
 
-def refuse_constant(name):
-    raise ValueError(f"{name} is not JSON")
-
-
 def shaped(text):
     """the answer's decision, waitS and why, or why the answer is out of shape"""
     lines = text.strip().split("\n")
     if len(lines) != 1 or not lines[0]:
         return None, f"{len(lines) if lines[0] else 0} lines on stdout, not one"
     try:
-        answer = json.loads(lines[0], parse_constant=refuse_constant)
+        answer = json.loads(lines[0])
     except ValueError:
         return None, "stdout is not JSON"
     if not isinstance(answer, dict):
@@ -84,6 +80,7 @@ def shaped(text):
     decision, wait_s, why = answer.get("decision"), answer.get("waitS"), answer.get("why")
     if decision not in DECISIONS:
         return None, f"decision {decision!r} is not one of {', '.join(DECISIONS)}"
+    # the range also refuses NaN and Infinity, which json.loads takes
     if wait_s is not None and (isinstance(wait_s, bool) or not isinstance(wait_s, (int, float))
                            or not 0 <= wait_s <= WAIT_MAX_S):
         return None, f"waitS {wait_s!r} is not a number of seconds from 0 to {WAIT_MAX_S}"
