@@ -14,9 +14,9 @@ HOLDER = ".lock-holder"
 
 def holder(results):
     try:
-        with open(os.path.join(results, HOLDER), encoding="utf-8") as f:
+        with open(os.path.join(results, HOLDER), encoding="utf-8", errors="replace") as f:
             return f.read().strip() or "a process that did not say"
-    except FileNotFoundError:
+    except OSError:
         return "a process that did not say"
 
 
@@ -42,8 +42,11 @@ def locked(state_dir):
                     print(f"rotation: waiting for the lock of {results}, held by {holder(results)}", file=sys.stderr,
                           flush=True)
                 time.sleep(0.2)
-        with open(os.path.join(results, HOLDER), "w", encoding="utf-8") as f:
-            f.write(f"pid {os.getpid()} ({os.path.basename(sys.argv[0])})\n")
+        try:  # only says whom a waiter waits for
+            with open(os.path.join(results, HOLDER), "w", encoding="utf-8") as f:
+                f.write(f"pid {os.getpid()} ({os.path.basename(sys.argv[0])})\n")
+        except OSError:
+            pass
         yield
     finally:
         os.close(fd)
