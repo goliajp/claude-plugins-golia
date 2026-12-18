@@ -54,6 +54,18 @@ review() {
   err=$(cat "$TMP/err")
 }
 asked() { if [ -f "$STANDIN/quota_in.jsonl" ]; then wc -l < "$STANDIN/quota_in.jsonl" | tr -d ' '; else echo 0; fi; }
+# whether the line's until= is $2 seconds from now, give or take 10
+until_in() {
+  python3 - "$1" "$2" <<'PY'
+import datetime, re, sys, time
+found = re.search(r"until=(\S+)", sys.argv[1])
+if not found:
+    sys.exit(print("no until="))
+at = datetime.datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+off = at - time.time()
+print("yes" if abs(off - float(sys.argv[2])) <= 10 else f"{off:.0f} s from now")
+PY
+}
 
 for M in claude codex; do
 # ── decide ──────────────────────────────────────────────────────────────
@@ -62,6 +74,8 @@ for d in wait retry; do
   review
   eq "$M: $d: exit 7, no helper" "$rc $(launched)" '7 0'
   has "$M: $d: the first line is QUOTA-WAIT" "$line" '^QUOTA-WAIT until=[^ ]+'
+  eq "$M: $d: until is the command's waitS from now (wait), a minute (retry)" \
+    "$(until_in "$line" "$([ "$d" = wait ] && echo 120 || echo 60)")" yes
   eq "$M: $d: one dispatch.quota with the decision, the work, the family and model asked" \
     "$(found dispatch.quota decision) $(found dispatch.quota work) $(found dispatch.quota family) $(found dispatch.quota model)" \
     "['$d'] ['$RP'] ['$FIRST'] ['$(model_of "$FIRST")']"
