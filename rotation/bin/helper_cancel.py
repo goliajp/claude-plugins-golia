@@ -6,8 +6,9 @@ import sys
 
 from dispatch_audit import read_events
 from helper_launch import caller_of, die
+from helper_lib import record
 from review_append import current_round, observed_round
-from work_lib import WORK, dispatches, locked, stop_dispatch
+from work_lib import QUOTA_ENDS, WORK, dispatches, locked, stop_dispatch
 
 
 def main(argv):
@@ -24,7 +25,17 @@ def main(argv):
     caller_of(events)
     failed = 0
     with locked(state_dir):
-        live = [d for d in dispatches(read_events(log), a.work) if d["ended"] is None]
+        known = dispatches(read_events(log), a.work)
+        live = [d for d in known if d["ended"] is None]
+        if not live and known and known[-1]["ended"][1] in QUOTA_ENDS:
+            # its launch is deciding what to do, or was told to launch again later: refuse that launch
+            rev = known[-1].get("rev") or 1
+            quota = {"decision": "cancelled", "work": a.work, "rev": rev}
+            if record("dispatch.quota", known[-1]["rotationId"], quota=quota):
+                print(f"agent cancel: the cancel of {a.work} could not be recorded", file=sys.stderr)
+                return 6
+            print(f"CANCELLED work={a.work} rev={rev}: nothing was running; a launch of rev {rev} is refused")
+            return 0
         if not live:
             print(f"agent cancel: {a.work} has no open dispatch", file=sys.stderr)
             return 1
