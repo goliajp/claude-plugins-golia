@@ -46,6 +46,10 @@ remote = doc.get('remote') if isinstance(doc.get('remote'), dict) else {}
 for key in ('agent', 'note'):
     if key in doc and not isinstance(doc[key], dict):
         fail(f"{key}= must be an object (write {key}.name=... / {key}.text=...), not a bare value: readers of the log take it as one")
+if kind == 'agent.start' and isinstance(doc.get('agent'), dict) and 'reopened' in doc['agent']:
+    fail('agent.reopened is recorded only by trigger.sh')
+if kind == 'rotation.start':
+    fail('rotation.start is recorded only by hardev agent start of an executor')
 if kind in ('agent.start', 'agent.end', 'agent.stop'):
     from helper_lib import forged
     if problem := forged(doc, events_log):

@@ -63,11 +63,14 @@ def submitter(events):
     return {"agentId": None, "agentType": None, "effort": None, "session": session}
 
 
-def not_cancelled(events):
+def not_cancelled(events, since):
     """the log without the plan reviews that were cancelled: only the manager submits and cancels them, so a version
-    submitted again after a cancel is meant"""
-    return [e for e in events if not (e.get("kind") == "agent.dispatch" and fields(e.get("dispatch")).get("plan")
-                                      and ending(events, e["dispatch"]["id"]) == ("abandoned", "cancelled"))]
+    submitted again after a cancel is meant. A cancel recorded after `since`, where this launch read the log first,
+    was of this launch while it waited on the quota command: it still stops it"""
+    return [e for i, e in enumerate(events)
+            if not (e.get("kind") == "agent.dispatch" and fields(e.get("dispatch")).get("plan")
+                    and ending(events, e["dispatch"]["id"]) == ("abandoned", "cancelled"))
+            and not (i < since and e.get("kind") == "dispatch.quota" and fields(e.get("quota")).get("decision") == "cancelled")]
 
 
 def reviews(events):
@@ -87,14 +90,19 @@ def conclude(events, dispatch, agent, content):
                   plan=dict(dispatch["plan"], verdict=found[0], reviewer=agent["id"], dispatch=dispatch["id"])) == 0
 
 
-def of_this_round(review, bound):
-    """whether a review is one the round may open on: in a project of bundles, of the bundle the round is bound to and
-    not of another round's plan in it, and for a round bound to none, of a plan submitted without a bundle"""
+def of_this_round(review, bound, project):
+    """whether a review is one the round may open on: for a round bound to a bundle, of that bundle's plan for this
+    round (r<n>.plan.md or its frozen copy; bundle.md and other files of the bundle are no round plan); for a round
+    bound to none, of a plan submitted without a bundle; in a project without bundles, of ROTATION_PLAN_FILE when
+    rotation.conf sets it, else of any file"""
     if bound:
         plan = bound.get(review.get("bundle"))
         number = ROUND_PLAN.fullmatch(os.path.basename(review["path"]))
-        return plan is not None and (number is None or int(number[1]) == plan.get("n"))
-    return os.environ.get("ROTATION_PLAN_MODE") != "bundles" or not review.get("bundle")
+        return plan is not None and number is not None and int(number[1]) == plan.get("n")
+    if os.environ.get("ROTATION_PLAN_MODE") == "bundles":
+        return not review.get("bundle")
+    named = os.environ.get("ROTATION_PLAN_FILE")
+    return not named or review["path"] == canonical(named, project)
 
 
 def flaw(review, events, opened, rid, project, lane, bound):
@@ -123,6 +131,9 @@ def going_on(rid, events, project):
     since progress is written into a plan while it runs. None for a round not opened on a review"""
     used = next((e["planReview"] for e in reversed(events) if e.get("kind") == "rotation.start" and e.get("planReview")
                  and e.get("rotationId") == rid), None)
+    if not used and any(e.get("kind") == "rotation.start" and e.get("rotationId") == rid for e in events):
+        # enforce was turned on while the round was open: it is checked from the next round on
+        return {}, f"round {rid} was opened on no plan review (ROTATION_PLAN_REVIEW was off, or observe found none): its next executor goes on"
     review = next((r for r in reviews(events) if used and r.get("dispatch") == used), None)
     if not review:
         return None
@@ -146,7 +157,7 @@ def opening(start, events, log):
             opened.setdefault(e["planReview"], set()).add(e.get("rotationId"))
     newest = {}  # by path; the last review of a path comes last
     for review in reviews(events):
-        if of_this_round(review, bound):
+        if of_this_round(review, bound, project):
             newest.pop(review["path"], None)
             newest[review["path"]] = review
     latest = list(reversed(newest.values()))
@@ -155,7 +166,9 @@ def opening(start, events, log):
         if not (why := flaw(review, events, opened, rid, project, lane, bound)):
             return {"planReview": review["dispatch"]}, None
         flaws.append(why)
-    what = f"bundle {' '.join(bound)}" if bound else "a plan of this lane"
+    named = os.environ.get("ROTATION_PLAN_FILE") if os.environ.get("ROTATION_PLAN_MODE") != "bundles" else None
+    what = (f"bundle {' '.join(bound)}" if bound else f"{canonical(named, project)} (ROTATION_PLAN_FILE)" if named
+            else "a plan of this lane")
     return None, f"{'; '.join(flaws) or f'no review of {what} is on record'}; {SUBMIT}"
 
 

@@ -165,7 +165,7 @@ def enroll(a, role, row, ident, round_id, title, started):
 def claim(a, log, state_dir, work, sha):
     """with the lock held: whether this work may start now; prints EXISTS and exits 0 when it runs already"""
     events = read_events(log)
-    verdict, found = work_lib.judge(plan_review.not_cancelled(events) if a.plan else events, work, a.rev, a.attempt, sha)
+    verdict, found = work_lib.judge(plan_review.not_cancelled(events, a.since) if a.plan else events, work, a.rev, a.attempt, sha)
     if verdict == "exists":
         print(f"EXISTS dispatch={found['id']} work={work} rev={a.rev}")
         print(f"wait: {shlex.join(hardev('agent', 'wait', found['id']))}")
@@ -239,6 +239,7 @@ def main(argv):
     if not task.strip():
         die(f"--task-file: {a.task_file} is empty")
     events = read_events(log)
+    a.since = len(events)
     if a.plan:
         round_id, caller = OUTSIDE, plan_review.submitter(events)
         if not caller:
