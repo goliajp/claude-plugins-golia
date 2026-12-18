@@ -40,7 +40,7 @@ manage() {
     python3 -c 'import json, shlex, sys
 print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s1", "cwd": sys.argv[1],
                   "tool_use_id": "tu-1", "tool_input": {"command": shlex.join(["hardev", *sys.argv[2:]])}}))' \
-      "$REPO" "${args[@]}" | run bash "$BIN/manager_permit_hook.sh"
+      "$REPO" ${args[@]+"${args[@]}"} | run bash "$BIN/manager_permit_hook.sh"
   fi
   kernel "$@" > "$TMP/manage.out" 2>&1 || { echo "fixture: hardev $* failed"; cat "$TMP/manage.out"; exit 1; }
 }
