@@ -5,34 +5,24 @@ A helper dispatch names its work (`work`), the requirement's version (`rev`) and
 and is never compared with another. Every reading of the log that decides whether to start, register, cancel or end a
 dispatch is made under the flock of rotation-state/results/, the lock `wait` collects under; starting the helper is
 not."""
-import contextlib
-import fcntl
 import hashlib
 import os
 import re
+import time
 
 from dispatch_audit import read_events
 from helper_lib import STOP, MarspotError, ending, find_dispatch, find_start, listed, marspot, record
 from review_identity import fields
 from tables_lib import project_name
+from work_lock import locked
+from work_marks import UNSEEN_LIMIT, mark_ending, planned_end, seen, unmark_ending, unseen
 
 # marspot's state of a start by dispatch id. Its name and answer are not settled with marspot yet: they live here only
 QUERY = ("helper", "status")
 STATES = ("queued", "starting", "running", "absent")
 WAITING = ("queued", "starting")
 WORK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-
-
-@contextlib.contextmanager
-def locked(state_dir):
-    results = os.path.join(state_dir, "results")
-    os.makedirs(results, exist_ok=True)
-    fd = os.open(results, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(fd)
+LAUNCHING = 120  # seconds after its dispatch in which a launch may still be on its way to agent.start
 
 
 def sha_of(path):
@@ -137,24 +127,53 @@ def stop_dispatch(log, state_dir, ident, reason):
     if ending(events, ident) is not None:
         return None
     agent = find_start(events, ident)
+    mark_ending(state_dir, ident, reason)
+    why, row = halt(state_dir, ident, event, agent)
+    if why:
+        unmark_ending(state_dir, ident)
+        return why
+    if end_abandoned(event, reason, agent["id"] if agent else f"marspot-{row['id']}" if row else None) != 0:
+        return f"the end of {ident} could not be recorded"
+    unmark_ending(state_dir, ident)
+    return None
+
+
+def halt(state_dir, ident, event, agent):
+    """stop the dispatch's helper or queued start: (None, the row stopped or None), or (why it is not confirmed gone,
+    None)"""
     try:
-        rows = listed()
-        row = rows.get(agent["helper"]["id"]) if agent else None
+        row = listed().get(agent["helper"]["id"]) if agent else None
         row = row or by_label(ident)
-        if row is None and status_of(ident) in WAITING:
+        state = status_of(ident) if row is None else None
+        if state in WAITING:
             try:
                 marspot("helper", "stop", ident, "--json")
             except MarspotError as e:
                 if e.code != "no_such_pane":
-                    return f"the queued start of {ident} could not be cancelled ({e.code}: {e})"
+                    return f"the queued start of {ident} could not be cancelled ({e.code}: {e})", None
             row = by_label(ident)  # it may have left the queue as it was cancelled
+        elif state == "running" and (row := by_label(ident)) is None:  # it may have come up since the list was read
+            return f"marspot reports the start of {ident} as running and lists no helper for it: try again", None
+        elif state == "unsupported" and not agent and time.time() - event["ts"] < LAUNCHING:
+            # a start that timed out may still come up, and this marspot cannot say whether it will
+            return (f"{ident} has no helper yet and this marspot cannot tell whether its start is still on its way: "
+                    f"try again {LAUNCHING} s after the dispatch"), None
         if row is not None and (why := stop_row(state_dir, ident, row)):
-            return why
+            return why, None
     except MarspotError as e:
-        return f"marspot does not answer ({e.code}): {e}"
-    if end_abandoned(event, reason, agent["id"] if agent else f"marspot-{row['id']}" if row else None) != 0:
-        return f"the end of {ident} could not be recorded"
-    return None
+        return f"marspot does not answer ({e.code}): {e}", None
+    return None, row
+
+
+def stop_late(log, state_dir, ident):
+    """with the dispatch ended and never registered (its start timed out, then it was cancelled or went stale), stop a
+    helper that came up under its label after all: None, or why it is still running"""
+    with locked(state_dir):
+        events = read_events(log)
+        if ending(events, ident) is None or find_start(events, ident) is not None:
+            return None
+        row = by_label(ident)
+        return stop_row(state_dir, ident, row) if row else None
 
 
 def registered(log, state_dir, event, adopt):
@@ -176,11 +195,20 @@ def unfound(log, state_dir, event, age, launching):
     is recorded. MarspotError when marspot does not answer"""
     ident = event["dispatch"]["id"]
     state = status_of(ident)
-    if state in WAITING or state == "running":
+    if state == "running":
+        with locked(state_dir):
+            count = unseen(state_dir, ident)
+        if count < UNSEEN_LIMIT:
+            return 6, f"marspot reports the start of {ident} as running and lists no helper for it: wait again"
+    else:
+        with locked(state_dir):
+            seen(state_dir, ident)
+    if state in WAITING:
         return 6, f"marspot reports the start of {ident} as {state}: wait again"
     if age < launching:
         return 6, f"{ident} is not registered yet and its launch may still be running: wait again"
     with locked(state_dir):
         if ending(read_events(log), ident) is None:
-            end_abandoned(event, "launch cut off")
+            end_abandoned(event, planned_end(state_dir, ident) or "launch cut off")
+            unmark_ending(state_dir, ident)
     return None

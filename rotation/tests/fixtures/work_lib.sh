@@ -68,3 +68,62 @@ PY
 }
 bounded_wait() { within "$LIMIT" bash -c "$(declare -p MANAGER REPO STATE CONF THREAD BIN); $(declare -f run wait_for); wait_for $1"; }
 collected() { out=$(bounded_wait "$ID" 2>&1); rc=$?; }
+
+# marspot brings up, on its own, the start of dispatch $1 that the client gave up on: the stand-in's client dies with
+# the kernel's timeout, so the start is replayed here from its request
+late_up() {
+  python3 - "$STANDIN" "$1" <<'PY'
+import json, os, sys
+state, label = sys.argv[1:]
+with open(os.path.join(state, "starts.jsonl")) as f:
+    argv = next(a for a in (json.loads(line)["argv"] for line in f) if a[a.index("--name") + 1] == label)
+path = os.path.join(state, "queue.json")
+queue = json.load(open(path)) if os.path.exists(path) else {}
+queue[label] = {"argv": argv, "state": "starting"}
+with open(path, "w") as f:
+    json.dump(queue, f)
+PY
+  dequeue "$1"
+}
+labels() { helpers | python3 -c 'import json,sys; print([r["label"] for r in json.load(sys.stdin)])'; }
+
+# a copy of the kernel with pause points; PAUSE_KERNEL is its bin. $1 is a python list of (file, text, point): the
+# point goes on its own line before the text, which must occur once. pause_at <point> <hardev agent words…> runs the
+# words with that copy until the process reaches the point, then kills it with SIGKILL
+pause_kernel() {
+  mkdir -p "$TMP/pause"
+  cp -R "$BIN" "$KDIR/roles" "$KDIR"/*.tsv "$TMP/pause/"
+  PAUSE_KERNEL="$TMP/pause/bin"
+  python3 - "$PAUSE_KERNEL" "$1" <<'PY' || exit 1
+import ast, re, sys
+bin_dir, edits = sys.argv[1], ast.literal_eval(sys.argv[2])
+hook = ("def _pause(name):\n    import os, time\n    if os.environ.get('PAUSE_AT') == name:\n"
+        "        open(os.environ['PAUSE_DIR'] + '/at.' + name, 'w').write(str(os.getpid()))\n        time.sleep(60)\n")
+for name, text, point in edits:
+    path = f"{bin_dir}/{name}"
+    with open(path) as f:
+        s = f.read()
+    if s.count(text) != 1:
+        sys.exit(f"pause_kernel: {name} has {s.count(text)} copies of {text!r}")
+    indent = re.match(r"\s*", text).group(0)
+    s = s.replace(text, f"{indent}__import__('pause_hook')._pause({point!r})\n{text}")
+    with open(path, "w") as f:
+        f.write(s)
+with open(f"{bin_dir}/pause_hook.py", "w") as f:
+    f.write(hook)
+PY
+}
+pause_at() {
+  local point=$1 job i=0
+  shift
+  rm -f "${TMP:?}/at.${point:?}"
+  (BIN=$PAUSE_KERNEL PAUSE_AT=$point PAUSE_DIR=$TMP run "$PAUSE_KERNEL/hardev" agent "$@") > "$TMP/paused.out" 2>&1 &
+  job=$!
+  until [ -s "$TMP/at.$point" ] || [ $i -gt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  if [ ! -s "$TMP/at.$point" ]; then
+    echo "(never reached $point)"; cat "$TMP/paused.out"; kill "$job" 2>/dev/null; return 1
+  fi
+  kill -9 "$(cat "$TMP/at.$point")"
+  wait "$job" 2>/dev/null
+  return 0
+}

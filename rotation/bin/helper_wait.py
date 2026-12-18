@@ -16,7 +16,8 @@ from review_accounting import Reviews
 from review_append import current_round, round_end
 from review_identity import reviewer_type
 from transcript_lib import find_transcript
-from work_lib import locked, registered, unfound
+from work_lib import LAUNCHING, locked, registered, stop_late, unfound
+from work_marks import planned_end, unmark_ending
 
 EXTEND_BELOW = 600  # seconds of budget left
 EXTEND_BY = 30      # minutes
@@ -24,7 +25,6 @@ LONGEST = 360       # minutes, marspot's own limit
 # polls a helper may be stopped with neither a result nor a prompt (it can be waiting on its own background command),
 # and polls marspot may fail to answer, before `wait` gives up
 PATIENCE = 20
-LAUNCHING = 120     # seconds after its dispatch in which a launch may still be on its way to agent.start
 EXITS = {"ok": 0, "fail": 1, "abandoned": 4, "late": 5}
 REASONS = {"cancelled": 4, "stale": 5}  # an abandoned dispatch ended by cancel, or by a launch of a higher rev
 CHOICE = re.compile(r"^\s*[│|]?\s*[❯›>]\s*\d+\.\s", re.M)
@@ -171,13 +171,17 @@ def write_end(origin, dispatch, agent, helper, row, status, reason, log, content
 
 def collect(log, saved, origin, dispatch, agent, helper, row, status, reason, content):
     """keep the result and record the end once, whichever of several waits gets here first"""
-    with locked(os.path.dirname(os.path.dirname(saved))):
+    state_dir = os.path.dirname(os.path.dirname(saved))
+    with locked(state_dir):
         if outcome(read_events(log), dispatch["id"]) is None:
+            if status == "abandoned" and (planned := planned_end(state_dir, dispatch["id"])):
+                reason = planned  # a cancel or a higher rev stopped it and was cut off before recording the end
             if content is not None:
                 with open(saved + ".part", "wb") as f:
                     f.write(content)
                 os.replace(saved + ".part", saved)
             write_end(origin, dispatch, agent, helper, row, status, reason, log, content)
+        unmark_ending(state_dir, dispatch["id"])
     return outcome(read_events(log), dispatch["id"])
 
 
@@ -235,6 +239,11 @@ def main(argv):
         return 2
     dispatch, origin = event["dispatch"], event.get("rotationId")
     if outcome(events, a.dispatch) is not None:
+        try:
+            if why := stop_late(log, state_dir, a.dispatch):
+                say(why)
+        except MarspotError as e:
+            say(f"marspot does not answer ({e.code}), so a helper that came up late is not looked for: {e}")
         return report(log, saved, origin, dispatch)
     try:
         agent = registered(log, state_dir, event, adopt)

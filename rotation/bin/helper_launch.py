@@ -123,12 +123,14 @@ def register(a, role, row, ident, round_id, title, started, log, state_dir):
         if agent := find_start(events, ident):  # a wait found it first
             return agent
         if ended := ending(events, ident):
+            how = "/".join(filter(None, ended))
             try:
-                marspot("helper", "stop", started["name"], "--json")
+                why = work_lib.stop_row(state_dir, ident, started)
             except MarspotError as e:
-                die(f"{ident} ended {'/'.join(filter(None, ended))} while its helper started, and {started['name']} "
-                    f"could not be stopped ({e.code}): {e}", 4)
-            die(f"{ident} ended {'/'.join(filter(None, ended))} while its helper started: stopped {started['name']}", 4)
+                why = f"marspot does not answer ({e.code}): {e}"
+            if why:
+                die(f"{ident} ended {how} while its helper started, and it is still running: {why}", 6)
+            die(f"{ident} ended {how} while its helper started: stopped {started['name']}", 4)
         return enroll(a, role, row, ident, round_id, title, started)
 
 
