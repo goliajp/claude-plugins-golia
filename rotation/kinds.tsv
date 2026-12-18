@@ -13,6 +13,7 @@ dispatch.quota	hook	no	-	agent launch: what ROTATION_QUOTA_CMD decided after a n
 agent.verified	hook	no	-	SubagentStop hook, or agent wait for a helper: the dispatch checked
 agent.deviation	hook	no	-	SubagentStop hook, or agent wait for a helper: the agent ran off its tier
 agent.unverified	job	no	-	trigger.sh at the close: an allowed dispatch with no check
+plan.review	hook	no	-	agent wait: the verdict of a plan review made outside any round (agent launch --plan)
 permit.issue	executor	no	permit.id permit.type permit.model permit.effort permit.step	one escalated dispatch
 permit.use	hook	no	-	the dispatch hook took a permit
 deviation.reported	job	no	-	watchdog.sh: the deviations it reported

@@ -11,7 +11,8 @@ import re
 import time
 
 from dispatch_audit import read_events
-from helper_lib import STOP, MarspotError, ending, find_dispatch, find_start, listed, marspot, record
+from helper_lib import STOP, MarspotError, ending, find_dispatch, find_start, listed, marspot, record, \
+    round_of
 from review_identity import fields
 from tables_lib import project_name
 from work_lock import locked
@@ -116,7 +117,7 @@ def end_abandoned(event, reason, agent_id=None):
              "status": "abandoned", "reason": reason}
     if agent_id:
         agent["id"] = agent_id
-    return record("agent.end", event.get("rotationId"), dispatch={"id": d["id"]}, hook=STOP, agent=agent)
+    return record("agent.end", round_of(event), dispatch={"id": d["id"]}, hook=STOP, agent=agent)
 
 
 def stop_dispatch(log, state_dir, ident, reason):
@@ -186,7 +187,7 @@ def registered(log, state_dir, event, adopt):
             return agent
         agent = adopt(event["dispatch"])
         if agent:
-            record("agent.start", event.get("rotationId"), agent=agent, dispatch={"id": ident})
+            record("agent.start", round_of(event), agent=agent, dispatch={"id": ident})
         return agent
 
 

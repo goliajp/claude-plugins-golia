@@ -10,8 +10,9 @@ import time
 
 from dispatch_audit import CHECK_KINDS, checked_ids, read_events
 from dispatch_lib import compare
-from helper_lib import STOP, MarspotError, ending, find_dispatch, listed, marspot, outcome, record, result_of, \
+from helper_lib import OUTSIDE, STOP, MarspotError, ending, find_dispatch, listed, marspot, outcome, record, result_of, \
     verdict_in, vouched_copy
+import plan_review
 from review_accounting import Reviews
 from review_append import current_round, round_end
 from review_identity import reviewer_type
@@ -140,7 +141,8 @@ def ran_on(dispatch, helper, row):
 
 def write_end(origin, dispatch, agent, helper, row, status, reason, log, content):
     """the check, a review's verdict and the end, or the one rejection of a review whose round has closed"""
-    ident, review = dispatch["id"], reviewer_type(dispatch)
+    ident, plan = dispatch["id"], dispatch.get("plan")
+    review, scope = (None, OUTSIDE) if plan else (reviewer_type(dispatch), None)
     sha = hashlib.sha256(content).hexdigest() if content is not None else None
     events = read_events(log)
     if review and (current_round() != origin or round_end(events, origin)):
@@ -152,7 +154,7 @@ def write_end(origin, dispatch, agent, helper, row, status, reason, log, content
     act, path = ran_on(dispatch, helper, row)
     if status == "ok" and ident not in checked_ids(events):  # a check confirms who answered: nobody did otherwise
         kind, diff, why = compare(dispatch, act)
-        record(kind, check={
+        record(kind, scope, check={
             "dispatch": ident, "toolUseId": None, "step": dispatch["step"], "attempt": dispatch["attempt"],
             "agentId": agent["id"], "subagentType": dispatch["subagentType"], "type": dispatch["type"], "via": "helper",
             "expected": dispatch["expected"], "actual": act, "diff": diff, "reason": why, "transcript": path,
@@ -162,11 +164,13 @@ def write_end(origin, dispatch, agent, helper, row, status, reason, log, content
             record("design.review", origin, hook=STOP, design={
                 "step": dispatch["step"], "try": dispatch["attempt"], "reviewer": agent["id"], "dispatch": ident,
                 "verdict": found[0], "points": found[1]})
+    if status == "ok" and plan and not plan_review.conclude(events, dispatch, agent, content):
+        return
     end = {"name": agent["name"], "role": agent["role"], "model": agent["model"], "id": agent["id"], "via": "helper",
            "status": status}
     if reason:
         end["reason"] = reason
-    record("agent.end", agent=end, dispatch={"id": ident}, hook=STOP, actual=act, **bound)
+    record("agent.end", scope, agent=end, dispatch={"id": ident}, hook=STOP, actual=act, **bound)
 
 
 def collect(log, saved, origin, dispatch, agent, helper, row, status, reason, content):
@@ -203,8 +207,8 @@ def report(log, saved, origin, dispatch):
               + (f" ({c['reason']})" if c.get("reason") else ""))
     if ended == "late":
         say(f"round {origin} closed before the helper finished: its result is kept, its verdict does not count")
-    elif ended == "ok" and dispatch["type"] == "reviewer-plan" and dispatch["step"]:
-        if not Reviews(events, origin).outcomes.get(ident):
+    elif ended == "ok" and dispatch["type"] == "reviewer-plan" and (dispatch["step"] or dispatch.get("plan")):
+        if not (plan_review.concluded(events, ident) if dispatch.get("plan") else Reviews(events, origin).outcomes.get(ident)):
             say("the result does not start with `REVIEW pass n=0` or `REVIEW changes n=<findings>`: no verdict is "
                 "recorded and the review does not count; launch another")
     return REASONS.get(why) or EXITS.get(ended, 1)
@@ -258,7 +262,7 @@ def main(argv):
     if agent is None:
         return report(log, saved, origin, dispatch)
     helper = agent["helper"]
-    if dispatch["role"] != "manager":
+    if dispatch["role"] != "manager" and not dispatch.get("plan"):
         # the reaper ends it with the round. no process.end: that would read as the executor having moved on
         record("process.start", process={"pid": os.getpid(), "what": f"helper wait {a.dispatch}"})
     state, row, screen = poll(helper, a.interval,

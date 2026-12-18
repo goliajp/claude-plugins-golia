@@ -63,6 +63,18 @@ if os.environ.get("ROTATION_PLAN_MODE") == "bundles" and mode in ("observe", "en
             print(f"BUNDLE {'REFUSED' if mode == 'enforce' else 'OBSERVE'}: {problem}", file=sys.stderr)
             if mode == "enforce":
                 sys.exit(5)
+reviewed = None
+if out["kind"] in ("agent.start", "rotation.start") and os.environ.get("ROTATION_PLAN_REVIEW") in ("observe", "enforce"):
+    sys.dont_write_bytecode = True
+    from dispatch_audit import read_events
+    from plan_review import admit
+
+    reviewed, said = admit(out, read_events(dest), dest)
+    refused = reviewed is None and os.environ["ROTATION_PLAN_REVIEW"] == "enforce"
+    if said:
+        print(f"PLAN REVIEW {'REFUSED' if refused else 'WARNING'}: {said}", file=sys.stderr)
+    if refused:
+        sys.exit(5)
 records = [out]
 if origin := out.pop("reviewHookRound", None):
     sys.dont_write_bytecode = True
@@ -162,6 +174,10 @@ if decision and rc == 0 and any(row is out for row in records):
         from round_append import write_initial
 
         write_initial(initial)
+if reviewed:
+    for row in records:
+        if row["kind"] in ("agent.start", "rotation.start"):
+            row.update(reviewed)
 data = "".join(map(encode, records)).encode()
 while data:
     data = data[os.write(fd, data):]

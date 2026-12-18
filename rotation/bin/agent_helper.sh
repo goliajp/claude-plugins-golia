@@ -2,7 +2,7 @@
 #
 # rotation kernel — run a best-tier role (tasks.tsv run=helper: designer, reviewer-plan, debug) as a marspot helper.
 #
-# usage: agent_helper.sh launch <type> --task-file FILE [--step ID --try N] [--work W] [--rev N] [--bundle B] [--family claude|codex] [--worktree DIR]
+# usage: agent_helper.sh launch <type> --task-file FILE [--step ID --try N | --plan FILE] [--work W] [--rev N] [--bundle B] [--family claude|codex] [--worktree DIR]
 #        agent_helper.sh wait <dispatch id> [--interval SECONDS]
 #        agent_helper.sh cancel <work>
 #
@@ -11,11 +11,13 @@
 #           abandoned and, unless ROTATION_QUOTA_CMD says to wait or leave, the other family is tried once. One work (--work, else <project>.<round>.<step>-<type> with
 #           --step) is started once: EXISTS for an open dispatch of its rev and try, CONFLICT for other content, a
 #           higher rev stops the lower revs' helpers first (abandoned, reason stale).
+#           reviewer-plan with --plan is the review of a plan before its round opens: the manager session's, with or
+#           without a round, its events in no round (plan_review.py).
 #   cancel  stops the helpers of a work's open dispatches, keeping their drafts, and ends them abandoned, reason cancelled.
 #   wait    asks for the helper's state every SECONDS (default 15) until it has finished; extends its budget while it
 #           works; then copies its result to rotation-state/results/<dispatch id>.md, records the check
 #           (agent.verified | agent.deviation | agent.unverified), for a review the verdict in the result's first line
-#           (design.review), and agent.end, and stops the helper. An interrupted
+#           (design.review, or plan.review for --plan), and agent.end, and stops the helper. An interrupted
 #           wait is run again with the same id.
 #
 # Needs ROTATION_BEST_VIA=helper in rotation.conf and marspot-peer on PATH; there is no fallback to a subagent.

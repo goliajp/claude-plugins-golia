@@ -16,6 +16,7 @@ from review_identity import fields
 BIN = os.path.dirname(os.path.abspath(__file__))
 KDIR = os.path.dirname(BIN)
 STOP = {"event": "HelperStop"}
+OUTSIDE = ""  # the round of an event that belongs to none: its rotationId is null, not the round in progress
 VERDICT = re.compile(r"REVIEW (pass|changes) n=(\d+)\s*")
 TIMEOUT = 60  # seconds one marspot-peer call may take
 WRITER = ('SCRIPT_DIR=$0; . "$SCRIPT_DIR/lib.sh"; . "$SCRIPT_DIR/review_effects.sh"; '
@@ -62,10 +63,10 @@ def listed():
 
 
 def record(kind, round_id=None, **body):
-    """append one event through the kernel's writer; its exit code"""
+    """append one event through the kernel's writer; its exit code. Without round_id it gets the round in progress"""
     env = dict(os.environ)
     env.pop("ROTATION_REVIEW_ROUND", None)
-    if round_id:
+    if round_id is not None:
         env["ROTATION_REVIEW_ROUND"] = round_id
     pairs = [f"{key}=raw:{json.dumps(value, ensure_ascii=False, separators=(',', ':'))}" for key, value in body.items()]
     return subprocess.run(["bash", "-c", WRITER, BIN, kind, *pairs], env=env).returncode
@@ -81,6 +82,11 @@ def hardev(*words):
 def find_dispatch(events, ident):
     return next((e for e in events if e.get("kind") == "agent.dispatch" and fields(e.get("dispatch")).get("id") == ident
                  and e["dispatch"].get("via") == "helper"), None)
+
+
+def round_of(event):
+    """the round to record a dispatch's later events under"""
+    return event.get("rotationId") or OUTSIDE
 
 
 def find_start(events, ident):

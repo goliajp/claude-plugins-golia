@@ -12,9 +12,10 @@ import sys
 
 from dispatch_audit import read_events
 from dispatch_holds import holds
+import plan_review
 import quota_lib
 import work_lib
-from helper_lib import KDIR, STOP, MarspotError, ending, find_start, hardev, marspot, record
+from helper_lib import KDIR, OUTSIDE, STOP, MarspotError, ending, find_start, hardev, marspot, record
 from manager_auth import caller_session, manager_session
 from review_append import current_round, observed_round
 from review_identity import fields
@@ -36,6 +37,7 @@ def arguments(argv):
     p.add_argument("--step")
     p.add_argument("--try", dest="attempt", type=int)
     p.add_argument("--task-file", required=True)
+    p.add_argument("--plan")
     p.add_argument("--bundle")
     p.add_argument("--family", choices=FAMILIES)
     p.add_argument("--worktree")
@@ -50,6 +52,11 @@ def arguments(argv):
         die("--step is a step id, --try a positive number")
     if a.worktree and not os.path.isdir(a.worktree):
         die(f"--worktree: no directory {a.worktree}")
+    if a.plan is not None:
+        a.plan, why = plan_review.submitted(a)
+        if why:
+            die(why)
+        a.work = plan_review.work_id(a.plan)
     return a
 
 
@@ -94,6 +101,8 @@ def task_text(a, role, ident, task):
         parts.append("Your verdict is read from the first line of your result file, so that line is `REVIEW pass n=0` or "
                      "`REVIEW changes n=<number of findings>`, with nothing before it. Record no design.review yourself: "
                      "it is refused.")
+    if a.plan:
+        parts.append(plan_review.brief(a.plan))
     return "\n\n".join(parts) + "\n"
 
 
@@ -155,7 +164,8 @@ def enroll(a, role, row, ident, round_id, title, started):
 
 def claim(a, log, state_dir, work, sha):
     """with the lock held: whether this work may start now; prints EXISTS and exits 0 when it runs already"""
-    verdict, found = work_lib.judge(read_events(log), work, a.rev, a.attempt, sha)
+    events = read_events(log)
+    verdict, found = work_lib.judge(plan_review.not_cancelled(events) if a.plan else events, work, a.rev, a.attempt, sha)
     if verdict == "exists":
         print(f"EXISTS dispatch={found['id']} work={work} rev={a.rev}")
         print(f"wait: {shlex.join(hardev('agent', 'wait', found['id']))}")
@@ -173,7 +183,7 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
     """one family's try: (agent, None), or (None, why) when marspot has no account for its model"""
     role, row = tables.resolve(a.type, family)
     ident = f"h-{secrets.token_hex(8)}"
-    subject = f"{a.step}#{a.attempt}" if a.step else a.bundle or os.path.basename(a.task_file)
+    subject = f"{a.step}#{a.attempt}" if a.step else a.bundle or os.path.basename(a.plan["path"] if a.plan else a.task_file)
     title = f"{role['task']}: {subject}"
     text = task_text(a, role, ident, task)
     mode = os.environ.get("ROTATION_DISPATCH_MODE") or "observe"
@@ -186,7 +196,9 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
            "expected": {"model": row["model"], "effort": row["effort"], "tier": role["tier"], "row": row["id"]},
            "projectType": False, "mismatch": [], "held": held, "tables": tables.shas}
     work, compared = work_lib.work_of(a, round_id, ident)
-    doc.update(work=work, rev=a.rev, contentSha=work_lib.sha_of(a.task_file))
+    doc.update(work=work, rev=a.rev, contentSha=a.plan["sha256"] if a.plan else work_lib.sha_of(a.task_file))
+    if a.plan:
+        doc["plan"] = a.plan
     with work_lib.locked(state_dir) if compared else contextlib.nullcontext():
         if compared and not refused:
             claim(a, log, state_dir, work, doc["contentSha"])
@@ -227,10 +239,15 @@ def main(argv):
     if not task.strip():
         die(f"--task-file: {a.task_file} is empty")
     events = read_events(log)
-    round_id = current_round()
-    if not round_id or observed_round(events, round_id) != round_id:
-        die("no round is in progress, or it has just closed", 3)
-    caller = caller_of(events)
+    if a.plan:
+        round_id, caller = OUTSIDE, plan_review.submitter(events)
+        if not caller:
+            die("only the lane's registered manager session submits a plan for review", 3)
+    else:
+        round_id = current_round()
+        if not round_id or observed_round(events, round_id) != round_id:
+            die("no round is in progress, or it has just closed", 3)
+        caller = caller_of(events)
     family = a.family or ("codex" if caller["session"].startswith("codex:") else "claude")
     try:
         tables = Tables(KDIR)
@@ -257,7 +274,7 @@ def main(argv):
         return 0
     print(f"LAUNCHED dispatch={ident} helper={agent['helper']['name']} agent={agent['name']} id={agent['id']} "
           f"family={row['family']} model={row['model']} effort={row['effort']}")
-    if agent["role"] == "reviewer" and not a.step:
+    if agent["role"] == "reviewer" and not a.step and not a.plan:
         print("note: without --step and --try this review's verdict is advisory; read it in the result")
     print(f"wait: {shlex.join(hardev('agent', 'wait', ident))}")
     return 0

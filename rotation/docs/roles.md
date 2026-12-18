@@ -107,6 +107,7 @@ The model and effort a dispatch passes override the definition's, so a dispatch 
 
 ```
 hardev agent launch reviewer-plan --step s3 --try 1 --task-file task.md [--work W] [--rev N] [--bundle B] [--family claude|codex] [--worktree DIR]
+hardev agent launch reviewer-plan --plan plan.md [--bundle B] --task-file task.md [--family claude|codex]
 hardev agent wait h-0123456789abcdef
 hardev agent cancel W
 ```
@@ -160,6 +161,20 @@ marspot may queue a start: `launch` then prints `QUEUED dispatch=<id>` and the `
 The verdict is the first line of the result, `REVIEW pass n=0` or `REVIEW changes n=<findings>`: `wait` records it as `design.review` with `hook.event=HelperStop`. Any other first line records no verdict, and the review does not count. Only `launch` and `wait` write these records: `event.sh` refuses `agent.dispatch`, the check events, any `agent.start` or `agent.end` of a helper or its dispatch, and a `design.review` for a helper from anyone, the helper included. In enforce mode the dispatch hook refuses an `Agent` call of the three types (hold `best-via`) and names the `launch` command; in observe mode it records the hold. Permits and `ROTATION_AGENT_TYPE_<TYPE>` do not apply to a helper: it runs on the table's row with the kernel's role file.
 
 `debug` is read-only unless `--worktree` names a worktree the caller made for it; the caller also lands its commits and removes the worktree. `recover.sh` lists every helper dispatch without an end and the command that collects it.
+
+### The review of a plan before its round
+
+`hardev agent launch reviewer-plan --plan FILE [--bundle B] --task-file FILE` has a plan reviewed before the round that carries it out opens; no round needs to be in progress. Only the lane's registered manager session may submit it, not an agent of that session (exit 3). `--step`, `--try`, `--work` and `--rev` do not go with it: the work id is `<project>.plan.<bundle or file name>.<first 8 of the plan's sha256>`, so the same version submitted while its review is open is `EXISTS` and a changed plan is another work. Its `contentSha` is the plan's sha256, so another task file for the same version is no `CONFLICT`. A collected or cancelled version can be submitted again. `hardev agent cancel <work>` by the manager session works without a round too.
+
+None of its events belongs to a round (`rotationId` null), whichever is in progress, so a round that opens or closes before it is collected does not make it late. `wait` records the verdict as `plan.review`, which `event.sh` refuses from anyone; no other review that passes leaves one.
+
+With `ROTATION_PLAN_REVIEW=observe` or `enforce`, the registration of an executor looks for a review its round may open on and records its dispatch id in `rotation.start` (and `agent.start`) as `planReview`:
+
+- a round bound to a bundle takes the newest review submitted with that `--bundle`, the plans of the bundle's other rounds (`r<n>.plan.md`) left out, and the file must lie in the bundle's directory
+- a round declared outside every bundle (`round bind --none`) takes reviews submitted without `--bundle`
+- in a project without bundles the newest review of any path counts
+
+It is valid when its verdict is pass, its `agent.end` is `ok`, the file still has the reviewed sha256, and no other round opened on it. Without one, `observe` prints `PLAN REVIEW WARNING` and `enforce` `PLAN REVIEW REFUSED` (exit 3, nothing registered), each with the reason. A further executor of the same round goes on the review the round was opened on. Progress written into the plan meanwhile does not stop it: it gets a warning, and `planSha256` in its `rotation.start` is the file's sha256 at that time (null when the file is gone).
 
 ### Dispatch records
 

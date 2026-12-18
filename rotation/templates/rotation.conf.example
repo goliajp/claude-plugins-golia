@@ -73,6 +73,9 @@ ROTATION_WORKER_STALE=1200
 # how the best-tier roles (designer, reviewer-plan, debug) run: subagent, or helper = `hardev agent launch` on a marspot
 # account that has quota (needs marspot-peer on PATH). Kernel default subagent
 # ROTATION_BEST_VIA=helper
+# with helpers: whether an executor's registration looks for a review of the plan made before the round opened
+# (`hardev agent launch reviewer-plan --plan FILE`): observe = warn without one, enforce = refuse. Kernel default off
+# ROTATION_PLAN_REVIEW=observe
 # with helpers: the command asked whether to wait for a quota reset or try the other family when marspot has no account
 # (one JSON line in on stdin, one out); unset = the other family at once. Its time limit in seconds, kernel default 60
 # ROTATION_QUOTA_CMD=

@@ -4,6 +4,7 @@ cancel). The caller is limited as for `launch`."""
 import argparse
 import sys
 
+import plan_review
 from dispatch_audit import read_events
 from helper_launch import caller_of, die
 from review_append import current_round, observed_round
@@ -18,10 +19,14 @@ def main(argv):
     if not WORK.fullmatch(a.work):
         die("the work is a work id ([A-Za-z0-9._-])")
     events = read_events(log)
-    round_id = current_round()
-    if not round_id or observed_round(events, round_id) != round_id:
-        die("no round is in progress, or it has just closed", 3)
-    caller_of(events)
+    if any(d.get("plan") for d in dispatches(events, a.work)):
+        if not plan_review.submitter(events):
+            die("only the lane's registered manager session cancels the review of a plan", 3)
+    else:
+        round_id = current_round()
+        if not round_id or observed_round(events, round_id) != round_id:
+            die("no round is in progress, or it has just closed", 3)
+        caller_of(events)
     failed = 0
     with locked(state_dir):
         live = [d for d in dispatches(read_events(log), a.work) if d["ended"] is None]
