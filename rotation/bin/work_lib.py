@@ -24,6 +24,7 @@ STATES = ("queued", "starting", "running", "absent")
 WAITING = ("queued", "starting")
 WORK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 LAUNCHING = 120  # seconds after its dispatch in which a launch may still be on its way to agent.start
+QUOTA_ENDS = ("no_account", "limit_count", "limit_rate")  # ends after which the launch may run again later
 
 
 def sha_of(path):
@@ -54,7 +55,9 @@ def judge(events, work, rev, attempt, sha):
     top = max((d.get("rev") or 1 for d in known), default=rev)
     if rev < top:
         return "refuse", f"rev {rev} is below rev {top} of {work}"
-    if any(d.get("rev") == rev and d["ended"] == ("abandoned", "cancelled") for d in known):
+    if any(d.get("rev") == rev and d["ended"] == ("abandoned", "cancelled") for d in known) or any(
+            e.get("kind") == "dispatch.quota" and fields(e.get("quota")).get("decision") == "cancelled"
+            and e["quota"].get("work") == work and e["quota"].get("rev") == rev for e in events):
         return "refuse", f"rev {rev} of {work} was cancelled: launch it with a higher --rev"
     same = [d for d in known if d.get("rev") == rev and d.get("attempt") == attempt]
     # an abandoned or failed dispatch gave no result: it is no content to keep to
@@ -146,6 +149,8 @@ def halt(state_dir, ident, event, agent):
         row = listed().get(agent["helper"]["id"]) if agent else None
         row = row or by_label(ident)
         state = status_of(ident) if row is None else None
+        if state not in (None, "running"):
+            seen(state_dir, ident)
         if state in WAITING:
             try:
                 marspot("helper", "stop", ident, "--json")
@@ -154,7 +159,9 @@ def halt(state_dir, ident, event, agent):
                     return f"the queued start of {ident} could not be cancelled ({e.code}: {e})", None
             row = by_label(ident)  # it may have left the queue as it was cancelled
         elif state == "running" and (row := by_label(ident)) is None:  # it may have come up since the list was read
-            return f"marspot reports the start of {ident} as running and lists no helper for it: try again", None
+            if unseen(state_dir, ident) < UNSEEN_LIMIT:
+                return f"marspot reports the start of {ident} as running and lists no helper for it: try again", None
+            # as for `wait`: after that many answers in a row it is taken as gone, and stop_late stops it if it comes
         elif state == "unsupported" and not agent and time.time() - event["ts"] < LAUNCHING:
             # a start that timed out may still come up, and this marspot cannot say whether it will
             return (f"{ident} has no helper yet and this marspot cannot tell whether its start is still on its way: "

@@ -33,7 +33,8 @@
 #               (nothing recorded: answer it, then wait again) · 4 the helper is gone and left no result · 5 the round had
 #               closed: the result is kept, the review does not count, or stale · 6 marspot does not answer, the start is
 #               queued, or the end could not be recorded (wait again). cancelled is 4
-# exit, cancel: 0 cancelled · 1 nothing open · 2 usage · 3 refused · 6 a helper could not be confirmed gone
+# exit, cancel: 0 cancelled, also a work whose launch waits on quota or a full pane (that rev is then refused) · 1 nothing
+#               open · 2 usage · 3 refused · 6 a helper could not be confirmed gone, or the cancel not recorded
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

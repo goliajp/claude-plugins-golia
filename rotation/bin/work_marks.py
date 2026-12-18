@@ -4,11 +4,15 @@
               helper is stopped and removed once the end is recorded or the stop has failed. A process killed in
               between leaves it, and a `wait` that then finds the helper gone ends the dispatch for that reason, not as
               a helper that went away by itself
-<id>.unseen   how many `wait`s in a row marspot reported the start as running while its list had no helper with that
-              label"""
+<id>.unseen   how many `wait`s and `cancel`s in a row marspot reported the start as running while its list had no helper with that
+              label
+
+Each is a hint, damaged only from outside (a directory in its place, a write that failed): a mark that cannot be
+written, read or removed counts as no mark."""
 import os
 
 UNSEEN_LIMIT = 20
+REASONS = ("cancelled", "stale")
 
 
 def _path(state_dir, ident, suffix):
@@ -18,13 +22,28 @@ def _path(state_dir, ident, suffix):
 def _drop(path):
     try:
         os.remove(path)
-    except FileNotFoundError:
+    except OSError:
+        pass
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _write(path, text):
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+    except OSError:
         pass
 
 
 def mark_ending(state_dir, ident, reason):
-    with open(_path(state_dir, ident, "ending"), "w", encoding="utf-8") as f:
-        f.write(reason + "\n")
+    _write(_path(state_dir, ident, "ending"), reason)
 
 
 def unmark_ending(state_dir, ident):
@@ -33,23 +52,18 @@ def unmark_ending(state_dir, ident):
 
 def planned_end(state_dir, ident):
     """the reason a cancel or a higher rev was ending this dispatch for when it was cut off, or None"""
-    try:
-        with open(_path(state_dir, ident, "ending"), encoding="utf-8") as f:
-            return f.read().strip() or None
-    except FileNotFoundError:
-        return None
+    reason = _read(_path(state_dir, ident, "ending"))
+    return reason if reason in REASONS else None
 
 
 def unseen(state_dir, ident):
     """one more `wait` that marspot answered running for while its list did not show the helper: the count so far"""
     path = _path(state_dir, ident, "unseen")
     try:
-        with open(path, encoding="utf-8") as f:
-            count = int(f.read().strip() or 0) + 1
-    except FileNotFoundError:
+        count = int(_read(path) or 0) + 1
+    except ValueError:
         count = 1
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(f"{count}\n")
+    _write(path, str(count))
     return count
 
 

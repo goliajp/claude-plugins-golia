@@ -6,13 +6,16 @@ log, sends them as one JSON line on stdin, reads one JSON line back and records 
 fails, times out or answers out of shape is recorded as decision cmd_failed and the other family is tried at once, as
 without the command. limit_count, limit_rate: marspot's top-level pane is full, which is no failure of the work: exit 7
 and no other family."""
+import contextlib
 import datetime
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 
 from helper_lib import STOP, record
 from review_identity import fields
@@ -24,6 +27,8 @@ LEAVES = ("defer", "give_up")
 PANE_FULL = ("limit_count", "limit_rate")
 RETRY_S = 60      # a reset the readings show and marspot does not yet: try again after a minute
 TIMEOUT_S = 60    # ROTATION_QUOTA_TIMEOUT_S overrides it
+WAIT_MAX_S = 8 * 86400  # a weekly quota resets within 7 days: a longer wait is no reading of one
+BREAKS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def states(events, work):
@@ -75,8 +80,10 @@ def shaped(text):
     decision, wait_s, why = answer.get("decision"), answer.get("waitS"), answer.get("why")
     if decision not in DECISIONS:
         return None, f"decision {decision!r} is not one of {', '.join(DECISIONS)}"
-    if wait_s is not None and (isinstance(wait_s, bool) or not isinstance(wait_s, (int, float)) or wait_s < 0):
-        return None, f"waitS {wait_s!r} is not a number of seconds"
+    # the range also refuses NaN and Infinity, which json.loads takes
+    if wait_s is not None and (isinstance(wait_s, bool) or not isinstance(wait_s, (int, float))
+                           or not 0 <= wait_s <= WAIT_MAX_S):
+        return None, f"waitS {wait_s!r} is not a number of seconds from 0 to {WAIT_MAX_S}"
     if decision == "wait" and wait_s is None:
         return None, "decision wait without waitS"
     if why is not None and not isinstance(why, str):
@@ -89,21 +96,34 @@ def ask(command, request):
     limit = timeout_s()
     if limit is None:
         return None, f"ROTATION_QUOTA_TIMEOUT_S={os.environ.get('ROTATION_QUOTA_TIMEOUT_S')!r} is not a positive number"
-    try:
-        p = subprocess.Popen(shlex.split(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, start_new_session=True, cwd=os.environ.get("ROTATION_PROJECT_DIR"))
-    except (OSError, ValueError) as e:
-        return None, f"cannot run: {e}"
-    try:
-        out, err = p.communicate(json.dumps(request) + "\n", timeout=limit)
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)  # the whole group: a child left holding stdout would keep us waiting
-        p.communicate()
-        return None, f"no answer within {limit:g} s"
+    # files, not pipes: the answer is read once the command has exited, whatever a child it left holds open
+    with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as answer, tempfile.TemporaryFile() as said:
+        stdin.write((json.dumps(request) + "\n").encode())
+        stdin.seek(0)
+        try:
+            p = subprocess.Popen(shlex.split(command), stdin=stdin, stdout=answer, stderr=said, start_new_session=True,
+                                 cwd=os.environ.get("ROTATION_PROJECT_DIR"))
+        except (OSError, ValueError) as e:
+            return None, f"cannot run: {e}"
+        try:
+            p.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):  # it may have exited, its group with it, since the timeout
+                os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            return None, f"no answer within {limit:g} s"
+        answer.seek(0)
+        said.seek(0)
+        out, err = answer.read().decode(errors="replace"), said.read().decode(errors="replace")
     if p.returncode != 0:
         last = (err.strip().split("\n") or [""])[-1]
         return None, f"exit {p.returncode}" + (f": {last}" if last else "")
     return shaped(out)
+
+
+def one_line(text):
+    """the command's why as printed: a line break in it would print a line of its own"""
+    return BREAKS.sub(" ", text)
 
 
 def until(seconds):
@@ -133,12 +153,12 @@ def no_account(events, round_id, work, ident, family, model, task):
     if decision in WAITS:
         wait_s = RETRY_S if decision == "retry" else quota["waitS"]
         print(f"QUOTA-WAIT until={until(wait_s)} work={work} family={family} model={model} decision={decision}"
-              + (f" why={quota['why']}" if quota["why"] else ""))
+              + (f" why={one_line(quota['why'])}" if quota["why"] else ""))
         print("run the same launch again then: the work is started once", file=sys.stderr)
         sys.exit(7)
     if decision in LEAVES:
         print(f"agent launch: no account for {family} {model}, and the quota rule says {decision}"
-              + (f": {quota['why']}" if quota["why"] else "") + "; nothing is running", file=sys.stderr)
+              + (f": {one_line(quota['why'])}" if quota["why"] else "") + "; nothing is running", file=sys.stderr)
         sys.exit(4)
     if decision == "cmd_failed":
         print(f"agent launch: ROTATION_QUOTA_CMD failed ({why}); trying the other family", file=sys.stderr)

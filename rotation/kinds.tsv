@@ -9,7 +9,7 @@ agent.start	executor	yes	agent.name	agent_log.sh; role manager marks a manager-s
 agent.end	executor	yes	agent.name	agent_log.sh, or the SubagentStop hook
 agent.stop	hook	yes	-	SubagentStop hook: an agent's reply ended
 agent.dispatch	hook	no	-	PreToolUse hook on Agent calls, or agent launch for a helper: a record, never activity
-dispatch.quota	hook	no	-	agent launch: what ROTATION_QUOTA_CMD decided after a no_account, or cmd_failed
+dispatch.quota	hook	no	-	agent launch: what ROTATION_QUOTA_CMD decided after a no_account, or cmd_failed; agent cancel: cancelled
 agent.verified	hook	no	-	SubagentStop hook, or agent wait for a helper: the dispatch checked
 agent.deviation	hook	no	-	SubagentStop hook, or agent wait for a helper: the agent ran off its tier
 agent.unverified	job	no	-	trigger.sh at the close: an allowed dispatch with no check
