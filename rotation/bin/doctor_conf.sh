@@ -57,3 +57,12 @@ if [ "$conf_parsed" -eq 1 ]; then
   [ -n "${ROTATION_CLOSE_RULES:-}" ] || { fail conf.ROTATION_CLOSE_RULES "must point at the close rules table"; keys_bad=1; }
   [ "$keys_bad" -eq 1 ] || pass conf.keys "thresholds integer, modes legal, axes=${ROTATION_AXES} stamps=${ROTATION_STAMPS} sweepStamp=${ROTATION_SWEEP_STAMP}"
 fi
+
+if [ "$conf_parsed" -eq 1 ]; then
+  case "${ROTATION_DESIGN_REVIEW_LIMIT:-}" in
+    '') ;;
+    0) pass conf.ROTATION_DESIGN_REVIEW_LIMIT "0: design review failures are not counted" ;;
+    *[!0-9]*) fail conf.ROTATION_DESIGN_REVIEW_LIMIT "must be a non-negative integer (0 or unset is off), got '$ROTATION_DESIGN_REVIEW_LIMIT'" ;;
+    *) pass conf.ROTATION_DESIGN_REVIEW_LIMIT "a step's $ROTATION_DESIGN_REVIEW_LIMIT design review failures in a row are recorded as a step.redesign" ;;
+  esac
+fi

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 
 from dispatch_audit import CHECK_KINDS
@@ -23,6 +24,8 @@ class Rework:
     earlier_shas: set = field(default_factory=set)
     pass_events: set = field(default_factory=set)
     transitions: list = field(default_factory=list)
+    design_failures: list = field(default_factory=list)
+    ruled: int = -1
 
     def release(self, at):
         self.status = "clear"
@@ -30,6 +33,11 @@ class Rework:
         self.failures.clear()
         self.passes.clear()
         self.pass_events.clear()
+
+
+def design_review_limit():
+    v = os.environ.get("ROTATION_DESIGN_REVIEW_LIMIT") or "0"
+    return int(v) if v.isdigit() else 0
 
 
 def effective_order(ledger):
@@ -41,31 +49,54 @@ def effective_order(ledger):
             check = event["check"]
             checks.setdefault((check["dispatch"], check["agentId"]), i)
     ordered = []
-    for event in ledger.effective:
+    # a design verdict kept out of effective only by a higher rev still counts towards the design review limit
+    extra = ledger.superseded_designs if design_review_limit() else []
+    for event, counted_only in [(e, False) for e in ledger.effective] + [(e, True) for e in extra]:
         at = indexes[id(event)]
         body = event["review"] if event["kind"] == "review.result" else event["design"]
         row = ledger.dispatches.get(body.get("dispatch"))
         launch = by_id.get(row["evidence"], at) if row else at
         confirmation = checks.get((body.get("dispatch"), body.get("reviewer")), at)
-        ordered.append((max(at, confirmation), at, launch, event))
+        ordered.append((max(at, confirmation), at, launch, event, counted_only))
     return sorted(ordered)
 
 
+def count_design(state, kind, body, ident, launch, at, step, limit):
+    """only records: a run of design review failures never changes the step's status"""
+    if kind == "step.ruling":
+        state.ruled = at
+        state.design_failures.clear()
+    elif kind in ("review.result", "design.review") and body.get("verdict") == "pass":
+        state.design_failures.clear()
+    elif (kind == "design.review" and body.get("verdict") == "fail"
+          and state.status not in ("manager-hold", "closed") and launch > state.ruled):
+        state.design_failures.append(ident)
+        if len(state.design_failures) == limit:
+            ordinal = 1 + sum(1 for t in state.transitions if t.get("cause") == "design")
+            state.transitions.append({"id": step, "schema": 3, "cause": "design", "hold": "observe",
+                                      "ordinal": ordinal, "fails": limit, "reviews": list(state.design_failures)})
+
+
 def calculate(ledger, step, ordered=None):
+    limit = design_review_limit()
     events = ledger.events
     plan_version = None
     state = Rework()
     relevant = []
-    for active, submitted, launched, event in ordered if ordered is not None else effective_order(ledger):
+    for active, submitted, launched, event, counted_only in ordered if ordered is not None else effective_order(ledger):
         body = fields(event.get("review") or event.get("design"))
         if body.get("step") == step:
-            relevant.append((active, submitted, launched, event))
-    relevant.extend((i, i, i, e) for i, e in enumerate(events)
+            relevant.append((active, submitted, launched, event, counted_only))
+    relevant.extend((i, i, i, e, False) for i, e in enumerate(events)
                     if e["kind"] in ("step.add", "step.carry", "step.replan", "step.ruling")
                     and fields(e.get("step")).get("id") == step)
-    for at, submitted, launch, event in sorted(relevant):
+    for at, submitted, launch, event, counted_only in sorted(relevant):
         kind = event["kind"]
         body = fields(event.get("review") or event.get("design") or event.get("step"))
+        if limit:
+            count_design(state, kind, body, event.get("id") or f"line-{submitted + 1}", launch, at, step, limit)
+        if counted_only:
+            continue
         if kind == "step.carry":
             plan_version = body.get("planVersion")
             state.status, state.entered = "manager-hold", at

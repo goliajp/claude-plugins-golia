@@ -393,6 +393,18 @@ out=$(doctor --bogus); rc=$?
 expect_eq "15 unknown argument: exit 2" "$rc" 2
 expect_eq "15 nothing recorded" "$([ -f "$EV" ] && echo yes || echo no)" no
 
+# ── 18. the design review limit ─────────────────────────────────────────
+for v in abc 4 0 unset; do
+  setup "limit$v"
+  [ "$v" = unset ] || set_key _ ROTATION_DESIGN_REVIEW_LIMIT "$v"
+  out=$(doctor); rc=$?
+  case $v in
+    abc) expect_eq "18 ROTATION_DESIGN_REVIEW_LIMIT abc: exit 1, one FAIL line" "$rc $(nfails "$out")" '1 1'
+         expect_has "18 …naming the key" "$out" "^FAIL conf\.ROTATION_DESIGN_REVIEW_LIMIT must be a non-negative integer .*got 'abc'" ;;
+    *) expect_eq "18 ROTATION_DESIGN_REVIEW_LIMIT $v: exit 0, no FAIL line" "$rc $(nfails "$out")" '0 0' ;;
+  esac
+done
+
 echo
 echo "doctor_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -11,7 +11,7 @@ from review_accounting import Reviews
 from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_problem
 from review_lifecycle import originating_round
 from review_results import result_problem
-from rework_lib import calculate
+from rework_lib import calculate, design_review_limit
 from step_lib import steps
 
 
@@ -120,8 +120,12 @@ def review_transition(record, events, rid, step, dispatch, before):
              if event["kind"] == "step.redesign"}
     for transition in state.transitions:
         if frozenset(transition["reviews"]) not in known:
-            print(f"step {step} redesign {transition['ordinal']}: {transition['hold']} decision required",
-                  file=sys.stderr)
+            if transition.get("cause") == "design":
+                print(f"step {step}: {transition['fails']} design reviews in a row did not pass "
+                      f"(run {transition['ordinal']} this round); recorded only, nothing is held", file=sys.stderr)
+            else:
+                print(f"step {step} redesign {transition['ordinal']}: {transition['hold']} decision required",
+                      file=sys.stderr)
             records.append(ancillary(record, "step.redesign", "step", transition))
     prior_ids = {event.get("id") for event in before}
     for event in after:
@@ -199,4 +203,7 @@ def checked_records(record, path, rid):
     if record["kind"] == "review.result":
         review = record["review"]
         return review_transition(record, events, rid, review["step"], review["dispatch"], ledger.effective)
+    if record["kind"] == "design.review" and design_review_limit():
+        design = record["design"]
+        return review_transition(record, events, rid, design["step"], design.get("dispatch"), ledger.effective)
     return [record], 0, None
