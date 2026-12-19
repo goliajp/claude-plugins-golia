@@ -5,6 +5,9 @@ BIN="$(cd "$(dirname "$0")/../bin" && pwd)"
 scratch=$(mktemp -d /tmp/hardev-pin.XXXXXXXX)
 trap 'rm -rf "${scratch:?}"' EXIT
 scratch=$(cd "$scratch" && pwd)
+export HOME="$scratch/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$BIN/../tests/fixtures/worker_backend.sh"; worker_backend subagent
 project="$scratch/project"
 pinned="$scratch/pinned kernel"
 mkdir -p "$project/.claude/rotation" "$project/sub" "$pinned/bin" "$scratch/outside"

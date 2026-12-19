@@ -43,10 +43,11 @@ if [ "$conf_parsed" -eq 1 ]; then
       [ "${ROTATION_PLAN_MODE:-}" = bundles ] || { fail conf.ROTATION_BUNDLE_MODE "requires ROTATION_PLAN_MODE=bundles"; keys_bad=1; } ;;
     *) fail conf.ROTATION_BUNDLE_MODE "must be observe or enforce when set"; keys_bad=1 ;;
   esac
-  case "${ROTATION_BEST_VIA:-subagent}" in subagent|helper) ;; *) fail conf.ROTATION_BEST_VIA "must be subagent or helper, got '$ROTATION_BEST_VIA'"; keys_bad=1 ;; esac
+  grep -qE '^[[:space:]]*ROTATION_BEST_VIA[[:space:]]*=' "$ROTATION_CONF_FILE" 2>/dev/null \
+    && warn conf.ROTATION_BEST_VIA "is no longer read: this machine's ~/.config/rotation/worker-backend decides whether designer, reviewer-plan and debug run as helpers; delete the line"
   case "${ROTATION_PLAN_REVIEW:-off}" in
     off) ;;
-    observe|enforce) [ "${ROTATION_BEST_VIA:-}" = helper ] || { fail conf.ROTATION_PLAN_REVIEW "requires ROTATION_BEST_VIA=helper: a plan is reviewed before its round only by a helper"; keys_bad=1; } ;;
+    observe|enforce) [ "${ROTATION_WORKER_BACKEND:-helper}" = helper ] || { fail conf.ROTATION_PLAN_REVIEW "requires this machine's worker implementation to be helper (~/.config/rotation/worker-backend says ${ROTATION_WORKER_BACKEND}): a plan is reviewed before its round only by a helper"; keys_bad=1; } ;;
     *) fail conf.ROTATION_PLAN_REVIEW "must be off, observe or enforce, got '$ROTATION_PLAN_REVIEW'"; keys_bad=1 ;;
   esac
   case "${ROTATION_TRIG8_GATE_COVERAGE:-off}" in on|off) ;; *) fail conf.ROTATION_TRIG8_GATE_COVERAGE "must be on or off, got '$ROTATION_TRIG8_GATE_COVERAGE'"; keys_bad=1 ;; esac
@@ -56,4 +57,25 @@ if [ "$conf_parsed" -eq 1 ]; then
   [ -n "${ROTATION_SWEEP_STAMP:-}" ] || { fail conf.ROTATION_SWEEP_STAMP "must name the sweep stamp (TRIG-7 fails without it)"; keys_bad=1; }
   [ -n "${ROTATION_CLOSE_RULES:-}" ] || { fail conf.ROTATION_CLOSE_RULES "must point at the close rules table"; keys_bad=1; }
   [ "$keys_bad" -eq 1 ] || pass conf.keys "thresholds integer, modes legal, axes=${ROTATION_AXES} stamps=${ROTATION_STAMPS} sweepStamp=${ROTATION_SWEEP_STAMP}"
+fi
+
+if [ "$conf_parsed" -eq 1 ]; then
+  # the kernel reads the value as a decimal integer, so leading zeros are dropped the same way here
+  case "${ROTATION_DESIGN_REVIEW_LIMIT:-}" in
+    '') ;;
+    *[!0123456789]*) fail conf.ROTATION_DESIGN_REVIEW_LIMIT "must be a non-negative integer (0 or unset is off), got '$ROTATION_DESIGN_REVIEW_LIMIT'" ;;
+    *) design_limit=$(printf '%s' "$ROTATION_DESIGN_REVIEW_LIMIT" | sed 's/^0*//')
+       if [ -z "$design_limit" ]; then
+         pass conf.ROTATION_DESIGN_REVIEW_LIMIT "$ROTATION_DESIGN_REVIEW_LIMIT: design review failures are not counted"
+       else
+         pass conf.ROTATION_DESIGN_REVIEW_LIMIT "a step's $design_limit design review failures in a row are recorded as a step.redesign"
+       fi ;;
+  esac
+fi
+
+if [ "$conf_parsed" -eq 1 ]; then
+  case "${ROTATION_DISPATCH_STEP:-warn}" in
+    warn|require) ;;
+    *) fail conf.ROTATION_DISPATCH_STEP "must be warn or require, got '$ROTATION_DISPATCH_STEP'" ;;
+  esac
 fi

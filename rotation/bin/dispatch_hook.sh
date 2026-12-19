@@ -12,8 +12,9 @@
 # rotation.conf ROTATION_DISPATCH_MODE:
 #   observe (default)  record only
 #   enforce            also refuse general-purpose, a model or effort that differs from the expectation (the refusal
-#                      lists the types to dispatch instead), and, with ROTATION_BEST_VIA=helper, the best-tier roles
-#                      (they are started with `hardev agent launch`)
+#                      lists the types to dispatch instead)
+#   (both)             where this machine's worker implementation is helper (~/.config/rotation/worker-backend), refuse
+#                      the best-tier roles: they are started with `hardev agent launch`
 #   off                skip ordinary dispatches; refuse worker-sonnet and record it only if it belongs to the round
 #
 # The lane: the one whose events register the caller's agent_id, else the lane of the payload's cwd, else the

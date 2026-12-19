@@ -14,6 +14,9 @@ BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 . "$SCRIPT_DIR/fixtures/timestamps.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 REPO="$TMP/repo"
 EV="$TMP/events.jsonl"
 ROT="$TMP/rotations.jsonl"
@@ -91,6 +94,7 @@ expect_eq "an executor registered without an id cannot be resumed: RESPAWN" "$(a
   [ "$(action)" = "RESUME $aid" ] || exit 1
   case "$(CODEX_THREAD_ID=manager-b action)" in RESPAWN*) ;; *) exit 1 ;; esac
   export HOME="$TMP/home"
+  worker_backend subagent
   rollout="$HOME/.codex-profile-2/sessions/2026/12/05/rollout-now-$aid.jsonl"
   mkdir -p "$(dirname "$rollout")"
   echo '{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{}"}}' > "$rollout"

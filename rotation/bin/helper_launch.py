@@ -7,19 +7,19 @@ import os
 import re
 import secrets
 import shlex
-import shutil
 import sys
 
 from dispatch_audit import read_events
 from dispatch_holds import holds
+import dispatch_step
 import plan_review
 import quota_lib
 import work_lib
-from helper_lib import KDIR, OUTSIDE, STOP, MarspotError, ending, find_start, hardev, marspot, record, refused_settings
+from helper_lib import KDIR, OUTSIDE, STOP, MarspotError, ending, find_start, hardev, marspot, record, refused_settings, \
+    running_agent
 from manager_auth import caller_session, manager_session
 from review_append import current_round, observed_round
-from review_identity import fields
-from tables_lib import FAMILIES, TableError, Tables
+from tables_lib import FAMILIES, TableError, Tables, marspot_peer, worker_backend
 
 # minutes; marspot closes a helper whose budget has run out, and `wait` extends it
 BUDGET = {"reviewer-plan": 60}
@@ -53,6 +53,8 @@ def arguments(argv):
         die("--step and --try go together")
     if a.step is not None and not (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.step) and a.attempt > 0):
         die("--step is a step id, --try a positive number")
+    if why := dispatch_step.launch_problem(a.type, a.step):
+        die(why)
     if a.worktree and not os.path.isdir(a.worktree):
         die(f"--worktree: no directory {a.worktree}")
     if a.plan is not None:
@@ -63,18 +65,6 @@ def arguments(argv):
     elif a.work and a.work.startswith(reserved := plan_review.work_prefix()):
         die(f"--work {a.work}: the work ids that start with {reserved} are those of plan reviews (launch reviewer-plan --plan FILE)")
     return a
-
-
-def running_agent(events, ident):
-    """whether an agent of this log is registered under `ident` and has not ended"""
-    live = {}
-    for e in events:
-        agent = fields(e.get("agent"))
-        if e.get("kind") == "agent.start" and agent.get("id") == ident:
-            live = agent
-        elif e.get("kind") == "agent.end" and live and ident == agent.get("id", ident) and agent.get("name") == live.get("name"):
-            live = {}
-    return bool(live)
 
 
 def caller_of(events, verb="launch"):
@@ -112,10 +102,25 @@ def task_text(a, role, ident, task):
     return "\n\n".join(parts) + "\n"
 
 
+def helper_cwd(a):
+    return os.path.realpath(a.worktree or os.environ["ROTATION_PROJECT_DIR"])
+
+
+def dotted_cwd(a):
+    """why a claude helper cannot start here: marspot does not see a claude helper stop when any part of its working
+    directory's path has a dot, so `hardev agent wait` would never return; the whole path counts, not only .tmp/"""
+    cwd = helper_cwd(a)
+    if "." not in cwd:
+        return None
+    return (f"a claude helper cannot run in {cwd}: the path has a dot in it, and marspot does not see such a helper "
+            f"stop, so `hardev agent wait` would never return. Launch with --family codex, or from a directory "
+            f"whose path has no dot")
+
+
 def start(a, role, row, ident, title, text):
     words = ["helper", "start", "--agent", row["family"], "--model", row["model"], "--effort", row["effort"],
              "--budget", str(BUDGET.get(a.type, DEFAULT_BUDGET)), "--name", ident, "--title", title,
-             "--cwd", os.path.realpath(a.worktree or os.environ["ROTATION_PROJECT_DIR"])]
+             "--cwd", helper_cwd(a)]
     if row["family"] == "claude":
         words += ["--settings", SETTINGS[role["claude_md"]]] + (["--strict-mcp-config"] if role["claude_md"] == "omit" else [])
     started = marspot(*words, "--json", "-", text=text)
@@ -180,14 +185,20 @@ def enroll(a, role, row, ident, round_id, title, started):
     die(f"{started['name']} could not be registered (the round may have closed): stopped it", 1)
 
 
-def claim(a, log, state_dir, work, sha):
-    """with the lock held: whether this work may start now; prints EXISTS and exits 0 when it runs already"""
+def judged(a, log, work, sha):
+    """the work_lib verdict on this launch; prints EXISTS and exits 0 when the work runs already"""
     events = read_events(log)
     verdict, found = work_lib.judge(plan_review.not_cancelled(events, a.since) if a.plan else events, work, a.rev, a.attempt, sha)
     if verdict == "exists":
         print(f"EXISTS dispatch={found['id']} work={work} rev={a.rev}")
         print(f"wait: {shlex.join(hardev('agent', 'wait', found['id']))}")
         sys.exit(0)
+    return verdict, found
+
+
+def claim(a, log, state_dir, work, sha):
+    """with the lock held: whether this work may start now; prints EXISTS and exits 0 when it runs already"""
+    verdict, found = judged(a, log, work, sha)
     if verdict == "conflict":
         die(f"CONFLICT: {found['id']} is rev {a.rev} of {work} with another task file: give it --rev {a.rev + 1}")
     if verdict == "refuse":
@@ -212,7 +223,8 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
            "step": a.step, "attempt": a.attempt, "toolUseId": None,
            "promptSha": hashlib.sha256(text.encode()).hexdigest()[:16],
            "expected": {"model": row["model"], "effort": row["effort"], "tier": role["tier"], "row": row["id"]},
-           "projectType": False, "mismatch": [], "held": held, "tables": tables.shas}
+           "projectType": False, "mismatch": [], "held": held, "tables": tables.shas,
+           **dispatch_step.tries(read_events(log), round_id, a.type, a.step, a.attempt)}
     work, compared = work_lib.work_of(a, round_id, ident)
     doc.update(work=work, rev=a.rev, contentSha=a.plan["sha256"] if a.plan else work_lib.sha_of(a.task_file))
     if a.plan:
@@ -245,10 +257,11 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
 def main(argv):
     log, state_dir, *rest = argv
     a = arguments(rest)
-    if os.environ.get("ROTATION_BEST_VIA") != "helper":
-        die("rotation.conf does not set ROTATION_BEST_VIA=helper: dispatch this role as a subagent (hardev agent brief)")
-    if not shutil.which("marspot-peer"):
-        die("ROTATION_BEST_VIA=helper needs marspot-peer on PATH")
+    if worker_backend() != "helper":
+        die("this machine's worker implementation is subagent (~/.config/rotation/worker-backend): "
+            "dispatch this role as a subagent (hardev agent brief)")
+    if not marspot_peer():
+        die("this machine's worker implementation is helper, and worker-backend names no marspot-peer and none is on PATH")
     try:
         with open(a.task_file, encoding="utf-8") as f:
             task = f.read()
@@ -262,6 +275,11 @@ def main(argv):
         round_id, caller = OUTSIDE, plan_review.submitter(events)
         if not caller:
             die("only the lane's registered manager session submits a plan for review", 3)
+    elif a.type == "designer" and not current_round():
+        # the project's first round has not started: its plan is written first, by the manager's designer, in no round
+        round_id, caller = OUTSIDE, plan_review.submitter(events)
+        if not caller:
+            die("before the first round only the lane's registered manager session launches a designer", 3)
     else:
         round_id = current_round()
         if not round_id or observed_round(events, round_id) != round_id:
@@ -277,6 +295,14 @@ def main(argv):
         held = holds(events, round_id, a.type, a.step)
         refusals = []
         for fam in (family, *(f for f in FAMILIES if f != family)):
+            if fam == "claude" and (dotted := dotted_cwd(a)):
+                # the same launch run again for work started with --family codex finds it, as it would elsewhere
+                work, compared = work_lib.work_of(a, round_id, None)
+                if compared:
+                    judged(a, log, work, a.plan["sha256"] if a.plan else work_lib.sha_of(a.task_file))
+                if refusals:
+                    die(" | ".join(refusals) + f"; and {dotted}. Nothing is running", 4)
+                die(dotted)
             done, why = launch(a, tables, fam, caller, held, round_id, task, log, state_dir)
             if done:
                 break

@@ -26,6 +26,7 @@ cleanup() {
   rm -rf "${TMP:?}"
 }
 trap cleanup EXIT
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 TMP=$(cd "$TMP" && pwd -P)
 pass=0
 fail=0
@@ -61,14 +62,17 @@ fresh() {
 }
 # ev <json>: one synthetic event line
 ev() { printf '%s\n' "$1" >> "$STATE/events.jsonl"; }
-# pre <tool_use_id> <subagent_type> <description>: the PreToolUse payload of the manager session's Agent call
+# pre <tool_use_id> <subagent_type> <description>: the PreToolUse payload of the manager session's Agent call; the
+# prompt names the kernel's role file, so the hook adds no note about it
 pre() {
   python3 -c '
 import json, sys
-tid, st, desc, cwd, session = sys.argv[1:6]
+tid, st, desc, cwd, session, kdir = sys.argv[1:7]
+role = st.removeprefix("rotation:").replace("worker-sonnet", "worker")
+prompt = f"Read {kdir}/roles/{role}.md first. p {tid}"
 print(json.dumps({"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": tid,
-                  "tool_input": {"subagent_type": st, "description": desc, "prompt": "p " + tid}, "cwd": cwd}))' \
-    "$1" "$2" "$3" "${HENV_CWD:-$REPO}" "${4:-s1}" | henv bash "$KBIN/dispatch_hook.sh"
+                  "tool_input": {"subagent_type": st, "description": desc, "prompt": prompt}, "cwd": cwd}))' \
+    "$1" "$2" "$3" "${HENV_CWD:-$REPO}" "${4:-s1}" "$(cd "$KBIN/.." && pwd)" | henv bash "$KBIN/dispatch_hook.sh"
 }
 reason() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["permissionDecisionReason"] if t.strip() else "")'; }
 
@@ -327,6 +331,8 @@ cp -R "$KBIN" "$BROKEN/bin"
 cp "$KBIN/../roles.tsv" "$KBIN/../tasks.tsv" "$BROKEN/"
 printf 'tier\tfamily\tstatus\nsonnet-medium\tclaude\tactive\n' > "$BROKEN/tiers.tsv"
 KBIN="$BROKEN/bin"
+# the broken copy's tables are read only while ~/.config/rotation is absent; the fixture made one for worker-backend
+worker_backend_none
 out=$(pre ts-broken rotation:worker-sonnet 's1#1 implement')
 expect_has "a policy error denies Sonnet" "$(reason "$out")" 'requires a successful dispatch check'
 expect_eq "the failing policy did not admit a dispatch" "$(count "$STATE/events.jsonl" agent.dispatch)" "$before"
@@ -341,6 +347,7 @@ printf 'type\nkernel_role\nworker\n' > "$BROKEN/roles.tsv"
 printf '%s\n' "$BROKEN" > "$REPO/.claude/rotation/kernel.path"
 out=$(pre ts-old rotation:worker-sonnet 's1#1 implement')
 expect_has "an older pinned release cannot admit Sonnet" "$(reason "$out")" 'supported kernel'
+worker_backend subagent
 
 echo
 echo "dispatch_holds_self_test: $pass passed, $fail failed"

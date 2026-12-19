@@ -15,6 +15,9 @@ has() { if printf '%s\n' "$2" | grep -qE -- "$3"; then pass=$((pass+1)); echo "o
 T=$(mktemp -d /tmp/hardev-cli.XXXXXXXX) || exit 1
 trap 'rm -rf "${T:?}"' EXIT
 T=$(cd "$T" && pwd)
+export HOME="$T/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$HERE/fixtures/worker_backend.sh"; worker_backend subagent
 mkdir -p "$T/none"
 dry() { (cd "${CWD:-$T/none}" && env -u ROTATION_PROJECT_DIR -u ROTATION_LANE HARDEV_DRY_RUN=1 "$H" "$@" 2>&1); }
 target() { printf '%s\n' "$1" | sed -n 's/^hardev-dry-run: .* exec //p'; }

@@ -19,6 +19,7 @@ TMP=$(mktemp -d)
 export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
 mkdir -p "$HOME"
 trap 'rm -rf "${TMP:?}"' EXIT
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 pass=0
 fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
@@ -98,6 +99,8 @@ expect_eq "…the other three are refused" \
 
 # ── errors: the hook fails, the call goes through, the failure is on record ──
 ERR="$STATE/hook-errors.log"
+# the broken kernel table is read only while ~/.config/rotation is absent; the fixture made one for worker-backend
+worker_backend_none
 python3 - "$KDIR/tiers.tsv" <<'PY'
 import sys
 p = sys.argv[1]
@@ -110,6 +113,7 @@ expect_eq "tiers.tsv without the effort column: exit 0, no refusal" "$rc [$out]"
 expect_eq "…one line in hook-errors.log" "$(grep -c . "$ERR" 2>/dev/null || echo 0)" "1"
 expect_has "…naming the hook and the error" "$(tail -1 "$ERR")" "dispatch_hook	exit 1: .*TableError: .*tiers.tsv: missing columns effort"
 cp "$KSRC/tiers.tsv" "$KDIR/tiers.tsv"
+worker_backend subagent
 out=$(printf 'not json' | henv bash "$KBIN/dispatch_hook.sh"); rc=$?
 expect_eq "a payload that is not JSON: exit 0, no refusal" "$rc [$out]" "0 []"
 expect_eq "…a second line" "$(grep -c . "$ERR")" "2"

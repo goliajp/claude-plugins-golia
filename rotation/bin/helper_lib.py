@@ -12,12 +12,14 @@ import re
 import subprocess
 
 from review_identity import fields
+from tables_lib import marspot_peer
 
 BIN = os.path.dirname(os.path.abspath(__file__))
 KDIR = os.path.dirname(BIN)
 STOP = {"event": "HelperStop"}
 OUTSIDE = ""  # the round of an event that belongs to none: its rotationId is null, not the round in progress
 VERDICT = re.compile(r"REVIEW (pass|changes) n=(\d+)\s*")
+CAUSES = re.compile(r"causes:(.*)")
 TIMEOUT = 60  # seconds one marspot-peer call may take
 WRITER = ('SCRIPT_DIR=$0; . "$SCRIPT_DIR/lib.sh"; . "$SCRIPT_DIR/review_effects.sh"; '
           'autorun_record_with_review_receipt "$@" || exit "$?"; autorun_arbitrate_review')
@@ -33,9 +35,12 @@ class MarspotError(Exception):
 def marspot(*args, text=None):
     """the `result` of one marspot-peer call, or MarspotError with the error code of its answer"""
     try:
-        done = subprocess.run(["marspot-peer", *args], input=text, capture_output=True, text=True, timeout=TIMEOUT)
+        done = subprocess.run([marspot_peer() or "marspot-peer", *args], input=text, capture_output=True, text=True,
+                              timeout=TIMEOUT)
     except FileNotFoundError:
-        raise MarspotError("not_installed", "marspot-peer is not on PATH") from None
+        raise MarspotError("not_installed", "marspot-peer is neither where worker-backend says nor on PATH") from None
+    except PermissionError:
+        raise MarspotError("not_installed", f"{marspot_peer()} is not an executable marspot-peer") from None
     except subprocess.TimeoutExpired:
         raise MarspotError("timeout", f"marspot-peer {' '.join(args[:2])} did not answer within {TIMEOUT} s") from None
     try:
@@ -92,6 +97,18 @@ def round_of(event):
 def find_start(events, ident):
     return next((e["agent"] for e in events if e.get("kind") == "agent.start" and fields(e.get("agent")).get("via") == "helper"
                  and fields(e.get("dispatch")).get("id") == ident), None)
+
+
+def running_agent(events, ident):
+    """whether an agent of this log is registered under `ident` and has not ended"""
+    live = {}
+    for e in events:
+        agent = fields(e.get("agent"))
+        if e.get("kind") == "agent.start" and agent.get("id") == ident:
+            live = agent
+        elif e.get("kind") == "agent.end" and live and ident == agent.get("id", ident) and agent.get("name") == live.get("name"):
+            live = {}
+    return bool(live)
 
 
 def ending(events, ident):
@@ -155,6 +172,16 @@ def verdict_in(content):
     return "pass" if found[1] == "pass" else "fail", int(found[2])
 
 
+def causes_in(content):
+    """{"causes": [words]} from the first `causes: <word>, <word>` line of a review's result, {} without one; the
+    words are not checked"""
+    for line in content.decode("utf-8", "replace").split("\n"):
+        if found := CAUSES.fullmatch(line.strip()):
+            words = [w.strip() for w in found[1].split(",") if w.strip()]
+            return {"causes": words} if words else {}
+    return {}
+
+
 def uncollected(events):
     """the allowed helper dispatches with no end on record"""
     return [dict(e["dispatch"], ts=e.get("ts"), agent=find_start(events, e["dispatch"]["id"])) for e in events
@@ -185,5 +212,4 @@ def refused_settings(family, error):
     if family != "claude" or error.code != "bad_request" or "settings" not in str(error):
         return ""
     return ("\nThe settings file keeps the instructions and the rotation hooks out of the helper, so it is not left out. "
-            "Run the manager pane in bypass permission mode, launch with --family codex, or set "
-            "ROTATION_BEST_VIA=subagent in rotation.conf and dispatch the role as a subagent")
+            "Run the manager pane in bypass permission mode, or launch with --family codex")

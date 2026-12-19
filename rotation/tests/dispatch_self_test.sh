@@ -22,10 +22,14 @@
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 KBIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
+KDIR="$(cd "$KBIN/.." && pwd)"
+# a prompt that names the kernel's role file, so the hook adds no note about it: role <type> <text>
+role() { printf 'Read %s/roles/%s.md first. %s' "$KDIR" "$1" "$2"; }
 TMP=$(mktemp -d)
 export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
 mkdir -p "$HOME"
 trap 'rm -rf "${TMP:?}"' EXIT
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 pass=0
 fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
@@ -59,7 +63,8 @@ mode() { printf 'ROTATION_DISPATCH_MODE=%s\nROTATION_MAX_COMMITTERS=0\n' "$1" > 
 
 # pre <tool_use_id> <prompt> <subagent_type or -> [model] [effort] [caller agent id]
 # env: DESC the description, SID the session id (default s1), TP the payload's transcript_path
-pre() {
+pre() { payload "$@" | henv bash "$KBIN/dispatch_hook.sh"; }
+payload() {
   python3 -c '
 import json, os, sys
 tid, prompt, st, model, effort, caller = (sys.argv[1:] + [""] * 6)[:6]
@@ -71,7 +76,7 @@ p = {"session_id": os.environ.get("SID", "s1"), "hook_event_name": "PreToolUse",
 if tid != "-": p["tool_use_id"] = tid
 if os.environ.get("TP"): p["transcript_path"] = os.environ["TP"]
 if caller: p.update(agent_id=caller, agent_type="rotation:executor", effort="medium")
-print(json.dumps(p))' "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "$REPO" | henv bash "$KBIN/dispatch_hook.sh"
+print(json.dumps(p))' "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "$REPO"
 }
 # transcript <agent id> <tool_use_id or -> <prompt> <model or -> <effort or -> : a subagent transcript and its .meta.json
 transcript() {
@@ -108,7 +113,7 @@ out=$(SID=s9 pre tu0 "p0" general-purpose "" "" a-other)
 expect_eq "an agent nobody registered or dispatched: nothing recorded" "$out $(kinds "$EV")" " manager.start"
 
 # ── observe: three dispatches, all recorded, none refused ───────────────
-out=$(DESC="s3#2 fix the parser" pre tu1 "prompt one" rotation:worker)
+out=$(DESC="s3#2 fix the parser" pre tu1 "$(role worker "prompt one")" rotation:worker)
 expect_eq "observe normal: allowed (no output)" "$out" ""
 expect_eq "observe normal: agent.dispatch" "$(kinds "$EV")" "manager.start agent.dispatch"
 expect_eq "normal dispatch: type, expected tier values, no mismatch" \
@@ -116,7 +121,7 @@ expect_eq "normal dispatch: type, expected tier values, no mismatch" \
   "('rotation:worker', 'worker', 'worker', 'claude-opus-5-5', 'medium', 'main', [], 'allow', 'observe')"
 expect_eq "step and attempt from the description" "$(field "$EV" agent.dispatch 'e["dispatch"]["step"], e["dispatch"]["attempt"]')" "('s3', 2)"
 expect_has "dispatch carries both table versions" "$(field "$EV" agent.dispatch 'e["dispatch"]["tables"]')" "'roles': '[0-9a-f]{12}', 'tiers': '[0-9a-f]{12}'"
-out=$(pre tu2 "prompt two" rotation:worker sonnet low)
+out=$(pre tu2 "$(role worker "prompt two")" rotation:worker sonnet low)
 expect_eq "observe mismatch: allowed" "$out" ""
 expect_eq "no step prefix: step and attempt null" "$(field "$EV" agent.dispatch 'e["dispatch"]["step"], e["dispatch"]["attempt"]')" "(None, None)"
 expect_eq "mismatch dispatch: the two fields named" "$(field "$EV" agent.dispatch 'e["dispatch"]["model"], e["dispatch"]["effort"], e["dispatch"]["mismatch"]')" "('sonnet', 'low', ['model', 'effort'])"
@@ -258,9 +263,9 @@ expect_eq "8 hooks at once: every line parses, each tool call once" \
 # ── enforce ─────────────────────────────────────────────────────────────
 mode enforce
 n=$(grep -c . "$EV")
-out=$(pre te1 "e one" rotation:worker)
+out=$(pre te1 "$(role worker "e one")" rotation:worker)
 expect_eq "enforce normal: allowed" "$out" ""
-out=$(pre te2 "e two" rotation:worker opus medium)
+out=$(pre te2 "$(role worker "e two")" rotation:worker opus medium)
 expect_eq "enforce, the tier's own values passed: allowed" "$out" ""
 out=$(pre te3 "e three" rotation:worker sonnet low)
 expect_eq "enforce mismatch: refused" "$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["permissionDecision"])')" "deny"
@@ -276,7 +281,7 @@ expect_eq "a refused dispatch is never checked" "$(kinds "$EV" | awk '{print $NF
 # a one-time permit: one escalated dispatch allowed, the second refused
 printf 'r-1796000000-abcd\n' > "$STATE/rotation.current"
 henv bash "$KBIN/event.sh" permit.issue permit.id=p1 permit.type=worker permit.model=claude-fable-5-2 permit.effort=medium permit.tier=best permit.step=s5 >/dev/null
-out=$(DESC="s5#1 escalate" pre te5 "e five" rotation:worker fable medium)
+out=$(DESC="s5#1 escalate" pre te5 "$(role worker "e five")" rotation:worker fable medium)
 expect_eq "permit: the escalated dispatch is allowed" "$out" ""
 expect_eq "permit: spent, and the dispatch expects the permit's values" \
   "$(kinds "$EV" | awk '{print $(NF-1), $NF}') $(field "$EV" agent.dispatch 'e["dispatch"]["expected"]["model"], e["dispatch"]["expected"]["permit"]')" \
@@ -314,11 +319,72 @@ printf 'ROTATION_LANE_NAME=main\n' > "$R2/.claude/rotation/rotation.conf"
 printf 'ROTATION_BASE_BRANCH=lane-l2\n' > "$R2/.claude/rotation-lanes/l2/rotation.conf"
 (cd "$R2" && ROTATION_LANE=l2 ROTATION_AGENT_ID=ex-l2 bash "$KBIN/agent_log.sh" start rot-l2 rotation m "lane round" >/dev/null)
 before=$(kinds "$R2/.claude/rotation-state/lanes/l2/events.jsonl")
-printf '{"session_id":"s1","tool_name":"Agent","tool_input":{"subagent_type":"rotation:research","prompt":"x"},"agent_id":"ex-l2","cwd":"%s"}' "$R2" \
+printf '{"session_id":"s1","tool_name":"Agent","tool_input":{"subagent_type":"rotation:research","prompt":"%s"},"agent_id":"ex-l2","cwd":"%s"}' "$(role research x)" "$R2" \
   | (cd "$R2" && bash "$KBIN/dispatch_hook.sh")
 expect_eq "lane: the dispatch is in the caller's lane log" "$(kinds "$R2/.claude/rotation-state/lanes/l2/events.jsonl")" "$before agent.dispatch"
 expect_eq "lane: the dispatch names the lane" "$(field "$R2/.claude/rotation-state/lanes/l2/events.jsonl" agent.dispatch 'e.get("lane")')" "l2"
 expect_eq "lane: nothing in the first lane's log" "$(kinds "$R2/.claude/rotation-state/events.jsonl")" "(none)"
+
+# ── the machine's worker implementation decides how the best-tier types run ──
+STATE="$TMP/state-wb"; EV="$STATE/events.jsonl"
+mkdir -p "$STATE"
+henv bash "$KBIN/manager_log.sh" start >/dev/null
+WB="$HOME/.config/rotation/worker-backend"
+decision() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["permissionDecision"] if t else "allow")'; }
+# best <label> <conf lines>: the decisions on an Agent call of each best-tier type; a refusal that does not name
+# `hardev agent launch <type>` reads deny-unnamed
+best() {
+  local ty out d got=""
+  printf '%b' "$2" > "$CONF"
+  for ty in designer reviewer-plan debug; do
+    out=$(DESC="s1#1 x" pre "wb-$1-$ty" "$(role "$ty" p)" "rotation:$ty")
+    d=$(decision "$out")
+    [ "$d" = allow ] || printf '%s' "$out" | grep -q "hardev agent launch $ty" || d=deny-unnamed
+    got="$got $d"
+  done
+  printf '%s' "${got# }"
+}
+worker_backend helper
+expect_eq "helper, observe: the three types refused" "$(best h-observe 'ROTATION_DISPATCH_MODE=observe\n')" "deny deny deny"
+expect_eq "helper, enforce: the three types refused" "$(best h-enforce 'ROTATION_DISPATCH_MODE=enforce\n')" "deny deny deny"
+expect_eq "helper, the default mode (observe): refused" "$(best h-default '')" "deny deny deny"
+expect_eq "helper, off: nothing refused" "$(best h-off 'ROTATION_DISPATCH_MODE=off\n')" "allow allow allow"
+expect_eq "helper, the conf still says ROTATION_BEST_VIA=subagent: refused all the same" \
+  "$(best h-bestvia 'ROTATION_DISPATCH_MODE=observe\nROTATION_BEST_VIA=subagent\n')" "deny deny deny"
+mode observe
+out=$(DESC="s1#1 x" pre wb-worker "$(role worker p)" rotation:worker)
+expect_eq "helper, observe: a main-tier type passes" "$(decision "$out")" allow
+expect_eq "…recorded with decision allow" \
+  "$(field "$EV" agent.dispatch 'e["dispatch"]["type"], e["dispatch"]["decision"]')" "('worker', 'allow')"
+worker_backend subagent
+expect_eq "subagent, observe: nothing refused" "$(best s-observe 'ROTATION_DISPATCH_MODE=observe\n')" "allow allow allow"
+expect_eq "subagent, enforce: nothing refused" "$(best s-enforce 'ROTATION_DISPATCH_MODE=enforce\n')" "allow allow allow"
+mode observe
+one() { decision "$(DESC="s1#1 x" pre "wb-$1" "$(role designer p)" rotation:designer)"; }
+rm -f "${WB:?}"
+expect_eq "no worker-backend script: counted as helper, designer refused" "$(one none)" deny
+printf '#!/bin/sh\necho maybe\n' > "$WB"
+expect_eq "worker-backend prints another word: counted as helper, designer refused" "$(one word)" deny
+printf '#!/bin/sh\nprintf "subagent\\tx\\n"\nexit 3\n' > "$WB"
+expect_eq "worker-backend says subagent and exits 3: counted as helper, designer refused" "$(one failing)" deny
+printf '#!/bin/sh\nprintf "subagent\\nhelper\\n"\n' > "$WB"
+expect_eq "worker-backend prints two lines: only the first counts, designer passes" "$(one lines)" allow
+worker_backend subagent
+expect_eq "a ROTATION_WORKER_BACKEND=helper in the environment does not override the script" \
+  "$(ROTATION_WORKER_BACKEND=helper one envhelper)" allow
+worker_backend helper
+expect_eq "…nor ROTATION_WORKER_BACKEND=subagent" "$(ROTATION_WORKER_BACKEND=subagent one envsub)" deny
+# hardev inside hardev: lib.sh loaded twice in one process, then the dispatch hook from it
+nested=$(henv bash -c '. "$1/lib.sh"; . "$1/lib.sh"; printf "%s" "$ROTATION_WORKER_BACKEND"' _ "$KBIN")
+expect_eq "the configuration loaded twice: the implementation is still helper" "$nested" helper
+# the hook sourced in that same process, which was handed ROTATION_WORKER_BACKEND=subagent from outside
+out=$(DESC="s1#1 x" payload wb-nested "$(role designer p)" rotation:designer | ROTATION_WORKER_BACKEND=subagent henv bash -c \
+  '. "$1/lib.sh"; . "$1/lib.sh"; . "$1/dispatch_hook.sh"' "$KBIN/dispatch_hook.sh" "$KBIN")
+expect_eq "…and an Agent call of designer from that process is refused" "$(decision "$out")" deny
+worker_backend subagent
+: > "$CONF"
+
+. "$SCRIPT_DIR/fixtures/dispatch_step_cases.sh"
 
 echo
 echo "dispatch_self_test: $pass passed, $fail failed"

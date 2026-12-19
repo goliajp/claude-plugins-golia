@@ -3,11 +3,14 @@
 # helper self-tests. The sourcing test sets HERE.
 BIN="$(cd "$HERE/../bin" && pwd)"
 KDIR="$(dirname "$BIN")"
-TMP=$(mktemp -d)
-TMP=$(cd "$TMP" && pwd -P)
+# a project directory without a dot: helper launches refuse a dotted one
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/rotation-bh-XXXXXX") || exit 1
+TMP=$(cd "$TMP" && pwd -P) || exit 1
+case "$TMP" in *.*) echo "best_helper_lib: $TMP has a dot in it; set TMPDIR to a path without one" >&2; rmdir "$TMP"; exit 1 ;; esac
 trap 'rm -rf "${TMP:?}"' EXIT
 export HOME="$TMP/home" STANDIN="$TMP/standin"
 mkdir -p "$HOME/.local/bin" "$TMP/path" "$STANDIN"
+. "$HERE/fixtures/worker_backend.sh"; worker_backend subagent
 ln -s "$BIN/hardev" "$HOME/.local/bin/hardev"
 ln -s "$HERE/fixtures/marspot-peer" "$TMP/path/marspot-peer"
 export PATH="$TMP/path:$PATH"
@@ -84,7 +87,7 @@ else:
 PY
 }
 
-# a new round r-1 managed by the family, the stand-in without helpers
+# a new round r-1 managed by the family, the stand-in without helpers, on a machine whose worker implementation is helper
 fresh() {
   MANAGER=$1
   n=$((n + 1))
@@ -93,7 +96,8 @@ fresh() {
   mkdir -p "$STATE"
   rm -rf "${STANDIN:?}"
   mkdir -p "$STANDIN"
-  printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_BEST_VIA=helper\n' > "$CONF"
+  printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
+  worker_backend helper "$TMP/path/marspot-peer"
   printf 'r-1\n' > "$STATE/rotation.current"
   run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
 }
