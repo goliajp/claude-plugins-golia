@@ -21,6 +21,9 @@ KBIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 ROOT="$(cd "$KBIN/.." && pwd)"
 TMP=$(mktemp -d)
 trap 'chmod -R u+w "$TMP" 2>/dev/null; rm -rf "${TMP:?}"' EXIT
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 pass=0
 fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
@@ -184,6 +187,7 @@ saved_kernel_home=$ROTATION_KERNEL_HOME
 export HOME="$TMP/retention-home"
 export ROTATION_KERNEL_HOME="$TMP/retention-kernel"
 mkdir -p "$HOME/.local/bin"
+worker_backend subagent
 KR install 1.0.4 --repo "$SRC" --no-switch >/dev/null
 KR install 1.0.0 --repo "$SRC" >/dev/null
 ln -s ../../../retention-kernel/releases/1.0.0/bin/hardev "$HOME/.local/bin/hardev"

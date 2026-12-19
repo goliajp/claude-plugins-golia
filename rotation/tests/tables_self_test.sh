@@ -35,6 +35,8 @@ compare_roles() {
     done
   done
 }
+# no ~/.config/rotation: the kernel's own tables (the fixture made one for worker-backend)
+rm -rf "${HOME:?}/.config/rotation"
 compare_roles 'kernel tables' <<'ROWS'
 designer design claude-fable-5-2 medium gpt-6.3-astra medium
 reviewer-plan plan-review claude-fable-5-2 medium gpt-6.3-astra medium
@@ -50,6 +52,7 @@ ROWS
 PUB="$HOME/.config/rotation"
 mkdir -p "$PUB"
 cp "$KDIR/tiers.tsv" "$KDIR/tasks.tsv" "$PUB/"
+worker_backend subagent
 # a new best row, a canary that names this project, one that names another, and one without a scope
 {
   printf 'n1\tbest\tclaude\tclaude-next-6\thigh\tactive\t2026-12-18\ttest\t-\tt1\t-\n'

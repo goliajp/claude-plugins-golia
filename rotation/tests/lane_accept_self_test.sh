@@ -3,6 +3,9 @@ set -eu
 BIN="$(cd "$(dirname "$0")/../bin" && pwd)"
 scratch=$(mktemp -d)
 trap 'rm -rf "${scratch:?}"' EXIT
+export HOME="$scratch/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$BIN/../tests/fixtures/worker_backend.sh"; worker_backend subagent
 unset ROTATION_PROJECT_DIR ROTATION_LANE
 cd "$scratch"
 git init -q

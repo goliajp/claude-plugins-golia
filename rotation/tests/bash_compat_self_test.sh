@@ -2,6 +2,11 @@
 # Quoted array expansions must also work when Bash 3.2 treats empty arrays as unset.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "${TMP:?}"' EXIT
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 python3 - "$SCRIPT_DIR/.." <<'PY'
 import re
 import sys

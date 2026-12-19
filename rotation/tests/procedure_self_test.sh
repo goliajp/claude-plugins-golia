@@ -6,6 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "${scratch:?}"' EXIT
 export HOME="$scratch/home"
 mkdir "$HOME"
+. "$BIN/../tests/fixtures/worker_backend.sh"; worker_backend subagent
 unset ROTATION_PROJECT_DIR CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID
 mkdir "$scratch/project"
 cd "$scratch/project"
