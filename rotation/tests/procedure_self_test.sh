@@ -219,4 +219,7 @@ class BreakTables:
 sys.meta_path.insert(0, BreakTables())
 PY
 PYTHONPATH="$broken" lookup_failed tables-raise register tables-raise research claude-fable-5-2
+# the error's type and reason reach the hook error, and the warning comes without a traceback
+tail -n 1 .claude/rotation-state/hook-errors.log | grep -q "	agent_log	tables-raise: KeyError: 'tier'$"
+if grep -q Traceback tables-raise.err; then echo 'procedure_self_test: tables-raise printed a traceback' >&2; exit 1; fi
 echo 'procedure_self_test: pinned procedure and family briefs passed'

@@ -156,6 +156,8 @@ try:
     print("|".join(dict.fromkeys(r["model"] for r in rows if r)), "", sep="\t")
 except TableError as e:
     print("", " ".join(str(e).split()), sep="\t")
+except Exception as e:
+    print("", f"{type(e).__name__}: {' '.join(str(e).split())}", sep="\t")
 PY
 ) || allowed=$'\t'"the tier lookup failed (exit $?)"
         table_problem=${allowed#*$'\t'}
