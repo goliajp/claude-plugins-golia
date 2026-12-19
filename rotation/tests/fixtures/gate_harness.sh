@@ -24,6 +24,9 @@ expect_not() { if printf '%s\n' "$2" | grep -qE -- "$3"; then bad "$1" "/$3/ fou
 TMP=$(mktemp -d)
 TMP=$(cd "$TMP" && pwd -P)
 trap 'cleanup_pids; rm -rf "${TMP:?}"' EXIT
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$(dirname "${BASH_SOURCE[0]}")/worker_backend.sh"; worker_backend subagent
 PIDS=()
 cleanup_pids() { local p; for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null; done; return 0; }
 

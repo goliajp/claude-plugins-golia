@@ -21,6 +21,9 @@ KBIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 TMP=$(mktemp -d)
 cleanup() { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "${TMP:?}"; }
 trap cleanup EXIT
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 pass=0
 fail=0
 skip=0
@@ -119,7 +122,8 @@ if [ -z "$ALT" ]; then
   skip=$((skip + 1)); echo "SKIP alt: no alt on PATH"
 else
   A="$TMP/altproj"; mkdir -p "$A"
-  (cd "$A" && "$ALT" init >/dev/null 2>&1 && printf '.claude/\n' > .gitignore && echo v1 > a.txt \
+  (cd "$A" && "$ALT" init >/dev/null 2>&1 && "$ALT" config user.name t >/dev/null 2>&1 \
+    && "$ALT" config user.email t@t >/dev/null 2>&1 && printf '.claude/\n' > .gitignore && echo v1 > a.txt \
     && "$ALT" add .gitignore a.txt >/dev/null 2>&1 && "$ALT" commit -m 'feat: one' >/dev/null 2>&1 \
     && echo v2 > a.txt && "$ALT" add a.txt >/dev/null 2>&1 && "$ALT" commit -m 'feat: two' >/dev/null 2>&1)
   AC2=$("$ALT" -C "$A" rev-parse HEAD 2>/dev/null)

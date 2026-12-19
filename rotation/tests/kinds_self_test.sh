@@ -19,6 +19,7 @@ TMP=$(mktemp -d)
 export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
 mkdir -p "$HOME"
 trap 'rm -rf "${TMP:?}"' EXIT
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 REPO="$TMP/repo"
 EV="$TMP/events.jsonl"
 ROT="$TMP/rotations.jsonl"

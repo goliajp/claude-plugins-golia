@@ -7,6 +7,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
 pass=0; fail=0
 ok() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "ok   $1"; else fail=$((fail+1)); echo "FAIL $1: got [$2] want [$3]"; fi; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+export HOME="$T/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$HERE/fixtures/worker_backend.sh"; worker_backend subagent
 git -C "$T" init -q && git -C "$T" commit -q --allow-empty -m init
 (cd "$T" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$ROOT/bin/init.sh" >/dev/null 2>&1)
 ok "init writes kernel.path" "$(cat "$T/.claude/rotation/kernel.path")" "$ROOT"

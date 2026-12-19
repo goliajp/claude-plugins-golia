@@ -16,6 +16,9 @@ BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 FIX="$SCRIPT_DIR/fixtures/reopened-superseded"
 TMP=$(mktemp -d)
 trap 'rm -rf "${TMP:?}"' EXIT
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 REPO="$TMP/repo"
 EV="$TMP/events.jsonl"
 SESS=6edbd398-a564-4ad5-a77c-7b380813dd9d

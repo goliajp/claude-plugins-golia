@@ -20,6 +20,7 @@ export HOME="$TMP/home"  # the kernel's own tables, not ones published on this m
 mkdir -p "$HOME"
 cleanup() { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 pass=0
 fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }

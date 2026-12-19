@@ -126,6 +126,9 @@ BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 GATE="$BIN/trig_gate.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 
 pass=0
 fail=0
