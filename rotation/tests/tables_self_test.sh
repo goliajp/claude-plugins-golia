@@ -105,6 +105,8 @@ has 'doctor: worker-backend names marspot-peer, none on PATH: best.via passes wi
 printf '#!/bin/sh\necho helper\n' > "$PUB/worker-backend"
 has 'doctor: worker-backend names no path, none on PATH: best.via fails' "$(PATH="$nopeer" doctor)" \
   '^FAIL best.via .*names no marspot-peer and none is on PATH'
+has 'doctor: worker-backend names no path, marspot-peer on PATH: best.via passes with that one' "$(doctor)" \
+  "^PASS best.via helper, $TMP/path/marspot-peer$"
 out=$(PATH="$nopeer" launch designer --task-file "$TASK" 2>&1); rc=$?
 has 'launch without marspot-peer stops' "$rc $out" '^2 agent launch: .*names no marspot-peer and none is on PATH'
 eq '…and records nothing' "$(py 'len(of("agent.dispatch"))')" 0

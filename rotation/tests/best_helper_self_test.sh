@@ -446,6 +446,15 @@ first=$ID
 out=$(launch debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" 2>&1); rc=$?
 has 'the same launch again without --family: EXISTS for the codex one, not the dot refusal' "$rc $(flat "$out")" \
   "^0 EXISTS dispatch=$first .*wait: .*agent wait $first"
+# the check reads the real path: a link without a dot to a dotted directory is refused, the other way round is not
+ln -s "$REPO/.tmp/worktrees/x" "$TMP/xlink"
+out=$(launch debug --step s2 --try 1 --task-file "$TASK" --worktree "$TMP/xlink" 2>&1); rc=$?
+has 'claude, --worktree a link to a dotted directory: refused, naming the real path' "$rc $(flat "$out")" \
+  "^2 agent launch: a claude helper cannot run in $REPO/.tmp/worktrees/x: the path has a dot"
+mkdir -p "$TMP/plain"
+ln -s "$TMP/plain" "$TMP/x.link"
+started debug --step s3 --try 1 --task-file "$TASK" --worktree "$TMP/x.link"
+has 'claude, --worktree a dotted link to a directory without a dot: started' "$rc $out" '^0 LAUNCHED .* family=claude '
 fresh codex
 echo '["codex"]' > "$STANDIN/no_account"
 out=$(launch debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" 2>&1); rc=$?
