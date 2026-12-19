@@ -63,6 +63,12 @@ def judge(events, rid, lane, root):
     if not acc:
         return None, f'r{n} of {b} has no final acceptance'
     if acc[-1].get('sha256') != sha:
+        if os.environ.get('ROTATION_PLAN_REVIEW') == 'enforce' and any(
+                e.get('kind') == 'rotation.start' and e.get('rotationId') == rid for e in events):
+            # rplan start is refused here (plan_review.late_binding), so it is not the way out
+            return None, (f'r{n} of {b} was accepted again since the start; with ROTATION_PLAN_REVIEW=enforce a round its '
+                          f'executor opened keeps the plan version it was bound to: finish this round on version '
+                          f'{sha[:8]} and bind the new version to the next round')
         return None, f'r{n} of {b} was accepted again since the start: run rplan start'
     try:
         text = open(os.path.join(root, acc[-1].get('file') or ''), encoding='utf-8').read()
