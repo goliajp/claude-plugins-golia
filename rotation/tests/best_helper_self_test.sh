@@ -498,6 +498,7 @@ collected
 has '…and wait collects it' "$rc $out" "^0 COLLECTED dispatch=$ID type=designer status=ok"
 out=$(launch debug --task-file "$TASK" 2>&1); rc=$?
 has 'before the first round other types still need a round' "$rc $out" '^3 .*no round is in progress'
+
 before=$(py 'len(of("agent.dispatch"))')
 out=$(run env CLAUDE_CODE_AGENT_ID=a1 "$BIN/hardev" agent launch designer --task-file "$TASK" 2>&1); rc=$?
 has 'before the first round a subagent of the manager session launches no designer' "$rc $(flat "$out")" \
@@ -506,6 +507,16 @@ out=$(run env CLAUDE_CODE_SESSION_ID=s2 "$BIN/hardev" agent launch designer --ta
 has 'before the first round another session launches no designer' "$rc $(flat "$out")" \
   "^3 .*only the lane's registered manager session launches a designer"
 eq '…and neither records a dispatch' "$(py 'len(of("agent.dispatch"))')" "$before"
+
+# the machine switched to subagent while a helper runs: wait still reaches marspot-peer, not worker-backend's reason text
+fresh claude
+started designer --task-file "$TASK"
+hid=$(py 'last("agent.start")["agent"]["id"]')
+worker_backend subagent
+finish "${hid#marspot-}"
+collected
+has 'switched to subagent while a helper runs: wait collects it with marspot-peer from PATH' "$rc $out" "^0 COLLECTED dispatch=$ID "
+worker_backend helper "$TMP/path/marspot-peer"
 
 echo
 echo "best_helper_self_test: $pass passed, $fail failed"

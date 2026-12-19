@@ -364,6 +364,8 @@ printf '#!/bin/sh\necho maybe\n' > "$WB"
 expect_eq "worker-backend prints another word: counted as helper, designer refused" "$(one word)" deny
 printf '#!/bin/sh\nprintf "subagent\\tx\\n"\nexit 3\n' > "$WB"
 expect_eq "worker-backend says subagent and exits 3: counted as helper, designer refused" "$(one failing)" deny
+printf '#!/bin/sh\nprintf "subagent\\nhelper\\n"\n' > "$WB"
+expect_eq "worker-backend prints two lines: only the first counts, designer passes" "$(one lines)" allow
 worker_backend subagent
 expect_eq "a ROTATION_WORKER_BACKEND=helper in the environment does not override the script" \
   "$(ROTATION_WORKER_BACKEND=helper one envhelper)" allow
