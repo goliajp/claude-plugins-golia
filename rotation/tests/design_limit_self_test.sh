@@ -48,6 +48,7 @@ helper_review() {
   finish "$H"
   printf '%s\n' "$2" > "$STANDIN/$H/result.md"
   collected
+  HOUT=$out
   [ "$rc" -eq 0 ] || SETUP="${SETUP:+$SETUP; }rev $1 was not collected: $(flat "$out")"
 }
 
@@ -68,8 +69,11 @@ claude_stop() {
 
 # one reading of the log: an expression over of(kind), design (the step.redesign rows with cause design), ids(kind),
 # status (of s1 in r-1), effective, last(kind)
+# status is read with the limit the round's conf sets, so a verdict counted only for the limit cannot move it unseen
 q() {
-  PYTHONPATH="$BIN" PYTHONDONTWRITEBYTECODE=1 python3 - "$EV" "$1" <<'PY'
+  # shellcheck disable=SC2046
+  env -u ROTATION_DESIGN_REVIEW_LIMIT $(grep -E '^ROTATION_DESIGN_REVIEW_LIMIT=[0-9]+$' "$CONF") \
+    PYTHONPATH="$BIN" PYTHONDONTWRITEBYTECODE=1 python3 - "$EV" "$1" <<'PY'
 import json, sys
 from review_accounting import Reviews
 from rework_lib import calculate
@@ -87,6 +91,7 @@ print(eval(sys.argv[2]))
 PY
 }
 shape='[(d["schema"], d["cause"], d["hold"], d["fails"], d["ordinal"]) for d in design]'
+refused='len([e for e in of("review.rejected") if e["reviewRejection"].get("requestedKind") == "design.review"])'
 check() { if [ -n "$SETUP" ]; then bad "$1 (setup: $SETUP)"; SETUP=""; else eq "$@"; fi; }
 
 # ── 1. without the limit ────────────────────────────────────────────────
@@ -143,6 +148,7 @@ for r in 1 2 3 4; do helper_review "$r" 'REVIEW changes n=1'; done
 check '5 four helper revs that fail: one step.redesign with cause design' "$(q "$shape")" "[(3, 'design', 'observe', 4, 1)]"
 check "5 …effective holds only rev 4's verdict" "$(q 'effective') $(q 'design[0]["reviews"] == ids("design.review")')" \
   "['${RID##* }'] True"
+has '5 …and the collector says so on stderr' "$HOUT" "step s1: 4 design reviews in a row did not pass .*recorded only"
 
 # ── 6. a pass kept out of effective by a higher rev still starts the count again ──
 helper_round
@@ -229,7 +235,8 @@ for i in 1 2 3 4; do
   event design.review design.step=s1 design.try=int:1 "design.reviewer=ghost-$i" "design.dispatch=ghost-$i" \
     design.verdict=fail design.points=int:1 >/dev/null 2>&1
 done
-check '12 four failures that name no dispatch of the round: none' "$(q 'len(of("step.redesign"))')" 0
+check '12 four failures that name no dispatch of the round: all four refused, none' \
+  "$(q "$refused"', len(of("design.review")), len(of("step.redesign"))')" '(4, 0, 0)'
 for i in 1 2 3 4; do
   claude_dispatch "tu-j$i" rotation:reviewer-plan 'plan review'
   event agent.start "agent.name=aid-j$i" "agent.id=aid-j$i" agent.role=reviewer "agent.review.dispatch=tu-j$i" \
@@ -238,8 +245,21 @@ for i in 1 2 3 4; do
     design.verdict=fail design.points=int:1 >/dev/null 2>&1
   claude_stop "tu-j$i" "aid-j$i" rotation:reviewer-plan claude-fable-5-2
 done
-check '12 four failures of dispatches without a step name: none' \
-  "$(q 'len(of("agent.dispatch")), len(of("step.redesign"))')" '(4, 0)'
+check '12 four failures of dispatches without a step name: all refused too, none' \
+  "$(q 'len(of("agent.dispatch")), '"$refused"', len(of("design.review")), len(of("step.redesign"))')" \
+  '(4, 8, 0, 0)'
+# verdicts that reach the log but whose reviewer is never checked: the stop names a transcript that does not exist
+for i in 1 2 3 4; do
+  claude_dispatch "tu-u$i" rotation:reviewer-plan 's1#1 plan review'
+  must event agent.start "agent.name=aid-u$i" "agent.id=aid-u$i" agent.role=reviewer "agent.review.dispatch=tu-u$i" \
+    agent.review.family=claude agent.review.type=reviewer-plan agent.review.step=s1 agent.review.attempt=int:1
+  must event design.review design.step=s1 design.try=int:1 "design.reviewer=aid-u$i" "design.dispatch=tu-u$i" \
+    design.verdict=fail design.points=int:1
+  printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"aid-u%s","agent_type":"rotation:reviewer-plan","agent_transcript_path":"%s","background_tasks":[]}\n' \
+    "$i" "$TMP/missing-u$i.jsonl" | run bash "$BIN/subagent_stop_hook.sh" >/dev/null 2>&1
+done
+check '12 four failures in the log whose reviewers are not trusted: none' \
+  "$(q 'len(of("design.review")), len(effective), len(design)')" '(4, 0, 0)'
 
 # ── 13. the implementation path as before ───────────────────────────────
 round 4
@@ -255,6 +275,58 @@ check '13 …two more after the design passes: manager-hold' "$(q 'status')" man
 check '13 …two step.redesign of schema 2 without a cause' \
   "$(q '[(e["step"]["schema"], e["step"].get("cause"), e["step"]["hold"]) for e in of("step.redesign")]')" \
   "[(2, None, 'design'), (2, None, 'manager')]"
+
+# ── 14. a ruling starts the count again ─────────────────────────────────
+round 4
+must run bash "$BIN/step.sh" add s1 --class general test
+must run bash "$BIN/step.sh" start s1
+designs fail x1 x2
+code x3 fail
+code x4 fail
+design x5 pass
+designs fail x6 x7
+code x8 fail
+code x9 fail
+check '14 two design failures before the hold, then manager-hold' "$(q 'status, len(design)')" "('manager-hold', 0)"
+printf '# plan\n\n## s1\nrevised\n' > "$REPO/plan.md"
+must run bash "$BIN/step.sh" rule s1 change-plan --plan plan.md --reason 'fixture'
+designs fail x10 x11
+check '14 after the ruling, two design failures: none' "$(q 'len(design)')" 0
+designs fail x12 x13
+check '14 …two more: one, its reviews the last four' \
+  "$(q 'len(design), design[0]["reviews"] == ids("design.review")[-4:]')" '(1, True)'
+
+# ── 15. not counted once the step is closed ─────────────────────────────
+round 4
+must run bash "$BIN/step.sh" add s1 --class general test
+must run bash "$BIN/step.sh" start s1
+code y1 fail
+code y2 fail
+design y3 pass
+code y4 fail
+code y5 fail
+must run bash "$BIN/step.sh" rule s1 abandon --reason fixture
+check '15 the step is abandoned' "$(q 'status')" closed
+designs fail y6 y7 y8 y9
+check '15 four design failures after it closed: no step.redesign with cause design' \
+  "$(q 'len(design), len(of("step.redesign"))')" '(0, 2)'
+
+# ── 16. a second run in the same round is recorded again ───────────────
+round 4
+designs fail z1 z2 z3 z4
+designs pass z5
+designs fail z6 z7 z8 z9
+check '16 four failures, a pass, four failures: two, ordinals 1 and 2' \
+  "$(q '[d["ordinal"] for d in design], design[1]["reviews"] == ids("design.review")[-4:]')" '([1, 2], True)'
+
+# ── 17. a superseded verdict counted for the limit does not move the step ──
+helper_round
+code w1 fail
+code w2 fail
+check '17 two implementation failures: redesign' "$(q 'status')" redesign
+helper_review 1 'REVIEW pass n=0'
+helper_review 2 'REVIEW changes n=1'
+check '17 rev 1 passes, rev 2 fails: the step stays in redesign' "$(q 'status')" redesign
 
 echo
 echo "design_limit_self_test: $pass passed, $fail failed"
