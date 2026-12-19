@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from dispatch_audit import CHECK_KINDS, read_events
+from dispatch_step import tries
 from review_accounting import Reviews
 from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_problem
 from review_lifecycle import originating_round
@@ -200,6 +201,13 @@ def checked_records(record, path, rid):
         if key == "design":
             plan = steps(ledger.events, rid).get((rid, verdict["step"]), {})
             verdict.setdefault("planVersion", plan.get("planVersion"))
+    if record["kind"] == "agent.start":
+        # a Codex reviewer has no agent.dispatch: its registration carries the kernel's count of the step's tries
+        registration = fields(fields(record.get("agent")).get("review"))
+        row = ledger.dispatches.get(registration.get("dispatch"))
+        if registration.get("family") == "codex" and not (row and row["via"] == "helper"):
+            registration.update(tries(ledger.events, rid, registration.get("type"), registration.get("step"),
+                                      registration.get("attempt")))
     if record["kind"] == "review.result":
         review = record["review"]
         return review_transition(record, events, rid, review["step"], review["dispatch"], ledger.effective)

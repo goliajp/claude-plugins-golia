@@ -85,7 +85,8 @@ def prepare():
 def dispatch(ident, role="reviewer"):
     return call("dispatch_hook.sh", payload={
         "session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": ident,
-        "tool_input": {"subagent_type": f"rotation:{role}", "description": "s-race#1 review", "prompt": ident},
+        "tool_input": {"subagent_type": f"rotation:{role}", "description": "s-race#1 review",
+                       "prompt": f"Read {kernel.parent}/roles/{role}.md first. {ident}"},
     })
 
 

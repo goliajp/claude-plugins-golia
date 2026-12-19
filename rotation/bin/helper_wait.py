@@ -11,7 +11,7 @@ import time
 from dispatch_audit import CHECK_KINDS, checked_ids, read_events
 from dispatch_lib import compare
 from helper_lib import OUTSIDE, STOP, MarspotError, ending, find_dispatch, listed, marspot, outcome, record, result_of, \
-    verdict_in, vouched_copy
+    causes_in, verdict_in, vouched_copy
 import plan_review
 from review_accounting import Reviews
 from review_append import current_round, round_end
@@ -174,7 +174,7 @@ def write_end(origin, dispatch, agent, helper, row, status, reason, log, content
         if found := verdict_in(content):
             record("design.review", origin, hook=STOP, design={
                 "step": dispatch["step"], "try": dispatch["attempt"], "reviewer": agent["id"], "dispatch": ident,
-                "verdict": found[0], "points": found[1]})
+                "verdict": found[0], "points": found[1], **causes_in(content)})
     if status == "ok" and plan and not plan_review.conclude(events, dispatch, agent, content):
         return
     end = {"name": agent["name"], "role": agent["role"], "model": agent["model"], "id": agent["id"], "via": "helper",

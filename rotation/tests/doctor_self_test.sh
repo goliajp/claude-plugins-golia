@@ -452,6 +452,20 @@ for v in abc ² 4 0 00 004 unset; do
   esac
 done
 
+# ── 20. ROTATION_DISPATCH_STEP: warn or require ─────────────────────────
+for v in require warn; do
+  setup "dispatchstep-$v"
+  set_key _ ROTATION_DISPATCH_STEP "$v"
+  out=$(doctor); rc=$?
+  expect_eq "20 ROTATION_DISPATCH_STEP=$v: exit 0" "$rc" 0
+  expect_not "20 ROTATION_DISPATCH_STEP=$v: no line about it" "$out" 'ROTATION_DISPATCH_STEP'
+done
+setup dispatchstep-maybe
+set_key _ ROTATION_DISPATCH_STEP maybe
+out=$(doctor); rc=$?
+expect_eq "20 ROTATION_DISPATCH_STEP=maybe: exit 1" "$rc" 1
+expect_has "20 ROTATION_DISPATCH_STEP=maybe: the key is named" "$out" "^FAIL conf.ROTATION_DISPATCH_STEP must be warn or require, got 'maybe'"
+
 echo
 echo "doctor_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

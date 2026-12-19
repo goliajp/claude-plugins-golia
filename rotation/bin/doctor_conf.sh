@@ -72,3 +72,10 @@ if [ "$conf_parsed" -eq 1 ]; then
        fi ;;
   esac
 fi
+
+if [ "$conf_parsed" -eq 1 ]; then
+  case "${ROTATION_DISPATCH_STEP:-warn}" in
+    warn|require) ;;
+    *) fail conf.ROTATION_DISPATCH_STEP "must be warn or require, got '$ROTATION_DISPATCH_STEP'" ;;
+  esac
+fi

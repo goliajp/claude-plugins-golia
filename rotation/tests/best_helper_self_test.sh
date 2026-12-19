@@ -197,9 +197,10 @@ MANAGER=codex
 started designer --task-file "$TASK"
 MANAGER=claude
 has 'a registered codex executor can, and takes its own family' "$rc $out" '^0 LAUNCHED .* family=codex '
+# the prompt names the kernel's role file, so the hook adds no note about it
 hook() {
-  printf '{"session_id":"s1","tool_name":"Agent","tool_use_id":"tu-%s","cwd":"%s","tool_input":{"subagent_type":"rotation:%s","description":"s1#1 x","prompt":"p"}}' \
-    "$1" "$REPO" "$1" | run bash "$BIN/dispatch_hook.sh"
+  printf '{"session_id":"s1","tool_name":"Agent","tool_use_id":"tu-%s","cwd":"%s","tool_input":{"subagent_type":"rotation:%s","description":"s1#1 x","prompt":"Read %s/roles/%s.md first. p"}}' \
+    "$1" "$REPO" "$1" "$KDIR" "$1" | run bash "$BIN/dispatch_hook.sh"
 }
 for ty in designer reviewer-plan debug; do
   has "the hook refuses an Agent call of $ty and names launch" "$(hook "$ty")" "\"deny\".*hardev agent launch $ty"
@@ -384,6 +385,7 @@ collected
 eq 'the helper it did start is collected' "$rc $(py 'last("agent.end")["agent"]["id"]')" '0 marspot-1702'
 
 . "$HERE/fixtures/best_helper_backend_cases.sh"
+. "$HERE/fixtures/best_helper_step_cases.sh"
 
 echo
 echo "best_helper_self_test: $pass passed, $fail failed"
