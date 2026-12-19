@@ -406,11 +406,15 @@ eq 'launch: a review of a step of 2 tries with --try 14804 records tryCount 2 an
 started reviewer-plan --step s3 --try 2 --task-file "$TASK" --rev 2
 eq 'launch: --try 2 records tryCount 2 and no tryMismatch' \
   "$rc $(py 'last("agent.dispatch")["dispatch"].get("tryCount"), "tryMismatch" in last("agent.dispatch")["dispatch"]')" "0 (2, False)"
+started reviewer-plan --step s3 --try 14804 --task-file "$TASK" --rev 3 --family codex
+eq 'launch: a codex helper review carries tryCount on its agent.dispatch, not on its agent.start' \
+  "$rc $(py 'last("agent.dispatch")["dispatch"].get("tryCount"), "tryCount" in last("agent.start")["agent"]["review"]')" "0 (2, False)"
 started reviewer-plan --step s9 --try 1 --task-file "$TASK"
 eq 'launch: a step not registered records neither' "$rc $(py '"tryCount" in last("agent.dispatch")["dispatch"]')" "0 False"
 started designer --step s3 --try 14804 --task-file "$TASK"
 eq 'launch: a designer records neither' "$rc $(py '"tryCount" in last("agent.dispatch")["dispatch"]')" "0 False"
-for result in 'REVIEW changes n=2\ncauses: test, behavior\n' 'REVIEW changes n=2\n' 'REVIEW changes n=1\ncauses: style\n'; do
+for result in 'REVIEW changes n=2\ncauses: test, behavior\n' 'REVIEW changes n=2\n' 'REVIEW changes n=1\ncauses: style\n' \
+  'REVIEW changes n=1\ncauses: rule\ncauses: data\n' 'REVIEW changes n=3\ncauses: \n'; do
   fresh claude
   started reviewer-plan --step s1 --try 1 --task-file "$TASK"
   finish 1701
@@ -420,6 +424,8 @@ for result in 'REVIEW changes n=2\ncauses: test, behavior\n' 'REVIEW changes n=2
   case "$result" in
     *behavior*) eq 'causes: test, behavior is copied, verdict and points as without it' "$got" "0 ('fail', 2, ['test', 'behavior'])" ;;
     *style*) eq 'causes: style is copied as it is' "$got" "0 ('fail', 1, ['style'])" ;;
+    *rule*) eq 'two causes lines: the first is copied' "$got" "0 ('fail', 1, ['rule'])" ;;
+    *causes*) eq 'a causes line without words: no causes field' "$got" "0 ('fail', 3, '-')" ;;
     *) eq 'no causes line: no causes field' "$got" "0 ('fail', 2, '-')" ;;
   esac
 done

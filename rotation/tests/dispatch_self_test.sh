@@ -348,6 +348,7 @@ conf - require
 out=$(DESC="run the round" pre ts2 "$(role executor x)" rotation:executor)
 expect_eq "require, mode not set: allowed, step null" "$(decision "$out") $(field "$EV" agent.dispatch 'e["dispatch"]["decision"], e["dispatch"]["step"]')" "allow ('allow', None)"
 expect_eq "…with the note" "$(context "$out")" "$STEP_NOTE"
+expect_eq "…and nothing held: the step rule refuses under enforce alone" "$(field "$EV" agent.dispatch 'e["dispatch"]["held"]')" "[]"
 conf enforce require
 out=$(DESC="round#1 close up" pre ts3 "$(role worker x)" rotation:worker)
 expect_eq "require, enforce: a worker on round#1 is allowed" "$out $(field "$EV" agent.dispatch 'e["dispatch"]["step"]')" " round"
@@ -394,6 +395,17 @@ expect_has "…with a warning" "$out" "warning: ROTATION_DISPATCH_STEP=require: 
 out=$(ROTATION_AGENT_STEP='s3#2' ROTATION_AGENT_ID=a-cw2 cenv bash "$KBIN/agent_log.sh" start cw2 worker gpt-6.3-astra t 2>&1); rc=$?
 expect_eq "…with s3#2: agent.step and agent.attempt, no warning" \
   "$rc $(field "$EV" agent.start 'e["agent"]["name"], e["agent"]["step"], e["agent"]["attempt"]') $(printf '%s' "$out" | grep -c warning)" "0 ('cw2', 's3', 2) 0"
+for v in 's3#0' s3 '#2'; do
+  out=$(ROTATION_AGENT_STEP="$v" ROTATION_AGENT_ID="a-cwx$v" cenv bash "$KBIN/agent_log.sh" start "cwx$v" worker gpt-6.3-astra t 2>&1); rc=$?
+  expect_eq "ROTATION_AGENT_STEP=$v is not <step>#<try>: recorded without step or attempt" \
+    "$rc $(field "$EV" agent.start 'e["agent"]["name"], "step" in e["agent"], "attempt" in e["agent"]')" "0 ('cwx$v', False, False)"
+  expect_has "…with a warning naming it" "$out" "warning: ROTATION_AGENT_STEP '$v' is not <step>#<try>"
+done
+out=$(ROTATION_AGENT_ID=a-crv cenv bash "$KBIN/agent_log.sh" start crv reviewer gpt-6.3-astra t 2>&1)
+expect_eq "require: a Codex reviewer registered without ROTATION_AGENT_STEP has no step warning" "$(printf '%s' "$out" | grep -c ROTATION_DISPATCH_STEP)" 0
+out=$(ROTATION_AGENT_ID=a-hw1 henv bash "$KBIN/agent_log.sh" start hw1 worker claude-opus-5-5 t 2>&1); rc=$?
+expect_eq "require: a worker registered from a Claude session without ROTATION_AGENT_STEP has no step warning" \
+  "$rc $(field "$EV" agent.start 'e["agent"]["name"]') $(printf '%s' "$out" | grep -c ROTATION_DISPATCH_STEP)" "0 hw1 0"
 # a designer's kernel role is manager; only a manager segment registered without a type is exempt
 out=$(ROTATION_AGENT_TYPE=designer ROTATION_AGENT_ID=a-cd1 cenv bash "$KBIN/agent_log.sh" start cd1 manager gpt-6.3-astra t 2>&1); rc=$?
 expect_eq "require: a Codex designer registered without ROTATION_AGENT_STEP is recorded" "$rc $(field "$EV" agent.start 'e["agent"]["name"]')" "0 cd1"
@@ -425,6 +437,10 @@ expect_eq "the role file in the prompt: no note" "$out" ""
 out=$(DESC="look" pre tn4 "look at it" rotation:reviewer)
 expect_eq "a review without a step or the role file: one note, both sentences" "$(context "$out")" \
   "$REVIEW_NOTE Start the prompt with: Read $KDIR/roles/reviewer.md first (hardev agent brief reviewer prints it as role_file)."
+conf - require
+printf 'ROTATION_AGENT_TYPE_WORKER=mywork\n' >> "$CONF"
+out=$(DESC="s4#1 build" pre tn6 "build it" mywork)
+expect_eq "a project's own type without the kernel's role file: no note" "$out" ""
 conf - require
 out=$(DESC="build" pre tn5 "build it" rotation:worker)
 expect_eq "require, a worker without a step or the role file: one note, both sentences" "$(context "$out")" \
