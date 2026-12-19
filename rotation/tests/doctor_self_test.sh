@@ -432,6 +432,26 @@ expect_has "18 …the FAIL names the worker implementation" "$out" \
 expect_not "18 …and not ROTATION_BEST_VIA" "$out" 'ROTATION_BEST_VIA'
 expect_not "18 subagent: no best.via line" "$out" 'best.via'
 
+# ── 19. the design review limit ─────────────────────────────────────────
+for v in abc ² 4 0 00 004 unset; do
+  setup "limit$v"
+  [ "$v" = unset ] || set_key _ ROTATION_DESIGN_REVIEW_LIMIT "$v"
+  out=$(doctor); rc=$?
+  case $v in
+    abc) expect_eq "19 ROTATION_DESIGN_REVIEW_LIMIT abc: exit 1, one FAIL line" "$rc $(nfails "$out")" '1 1'
+         expect_has "19 …naming the key" "$out" "^FAIL conf\.ROTATION_DESIGN_REVIEW_LIMIT must be a non-negative integer .*got 'abc'" ;;
+    ²) expect_eq "19 ROTATION_DESIGN_REVIEW_LIMIT ² (a digit only outside ASCII): exit 1, one FAIL line" "$rc $(nfails "$out")" '1 1' ;;
+    *) expect_eq "19 ROTATION_DESIGN_REVIEW_LIMIT $v: exit 0, no FAIL line" "$rc $(nfails "$out")" '0 0' ;;
+  esac
+  case $v in
+    ²) expect_has "19 …naming the key" "$out" "^FAIL conf\.ROTATION_DESIGN_REVIEW_LIMIT must be a non-negative integer .*got '²'" ;;
+    4) expect_has "19 …4 reads as 4" "$out" "^PASS conf\.ROTATION_DESIGN_REVIEW_LIMIT a step's 4 design review failures" ;;
+    unset) expect_not "19 …unset: no line about the key" "$out" 'conf\.ROTATION_DESIGN_REVIEW_LIMIT' ;;
+    0|00) expect_has "19 …$v reads as off, as the kernel reads it" "$out" "^PASS conf\.ROTATION_DESIGN_REVIEW_LIMIT $v: design review failures are not counted" ;;
+    004) expect_has "19 …004 reads as 4" "$out" "^PASS conf\.ROTATION_DESIGN_REVIEW_LIMIT a step's 4 design review failures" ;;
+  esac
+done
+
 echo
 echo "doctor_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

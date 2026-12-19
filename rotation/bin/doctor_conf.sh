@@ -58,3 +58,17 @@ if [ "$conf_parsed" -eq 1 ]; then
   [ -n "${ROTATION_CLOSE_RULES:-}" ] || { fail conf.ROTATION_CLOSE_RULES "must point at the close rules table"; keys_bad=1; }
   [ "$keys_bad" -eq 1 ] || pass conf.keys "thresholds integer, modes legal, axes=${ROTATION_AXES} stamps=${ROTATION_STAMPS} sweepStamp=${ROTATION_SWEEP_STAMP}"
 fi
+
+if [ "$conf_parsed" -eq 1 ]; then
+  # the kernel reads the value as a decimal integer, so leading zeros are dropped the same way here
+  case "${ROTATION_DESIGN_REVIEW_LIMIT:-}" in
+    '') ;;
+    *[!0123456789]*) fail conf.ROTATION_DESIGN_REVIEW_LIMIT "must be a non-negative integer (0 or unset is off), got '$ROTATION_DESIGN_REVIEW_LIMIT'" ;;
+    *) design_limit=$(printf '%s' "$ROTATION_DESIGN_REVIEW_LIMIT" | sed 's/^0*//')
+       if [ -z "$design_limit" ]; then
+         pass conf.ROTATION_DESIGN_REVIEW_LIMIT "$ROTATION_DESIGN_REVIEW_LIMIT: design review failures are not counted"
+       else
+         pass conf.ROTATION_DESIGN_REVIEW_LIMIT "a step's $design_limit design review failures in a row are recorded as a step.redesign"
+       fi ;;
+  esac
+fi

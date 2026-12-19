@@ -43,6 +43,7 @@ class Reviews:
                 self.unlinked[result.get("dispatch")].append(dict(result, event=event.get("id")))
         self.outcomes = defaultdict(list)
         self.effective = []
+        self.superseded_designs = []  # first, trusted design verdicts kept out of effective only by a higher rev
         self.legacy_results = []
         self.unmatched = []
         self.attach_states()
@@ -246,8 +247,11 @@ class Reviews:
                                          "points": verdict.get("points"), "sha": verdict.get("sha"),
                                          "ordinal": verdict.get("ordinal"), "type": verdict.get("type"),
                                          "authority": "confirmed" if trusted else "pending"})
-            if trusted and len(self.outcomes[ident]) == 1 and not self.superseded(ident):
-                self.effective.append(event)
+            if trusted and len(self.outcomes[ident]) == 1:
+                if not self.superseded(ident):
+                    self.effective.append(event)
+                elif event["kind"] == "design.review":
+                    self.superseded_designs.append(event)
 
     def report(self):
         from review_report import evidence
