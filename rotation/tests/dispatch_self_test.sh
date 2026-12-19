@@ -337,7 +337,7 @@ best() {
   local ty out d got=""
   printf '%b' "$2" > "$CONF"
   for ty in designer reviewer-plan debug; do
-    out=$(DESC="s1#1 x" pre "wb-$1-$ty" "p" "rotation:$ty")
+    out=$(DESC="s1#1 x" pre "wb-$1-$ty" "$(role "$ty" p)" "rotation:$ty")
     d=$(decision "$out")
     [ "$d" = allow ] || printf '%s' "$out" | grep -q "hardev agent launch $ty" || d=deny-unnamed
     got="$got $d"
@@ -352,7 +352,7 @@ expect_eq "helper, off: nothing refused" "$(best h-off 'ROTATION_DISPATCH_MODE=o
 expect_eq "helper, the conf still says ROTATION_BEST_VIA=subagent: refused all the same" \
   "$(best h-bestvia 'ROTATION_DISPATCH_MODE=observe\nROTATION_BEST_VIA=subagent\n')" "deny deny deny"
 mode observe
-out=$(DESC="s1#1 x" pre wb-worker "p" rotation:worker)
+out=$(DESC="s1#1 x" pre wb-worker "$(role worker p)" rotation:worker)
 expect_eq "helper, observe: a main-tier type passes" "$(decision "$out")" allow
 expect_eq "…recorded with decision allow" \
   "$(field "$EV" agent.dispatch 'e["dispatch"]["type"], e["dispatch"]["decision"]')" "('worker', 'allow')"
@@ -360,7 +360,7 @@ worker_backend subagent
 expect_eq "subagent, observe: nothing refused" "$(best s-observe 'ROTATION_DISPATCH_MODE=observe\n')" "allow allow allow"
 expect_eq "subagent, enforce: nothing refused" "$(best s-enforce 'ROTATION_DISPATCH_MODE=enforce\n')" "allow allow allow"
 mode observe
-one() { decision "$(DESC="s1#1 x" pre "wb-$1" "p" rotation:designer)"; }
+one() { decision "$(DESC="s1#1 x" pre "wb-$1" "$(role designer p)" rotation:designer)"; }
 rm -f "${WB:?}"
 expect_eq "no worker-backend script: counted as helper, designer refused" "$(one none)" deny
 printf '#!/bin/sh\necho maybe\n' > "$WB"
@@ -378,13 +378,13 @@ expect_eq "…nor ROTATION_WORKER_BACKEND=subagent" "$(ROTATION_WORKER_BACKEND=s
 nested=$(henv bash -c '. "$1/lib.sh"; . "$1/lib.sh"; printf "%s" "$ROTATION_WORKER_BACKEND"' _ "$KBIN")
 expect_eq "the configuration loaded twice: the implementation is still helper" "$nested" helper
 # the hook sourced in that same process, which was handed ROTATION_WORKER_BACKEND=subagent from outside
-out=$(DESC="s1#1 x" payload wb-nested "p" rotation:designer | ROTATION_WORKER_BACKEND=subagent henv bash -c \
+out=$(DESC="s1#1 x" payload wb-nested "$(role designer p)" rotation:designer | ROTATION_WORKER_BACKEND=subagent henv bash -c \
   '. "$1/lib.sh"; . "$1/lib.sh"; . "$1/dispatch_hook.sh"' "$KBIN/dispatch_hook.sh" "$KBIN")
 expect_eq "…and an Agent call of designer from that process is refused" "$(decision "$out")" deny
 worker_backend subagent
 : > "$CONF"
 
-. "$HERE/fixtures/dispatch_step_cases.sh"
+. "$SCRIPT_DIR/fixtures/dispatch_step_cases.sh"
 
 echo
 echo "dispatch_self_test: $pass passed, $fail failed"
