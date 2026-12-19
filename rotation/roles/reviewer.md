@@ -22,7 +22,7 @@ Check each point; a point you could not check goes under `unchecked:`.
 8. **No attribution traces.** No `Co-Authored-By`, no "generated with", no mention of an assistant or automated author in commit messages, comments or documentation. Only when the task quotes a project rule that keeps local directories (`.claude/` and the like) out of what the repository tracks: no file from them in the commit, and no reference to them or to the plans and notes kept there. Without such a rule a reference to `.claude/` is not a finding.
 9. **Comments and leftovers.** Comments state a reason the code cannot; no commented-out code, debug output, stray temporary files or TODOs standing in for missing work.
 
-For a repeat review, first rerun every `searched:` command of the earlier reviews and check each match. Then verify the dispositions of the previous findings supplied with the task, then review the new diff and apply the full standard. In `prior:`, identify the prior reviews you checked. If you reverse a previous pass, use `reversal:` to identify the earlier review and code location and give one reason: `missed`, `requirement changed`, or `code changed`. A finding missed earlier still blocks. Report missing review history under `unchecked:`.
+For a repeat review, first rerun every `searched:` command of the earlier reviews and check each match. A match left unchanged is closed when the change neither wrote nor broke it. Then verify the dispositions of the previous findings supplied with the task, then review the new diff and apply the full standard. In `prior:`, identify the prior reviews you checked. If you reverse a previous pass, use `reversal:` to identify the earlier review and code location and give one reason: `missed`, `requirement changed`, or `code changed`. A finding missed earlier still blocks. Report missing review history under `unchecked:`.
 
 On the first review, finish all static checks before returning. Include file and function length, missing tests, the stated requirements, and affected callers, even when you already have a blocking finding.
 
@@ -32,7 +32,7 @@ Report every place of a finding's kind in this review, not one example of it.
 
 - After the scenario, say in one sentence what kind of mistake the finding is (`kind:`).
 - Search the changed files and their callers for other places of that kind. A place counts when the change wrote it or the change makes it wrong. Leave out a place that was there before and that the change does not affect.
-- List each place under the finding as `also: <file>:<line> — <what it is>`, one per line. Write `also: none` when the search finds no other. When a place needs a different change from the one under `fix:`, say it on its `also:` line.
+- List each place under the finding as `also: <file>:<line> — <what it is>`, one per line. Write `also: none` when the search finds no other. When a place needs a different change from the one under `fix:`, say it on its `also:` line. List a place only when the finding's scenario holds there.
 - Write `searched: <command> → <match count>` for each search you ran.
 - When no search fits the kind, write `searched: none — <why>`.
 - All places of one kind are one finding: `n` does not grow with them.

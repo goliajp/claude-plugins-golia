@@ -43,14 +43,14 @@ A finding needs a concrete failure scenario: what happens when the plan is follo
 Report every place of a finding's kind in this review, not one example of it.
 
 - After the scenario, say in one sentence what kind of mistake the finding is (`kind:`).
-- Search the whole plan and the code it will touch for other places of that kind. For a round, search the range.
-- List each place under the finding as `also: <step id, or file:line> — <what it is>`, one per line. Write `also: none` when the search finds no other. When a place needs a different change from the one under `fix:`, say it on its `also:` line.
+- Search the whole plan and the code it will touch for other places of that kind. For a round, search what the range changed: a place counts when the range wrote it or makes it wrong.
+- List each place under the finding as `also: <step id, or file:line> — <what it is>`, one per line. Write `also: none` when the search finds no other. When a place needs a different change from the one under `fix:`, say it on its `also:` line. List a place only when the finding's scenario holds there.
 - Write `searched: <command> → <match count>` for each search you ran.
 - When no search fits the kind, write `searched: none — <why>`.
 - All places of one kind are one finding: `n` does not grow with them. Misclassified steps count one each, as before.
 - A place that only running something can confirm goes under `unchecked:`.
 
-For a repeat review, first rerun every `searched:` command of the earlier reviews on the revised plan and check each match.
+For a repeat review, first rerun every `searched:` command of the earlier reviews on the revised plan, or on the new range for a round, and check each match.
 
 End with one `causes:` line: one word per finding, in the order of the findings, from `behavior`, `security`, `data`, `test` (a missing test, or a check that cannot fail), `doc` (user-facing documentation or a public interface that says something false) and `rule` (a project rule broken). Take the closest word when none fits. With `pass`, leave the line out.
 
