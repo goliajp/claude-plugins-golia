@@ -379,6 +379,11 @@ eq 'the helper it did start is collected' "$rc $(py 'last("agent.end")["agent"][
 
 # ── ROTATION_DISPATCH_STEP, tryCount and causes ─────────────────────────
 fresh claude
+started designer --task-file "$TASK"
+eq 'step rule not set: a designer launched without --step is launched as before' "$rc $(py 'last("agent.dispatch")["dispatch"]["step"]')" "0 None"
+started reviewer-plan --step round --try 1 --task-file "$TASK"
+eq 'step rule not set: a reviewer-plan on round#1 is launched, step round' "$rc $(py 'last("agent.dispatch")["dispatch"]["step"]')" "0 round"
+fresh claude
 echo 'ROTATION_DISPATCH_STEP=require' >> "$CONF"
 started designer --task-file "$TASK"
 has 'require: a designer launched without --step exits 2' "$rc $out" '^2 .*ROTATION_DISPATCH_STEP=require: give --step and --try'

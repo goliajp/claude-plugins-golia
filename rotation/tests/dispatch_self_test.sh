@@ -356,6 +356,15 @@ for t in reviewer reviewer-plan; do
   expect_eq "require, enforce: a $t dispatch without a step is allowed with the review note alone" \
     "$(decision "$out") [$(context "$out")]" "allow [$REVIEW_NOTE]"
 done
+# a subagent the kernel has no type for is not a dispatch the step rule covers
+for t in Explore Plan; do
+  out=$(DESC="find the callers" pre "tx-$t" "find the callers" "$t")
+  expect_eq "require, enforce: a dispatch to $t without a step is allowed, nothing said" "$out" ""
+done
+conf - require
+out=$(DESC="find the callers" pre tx-none "find the callers" Explore)
+expect_eq "require, mode not set: an Explore dispatch without a step has no note" "$out" ""
+conf enforce require
 
 # a review under `round` is a review without a step: two fails do not hold round#<n>
 for k in 1 2; do
@@ -393,6 +402,12 @@ for v in warn -; do
   expect_eq "step rule $v: an executor without a step is allowed, nothing said" "$out" ""
   out=$(DESC="round#1 final look" pre "twr-$v" "$(role reviewer x)" rotation:reviewer)
   expect_eq "step rule $v: a review on round#1 keeps the step round" "$out $(field "$EV" agent.dispatch 'e["dispatch"]["step"]')" " round"
+  out=$(cenv bash "$KBIN/event.sh" agent.start agent.name="crw-$v" agent.id="crw-$v" agent.role=reviewer agent.review.dispatch="gen-rw-$v" \
+    agent.review.family=codex agent.review.type=reviewer agent.review.step=round agent.review.attempt=int:1 2>&1); rc=$?
+  expect_eq "step rule $v: a Codex reviewer registered under round is recorded" "$rc $(kinds "$EV" | awk '{print $NF}')" "0 agent.start"
+  out=$(ROTATION_AGENT_ID="a-cww-$v" cenv bash "$KBIN/agent_log.sh" start "cww-$v" worker gpt-6.3-astra t 2>&1); rc=$?
+  expect_eq "step rule $v: a Codex worker without ROTATION_AGENT_STEP is recorded, no warning" \
+    "$rc $(field "$EV" agent.start 'e["agent"]["name"]') $(printf '%s' "$out" | grep -c warning)" "0 cww-$v 0"
 done
 conf - -
 out=$(DESC="s4#1 build" pre tn1 "build it" rotation:worker)

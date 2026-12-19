@@ -31,11 +31,12 @@ def required():
 
 def described(step, attempt, ty):
     """(step, attempt, stepless) of a subagent dispatch: a review under `round` counts as one without a step, and
-    stepless says that a dispatch other than a review names none while require is on"""
+    stepless says that a dispatch of a kernel type other than a review names none while require is on; a subagent
+    the kernel has no type for (Explore, Plan) is left alone"""
     review = ty in TYPES
     if required() and review and step == ROUND:
         return None, None, False
-    return step, attempt, required() and not review and step is None
+    return step, attempt, required() and ty is not None and not review and step is None
 
 
 def launch_problem(ty, step):
