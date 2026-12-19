@@ -155,7 +155,8 @@ if scenario == "hook":
     assert manager.wait(timeout=10) == 0
     payload = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent",
                "tool_use_id": generation, "tool_input": {"subagent_type": "rotation:reviewer",
-               "description": f"{step}#1 review", "prompt": "fixture"}}
+               "description": f"{step}#1 review",
+               "prompt": f"Read {bin_dir.parent}/roles/reviewer.md first. fixture"}}
     dispatch = subprocess.run(["bash", str(bin_dir / "dispatch_hook.sh")],
                               input=json.dumps(payload), capture_output=True, text=True, timeout=15)
     assert dispatch.returncode == 0 and not dispatch.stdout, dispatch

@@ -9,6 +9,7 @@ from evidence_lib import check_of, window
 from review_accounting import Reviews
 from review_identity import fields
 from step_lib import steps
+from tables_lib import worker_backend
 
 SONNET_TYPE = f"rotation:{SONNET_WORKER}"
 
@@ -106,9 +107,9 @@ def sonnet_hold(events, rid, step, attempt, mode, subagent_type):
 
 def helper_hold(tables, kind):
     """a best-tier role is started with `hardev agent launch` once the project runs those roles as helpers"""
-    if os.environ.get("ROTATION_BEST_VIA") != "helper" or not tables.runs_as_helper(kind):
+    if worker_backend() != "helper" or not tables.runs_as_helper(kind):
         return []
-    return [{"hold": "best-via", "why": f"{kind} runs as a helper here (ROTATION_BEST_VIA=helper): start it with "
+    return [{"hold": "best-via", "why": f"{kind} runs as a helper on this machine (its worker implementation is helper): start it with "
                                         f"`hardev agent launch {kind} --step <step> --try <n> --task-file <file>`"}]
 
 

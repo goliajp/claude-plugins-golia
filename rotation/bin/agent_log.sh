@@ -28,6 +28,10 @@
 #                              agent in the background (its completion notice comes back to the
 #                              session that dispatched it) and register it the moment the call returns
 #     ROTATION_AGENT_TYPE      the role type from roles.tsv; derives the kernel role on start
+#     ROTATION_AGENT_STEP      <step>#<try>, the step and try the agent works on (agent.step, agent.attempt);
+#                              with ROTATION_DISPATCH_STEP=require a Codex session's start of anything but a reviewer
+#                              or a manager segment registered without ROTATION_AGENT_TYPE without it is recorded
+#                              with a warning (round#<n> for work outside any step)
 #     ROTATION_AGENT_BUNDLE    the bundle this agent works on
 #     ROTATION_AGENT_WORKTREE  the worker's worktree path
 #     ROTATION_AGENT_SCRATCH   its scratch directory on the runner
@@ -36,7 +40,11 @@
 # With ROTATION_PLAN_REVIEW=observe|enforce a `start … rotation` looks for the review of the round's plan
 # (plan_review.py): observe warns without one, enforce refuses.
 #
-# exit: 0 recorded · 3 an executor refused (its round, or the review of its plan) · 2 usage (including an executor's start without ROTATION_AGENT_ID, or any start whose id is its name)
+# A best-tier type (designer, reviewer-plan, debug) is refused while this machine's worker implementation is helper:
+# hardev agent launch records those itself, so one registered here was started as a subagent.
+#
+# exit: 0 recorded · 3 refused: an executor (its round, or the review of its plan), or a best-tier type started as a
+# subagent where the worker implementation is helper · 2 usage (including an executor's start without ROTATION_AGENT_ID, or any start whose id is its name)
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -90,7 +98,7 @@ if [ "$PHASE" = start ]; then
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from tables_lib import ROLE_COLUMNS, TableError, Tables, read
+from tables_lib import ROLE_COLUMNS, TableError, Tables, read, worker_backend
 
 kdir, (kind, family) = sys.argv[1] + "/..", sys.argv[2:]
 role, model, problem = "", "", ""
@@ -101,13 +109,20 @@ try:
         sys.exit(2)
     role = roles[kind]
     tables = Tables(kdir)
+    if worker_backend() == "helper" and tables.runs_as_helper(kind):
+        # hardev agent launch records its own agent.start; one that comes here was started some other way
+        print(f"agent_log.sh: {kind} runs as a helper on this machine (its worker implementation is helper), and this "
+              f"{kind} was started as a subagent: it is not registered. Stop it, and start the role with "
+              f"`hardev agent launch {kind} --task-file <file>` (add --step <step> --try <n> for a step)",
+              file=sys.stderr)
+        sys.exit(3)
     row = tables.row(tables.roles[kind]["tier"], family)
     model = row["model"] if row else ""
 except TableError as e:
     problem = " ".join(str(e).split())
 print(role, model, problem, sep="\t")
 PY
-) || exit 2
+) || { rc=$?; [ "$rc" -eq 3 ] && exit 3; exit 2; }
     table_problem=${role_row##*$'\t'}
     role_row=${role_row%$'\t'*}
     ROLE=${role_row%%$'\t'*}
@@ -163,6 +178,20 @@ case "$ROLE" in
   rotation|worker|reviewer|research|manager) ;;
   *) echo "agent_log.sh: role must be rotation | worker | reviewer | research | manager, got '$ROLE'" >&2; exit 2 ;;
 esac
+agent_step=""
+agent_attempt=""
+if [ "$PHASE" = start ]; then
+  if [[ ${ROTATION_AGENT_STEP:-} =~ ^([A-Za-z0-9][A-Za-z0-9._-]*)#([0-9]+)$ ]] && [ "${BASH_REMATCH[2]}" -gt 0 ] 2>/dev/null; then
+    agent_step=${BASH_REMATCH[1]}
+    agent_attempt=$((10#${BASH_REMATCH[2]}))
+  elif [ -n "${ROTATION_AGENT_STEP:-}" ]; then
+    echo "agent_log.sh: warning: ROTATION_AGENT_STEP '$ROTATION_AGENT_STEP' is not <step>#<try>; $NAME registered without a step" >&2
+  elif [ "${ROTATION_DISPATCH_STEP:-}" = require ] && [ "$ROLE" != reviewer ] && { [ "$ROLE" != manager ] || [ -n "$agent_type" ]; }; then
+    case "$session_id" in
+      codex:*) echo "agent_log.sh: warning: ROTATION_DISPATCH_STEP=require: $NAME registered without ROTATION_AGENT_STEP=<step>#<try> (round#<n> for work outside any step)" >&2 ;;
+    esac
+  fi
+fi
 if [ "$ROLE" = rotation ] && [ "$PHASE" = start ] && [ -z "${ROTATION_AGENT_ID:-}" ]; then
   echo "agent_log.sh: a rotation executor must be registered with ROTATION_AGENT_ID=<the id the Agent call returned>" >&2
   exit 2
@@ -212,13 +241,15 @@ fi
 
 agent_json=$(python3 - "$PHASE" "$NAME" "$ROLE" "$MODEL" "$TASK" "$REPORT" "${ROTATION_AGENT_STATUS:-ok}" \
   "${ROTATION_AGENT_ID:-}" "${ROTATION_AGENT_WORKTREE:-}" "${ROTATION_AGENT_SCRATCH:-}" "${ROTATION_AGENT_GATE_LOG:-}" \
-  "$agent_type" "$agent_family" "$agent_bundle" <<'PY'
+  "$agent_type" "$agent_family" "$agent_bundle" "$agent_step" "$agent_attempt" <<'PY'
 import json, sys
 phase, name, role, model, task, report, status = sys.argv[1:8]
 doc = {"name": name, "role": role, "model": model, "task": task or None, "report": report or None}
-for key, value in zip(("id", "worktree", "scratch", "gateLog", "type", "family", "bundle"), sys.argv[8:]):
+for key, value in zip(("id", "worktree", "scratch", "gateLog", "type", "family", "bundle", "step"), sys.argv[8:]):
     if value:
         doc[key] = value
+if sys.argv[16]:
+    doc["attempt"] = int(sys.argv[16])
 if phase == "end":
     doc["status"] = status
 print(json.dumps(doc, ensure_ascii=False))

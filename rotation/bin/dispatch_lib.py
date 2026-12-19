@@ -11,8 +11,8 @@
 
 An event line is `<kind>` followed by `key=raw:<json>` fields, tab-separated (json never holds a literal tab).
 
-Environment: ROTATION_DISPATCH_MODE (observe | enforce | off, default observe; rotation.conf), the project's
-ROTATION_AGENT_TYPE_<TYPE> overrides (rotation.conf).
+Environment: ROTATION_DISPATCH_MODE (observe | enforce | off, default observe; rotation.conf), ROTATION_DISPATCH_STEP
+(dispatch_step.py), the project's ROTATION_AGENT_TYPE_<TYPE> overrides (rotation.conf).
 
 A call belongs to the round when it comes from the manager session (the top-level session whose id the last
 manager.start / manager.spawn recorded, with no manager.stop after it) or from an agent of the round's chain (one
@@ -39,6 +39,7 @@ sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; 
 from dispatch_audit import CHECK_KINDS, line, read_events  # noqa: E402
 from dispatch_holds import SONNET_WORKER, holds  # noqa: E402
 from dispatch_policy import SONNET_TYPE, deny_dispatch, helper_hold, sonnet_hold  # noqa: E402
+import dispatch_step  # noqa: E402
 from review_identity import reviewer_type  # noqa: E402
 from review_lifecycle import late_stop, lifecycle, originating_round  # noqa: E402
 from manager_auth import manager_session  # noqa: E402,F401
@@ -109,6 +110,16 @@ def type_list(tables):
     return ", ".join(parts)
 
 
+def expectation(tables, ty, events, rid, log, blocked, ti, step, attempt):
+    """(expected, permit) of a dispatch of a kernel type: the tier row in force, or the one-time permit it takes"""
+    row = tables.row(tables.roles[ty]["tier"])
+    expected = {"model": row["model"], "effort": row["effort"], "tier": tables.roles[ty]["tier"], "row": row["id"]} if row else None
+    for p in () if ty == SONNET_WORKER else free_permits(events, rid):
+        if step and not blocked and permit_fits(p, ty, ti.get("model"), ti.get("effort"), step, attempt) and claim(log, p["id"]):
+            return {"model": p["model"], "effort": p["effort"], "tier": p.get("tier"), "row": None, "permit": p["id"]}, p
+    return expected, None
+
+
 def pre(payload, log, kdir):
     mode = os.environ.get("ROTATION_DISPATCH_MODE") or "observe"
     ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
@@ -123,25 +134,17 @@ def pre(payload, log, kdir):
     ty = kernel_type(st, roles)
     given_model, given_effort = ti.get("model"), ti.get("effort")
     m = STEP_RE.match(ti.get("description") or "") if isinstance(ti.get("description"), str) else None
-    step, attempt = (m.group(1), int(m.group(2))) if m else (None, None)
+    step, attempt, stepless = dispatch_step.described(*((m.group(1), int(m.group(2))) if m else (None, None)), ty)
     expected, permit = None, None
     rid = os.environ.get("ROTATION_CURRENT_ID") or ""
-    held = holds(events, rid, ty, step)
+    held = holds(events, rid, ty, step) + ([dispatch_step.HOLD] if stepless and mode == "enforce" else [])
     if ty == SONNET_WORKER:
         held.extend(sonnet_hold(events, rid, step, attempt, mode, st))
     held.extend(helper_hold(tables, ty))
-    blocked = (mode == "enforce" or ty == SONNET_WORKER) and bool(held)
+    blocked = (mode == "enforce" or ty == SONNET_WORKER or any(h["hold"] == "best-via" for h in held)) and bool(held)
     project_type = ty is not None and not st.startswith("rotation:")
     if ty and not project_type:
-        row = tables.row(roles[ty]["tier"])
-        if row:
-            expected = {"model": row["model"], "effort": row["effort"], "tier": roles[ty]["tier"], "row": row["id"]}
-        permits = () if ty == SONNET_WORKER else free_permits(events, rid)
-        for p in permits:
-            if step and not blocked and permit_fits(p, ty, given_model, given_effort, step, attempt) and claim(log, p["id"]):
-                permit = p
-                expected = {"model": p["model"], "effort": p["effort"], "tier": p.get("tier"), "row": None, "permit": p["id"]}
-                break
+        expected, permit = expectation(tables, ty, events, rid, log, blocked, ti, step, attempt)
     mismatch = []
     if expected:
         if given_model is not None and not model_matches(given_model, expected["model"]):
@@ -162,10 +165,9 @@ def pre(payload, log, kdir):
         "toolUseId": payload.get("tool_use_id"),
         "promptSha": hashlib.sha256(prompt.encode()).hexdigest()[:16] if prompt else None,
         "expected": expected, "projectType": project_type, "mismatch": mismatch, "held": held, "tables": tables.shas,
+        **dispatch_step.tries(events, rid, ty, step, attempt),
     }
-    out = [line("agent.dispatch", dispatch=doc)]
-    if not refuse and reviewer_type(doc) and not (step and attempt):
-        out.append("NOTE Review dispatch descriptions should start with <step>#<try>; this review's verdict will be advisory.")
+    out = [line("agent.dispatch", dispatch=doc)] + ([] if refuse else dispatch_step.notes(doc, stepless, prompt, kdir))
     if permit and not refuse:
         out.append(line("permit.use", permit={"id": permit["id"], "dispatch": doc["id"]}))
     if refuse:

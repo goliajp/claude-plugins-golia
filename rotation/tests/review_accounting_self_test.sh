@@ -6,8 +6,8 @@ BIN="$(cd "$HERE/../bin" && pwd)"
 TMP=$(mktemp -d)
 export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
 mkdir -p "$HOME"
-. "$HERE/fixtures/worker_backend.sh"; worker_backend subagent
 trap 'rm -rf "${TMP:?}"' EXIT
+. "$HERE/fixtures/worker_backend.sh"; worker_backend subagent
 REPO="$TMP/repo"
 STATE="$TMP/state"
 EV="$STATE/events.jsonl"
@@ -40,9 +40,10 @@ finish() { event_ok agent.end "agent.name=$1" "agent.id=$1" "agent.review.dispat
 verdict() {
   event "$1" "$2.step=$3" "$2.try=int:1" "$2.reviewer=$4" "$2.dispatch=$5" "$2.verdict=$6" "$2.points=int:0" "$2.subject=fixture"
 }
+# the prompt names the kernel's role file, so the hook adds no note about it
 claude_dispatch() {
-  printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_use_id":"%s","tool_input":{"subagent_type":"%s","description":"%s","prompt":"fixture %s"}}\n' \
-    "$1" "$2" "${4:-$3#1 review}" "$1" | run bash "$BIN/dispatch_hook.sh" || exit 1
+  printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_use_id":"%s","tool_input":{"subagent_type":"%s","description":"%s","prompt":"Read %s/roles/%s.md first. fixture %s"}}\n' \
+    "$1" "$2" "${4:-$3#1 review}" "$(cd "$BIN/.." && pwd)" "${2#rotation:}" "$1" | run bash "$BIN/dispatch_hook.sh" || exit 1
 }
 send_stop() {
   printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"%s","agent_type":"%s","agent_transcript_path":"%s","background_tasks":%s}
@@ -203,5 +204,55 @@ printf '%s\n' "$out"
 grep -qE 'effective-result guard did not stop advice: .*ARBITER .*suggestions=1' <<<"$out"
 eq 'the isolated negative control issues and records advice after invalidation' "$?" 0
 . "$HERE/fixtures/review_rework_cases.sh"
+
+# ── tryCount: the kernel's own count of a step's tries beside the declared attempt ──
+STATE="$TMP/state-tries"
+EV="$STATE/events.jsonl"
+mkdir -p "$STATE"
+printf 'r-tries\n' > "$STATE/rotation.current"
+run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
+run bash "$BIN/step.sh" add s3 --class general tries >/dev/null || exit 1
+run bash "$BIN/step.sh" start s3 >/dev/null || exit 1
+run bash "$BIN/step.sh" fail s3 log:first >/dev/null || exit 1
+run bash "$BIN/step.sh" retry s3 --as retry-same >/dev/null || exit 1
+# of_start <agent id> <expression over r, its agent.review> · of_dispatch <tool call id> <expression over r, the dispatch>
+of_start() { python3 - "$EV" "$1" "$2" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+r = next(e["agent"]["review"] for e in rows if e["kind"] == "agent.start" and e["agent"].get("id") == sys.argv[2])
+print(eval(sys.argv[3], {"r": r}))
+PY
+}
+of_dispatch() { python3 - "$EV" "$1" "$2" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+r = next(e["dispatch"] for e in rows if e["kind"] == "agent.dispatch" and e["dispatch"].get("toolUseId") == sys.argv[2])
+print(eval(sys.argv[3], {"r": r}))
+PY
+}
+codex_review() { event agent.start "agent.name=$1" "agent.id=$1" agent.role=reviewer "agent.review.dispatch=gen-$1" \
+  agent.review.family=codex agent.review.type=reviewer "agent.review.step=$2" "agent.review.attempt=int:$3"; }
+dispatches=$(num agent.dispatch)
+codex_review cx1 s3 14804 >/dev/null
+eq 'a Codex reviewer with attempt 14804 on a step of 2 tries is registered' "$?" 0
+eq '…its agent.review carries tryCount 2 and tryMismatch' "$(of_start cx1 'r.get("tryCount"), r.get("tryMismatch")')" "(2, True)"
+eq '…and no agent.dispatch is written for it' "$(num agent.dispatch)" "$dispatches"
+codex_review cx2 s3 2 >/dev/null
+eq 'attempt 2: tryCount 2, no tryMismatch' "$(of_start cx2 'r.get("tryCount"), "tryMismatch" in r')" "(2, False)"
+codex_review cx3 s9 1 >/dev/null
+eq 'a step not registered: neither field' "$(of_start cx3 '"tryCount" in r, "tryMismatch" in r')" "(False, False)"
+claude_dispatch tc-1 rotation:reviewer s3 's3#14804 review'
+eq 'the same review through the hook: tryCount 2 and tryMismatch on the agent.dispatch' "$(of_dispatch tc-1 'r.get("tryCount"), r.get("tryMismatch")')" "(2, True)"
+claude_dispatch tc-2 rotation:reviewer s3 's3#2 review'
+eq '…attempt 2 through the hook: tryCount 2, no tryMismatch' "$(of_dispatch tc-2 'r.get("tryCount"), "tryMismatch" in r')" "(2, False)"
+claude_dispatch tc-3 rotation:reviewer s9 's9#1 review'
+eq '…a step not registered through the hook: neither field' "$(of_dispatch tc-3 '"tryCount" in r, "tryMismatch" in r')" "(False, False)"
+run bash "$BIN/step.sh" add s4 --class general planned >/dev/null || exit 1
+codex_review cx4 s4 1 >/dev/null
+claude_dispatch tc-5 rotation:reviewer s4 's4#1 review'
+eq 'a step registered and not started: neither field, registered or through the hook' \
+  "$(of_start cx4 '"tryCount" in r') $(of_dispatch tc-5 '"tryCount" in r')" "False False"
+claude_dispatch tc-4 rotation:worker s3 's3#14804 work'
+eq '…a worker dispatch: neither field' "$(of_dispatch tc-4 '"tryCount" in r, "tryMismatch" in r')" "(False, False)"
 echo "review_accounting_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

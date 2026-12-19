@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from dispatch_audit import CHECK_KINDS
+from dispatch_step import registration_problem as step_problem
 from review_identity import (KINDS, TYPES, attempt_number, eligible_reviewers, fields, helper_verdict_problem, lifecycle_ids,
                              reviewer_type, subject, trusted_reviewers, witnessed)
 from review_results import legacy_mismatch, matching_legacy
@@ -43,6 +44,7 @@ class Reviews:
                 self.unlinked[result.get("dispatch")].append(dict(result, event=event.get("id")))
         self.outcomes = defaultdict(list)
         self.effective = []
+        self.superseded_designs = []  # first, trusted design verdicts kept out of effective only by a higher rev
         self.legacy_results = []
         self.unmatched = []
         self.attach_states()
@@ -170,6 +172,8 @@ class Reviews:
                 or agent.get("role") != "reviewer" or not agent.get("id") or not ident
                 or not r.get("step") or not attempt_number(r.get("attempt"))):
             return "review registration needs a current round, agent.id, role reviewer, review.type, family, dispatch, step and attempt"
+        if why := step_problem(r["step"]):
+            return why
         row = self.dispatches.get(ident)
         aid = agent["id"]
         helper = bool(row) and row["via"] == "helper"
@@ -246,8 +250,11 @@ class Reviews:
                                          "points": verdict.get("points"), "sha": verdict.get("sha"),
                                          "ordinal": verdict.get("ordinal"), "type": verdict.get("type"),
                                          "authority": "confirmed" if trusted else "pending"})
-            if trusted and len(self.outcomes[ident]) == 1 and not self.superseded(ident):
-                self.effective.append(event)
+            if trusted and len(self.outcomes[ident]) == 1:
+                if not self.superseded(ident):
+                    self.effective.append(event)
+                elif event["kind"] == "design.review":
+                    self.superseded_designs.append(event)
 
     def report(self):
         from review_report import evidence
