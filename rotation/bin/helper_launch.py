@@ -12,13 +12,14 @@ import sys
 
 from dispatch_audit import read_events
 from dispatch_holds import holds
+import dispatch_step
 import plan_review
 import quota_lib
 import work_lib
-from helper_lib import KDIR, OUTSIDE, STOP, MarspotError, ending, find_start, hardev, marspot, record, refused_settings
+from helper_lib import KDIR, OUTSIDE, STOP, MarspotError, ending, find_start, hardev, marspot, record, refused_settings, \
+    running_agent
 from manager_auth import caller_session, manager_session
 from review_append import current_round, observed_round
-from review_identity import fields
 from tables_lib import FAMILIES, TableError, Tables
 
 # minutes; marspot closes a helper whose budget has run out, and `wait` extends it
@@ -53,6 +54,8 @@ def arguments(argv):
         die("--step and --try go together")
     if a.step is not None and not (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.step) and a.attempt > 0):
         die("--step is a step id, --try a positive number")
+    if why := dispatch_step.launch_problem(a.type, a.step):
+        die(why)
     if a.worktree and not os.path.isdir(a.worktree):
         die(f"--worktree: no directory {a.worktree}")
     if a.plan is not None:
@@ -63,18 +66,6 @@ def arguments(argv):
     elif a.work and a.work.startswith(reserved := plan_review.work_prefix()):
         die(f"--work {a.work}: the work ids that start with {reserved} are those of plan reviews (launch reviewer-plan --plan FILE)")
     return a
-
-
-def running_agent(events, ident):
-    """whether an agent of this log is registered under `ident` and has not ended"""
-    live = {}
-    for e in events:
-        agent = fields(e.get("agent"))
-        if e.get("kind") == "agent.start" and agent.get("id") == ident:
-            live = agent
-        elif e.get("kind") == "agent.end" and live and ident == agent.get("id", ident) and agent.get("name") == live.get("name"):
-            live = {}
-    return bool(live)
 
 
 def caller_of(events, verb="launch"):
@@ -212,7 +203,8 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
            "step": a.step, "attempt": a.attempt, "toolUseId": None,
            "promptSha": hashlib.sha256(text.encode()).hexdigest()[:16],
            "expected": {"model": row["model"], "effort": row["effort"], "tier": role["tier"], "row": row["id"]},
-           "projectType": False, "mismatch": [], "held": held, "tables": tables.shas}
+           "projectType": False, "mismatch": [], "held": held, "tables": tables.shas,
+           **dispatch_step.tries(read_events(log), round_id, a.type, a.step, a.attempt)}
     work, compared = work_lib.work_of(a, round_id, ident)
     doc.update(work=work, rev=a.rev, contentSha=a.plan["sha256"] if a.plan else work_lib.sha_of(a.task_file))
     if a.plan:

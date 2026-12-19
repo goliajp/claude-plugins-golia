@@ -193,9 +193,10 @@ MANAGER=codex
 started designer --task-file "$TASK"
 MANAGER=claude
 has 'a registered codex executor can, and takes its own family' "$rc $out" '^0 LAUNCHED .* family=codex '
+# the prompt names the kernel's role file, so the hook adds no note about it
 hook() {
-  printf '{"session_id":"s1","tool_name":"Agent","tool_use_id":"tu-%s","cwd":"%s","tool_input":{"subagent_type":"rotation:%s","description":"s1#1 x","prompt":"p"}}' \
-    "$1" "$REPO" "$1" | run bash "$BIN/dispatch_hook.sh"
+  printf '{"session_id":"s1","tool_name":"Agent","tool_use_id":"tu-%s","cwd":"%s","tool_input":{"subagent_type":"rotation:%s","description":"s1#1 x","prompt":"Read %s/roles/%s.md first. p"}}' \
+    "$1" "$REPO" "$1" "$KDIR" "$1" | run bash "$BIN/dispatch_hook.sh"
 }
 for ty in designer reviewer-plan debug; do
   has "the hook refuses an Agent call of $ty and names launch" "$(hook "$ty")" "\"deny\".*hardev agent launch $ty"
@@ -375,6 +376,48 @@ has 'a start that hangs: exit 6 with the wait command, not abandoned' "$rc $(py 
 finish 1702
 collected
 eq 'the helper it did start is collected' "$rc $(py 'last("agent.end")["agent"]["id"]')" '0 marspot-1702'
+
+# ── ROTATION_DISPATCH_STEP, tryCount and causes ─────────────────────────
+fresh claude
+echo 'ROTATION_DISPATCH_STEP=require' >> "$CONF"
+started designer --task-file "$TASK"
+has 'require: a designer launched without --step exits 2' "$rc $out" '^2 .*ROTATION_DISPATCH_STEP=require: give --step and --try'
+eq '…and nothing is dispatched' "$(py 'len(of("agent.dispatch"))')" 0
+started reviewer-plan --step round --try 1 --task-file "$TASK"
+has 'require: a reviewer-plan launched on the step round exits 2' "$rc $out" '^2 .*for example final-review'
+eq '…and nothing is dispatched' "$(py 'len(of("agent.dispatch"))')" 0
+started designer --step round --try 1 --task-file "$TASK"
+eq 'require: a designer on round#1 is launched' "$rc $(py 'last("agent.dispatch")["dispatch"]["step"]')" "0 round"
+started reviewer-plan --task-file "$TASK"
+eq 'require: a reviewer-plan without --step is launched as before' "$rc $(py 'last("agent.dispatch")["dispatch"]["step"]')" "0 None"
+fresh claude
+run bash "$BIN/step.sh" add s3 --class general tries >/dev/null || exit 1
+run bash "$BIN/step.sh" start s3 >/dev/null || exit 1
+run bash "$BIN/step.sh" fail s3 log:first >/dev/null || exit 1
+run bash "$BIN/step.sh" retry s3 --as retry-same >/dev/null || exit 1
+started reviewer-plan --step s3 --try 14804 --task-file "$TASK"
+eq 'launch: a review of a step of 2 tries with --try 14804 records tryCount 2 and tryMismatch' \
+  "$rc $(py 'last("agent.dispatch")["dispatch"].get("tryCount"), last("agent.dispatch")["dispatch"].get("tryMismatch")')" "0 (2, True)"
+started reviewer-plan --step s3 --try 2 --task-file "$TASK" --rev 2
+eq 'launch: --try 2 records tryCount 2 and no tryMismatch' \
+  "$rc $(py 'last("agent.dispatch")["dispatch"].get("tryCount"), "tryMismatch" in last("agent.dispatch")["dispatch"]')" "0 (2, False)"
+started reviewer-plan --step s9 --try 1 --task-file "$TASK"
+eq 'launch: a step not registered records neither' "$rc $(py '"tryCount" in last("agent.dispatch")["dispatch"]')" "0 False"
+started designer --step s3 --try 14804 --task-file "$TASK"
+eq 'launch: a designer records neither' "$rc $(py '"tryCount" in last("agent.dispatch")["dispatch"]')" "0 False"
+for result in 'REVIEW changes n=2\ncauses: test, behavior\n' 'REVIEW changes n=2\n' 'REVIEW changes n=1\ncauses: style\n'; do
+  fresh claude
+  started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+  finish 1701
+  printf "$result" > "$STANDIN/1701/result.md"
+  collected
+  got="$rc $(py 'last("design.review")["design"]["verdict"], last("design.review")["design"]["points"], last("design.review")["design"].get("causes", "-")')"
+  case "$result" in
+    *behavior*) eq 'causes: test, behavior is copied, verdict and points as without it' "$got" "0 ('fail', 2, ['test', 'behavior'])" ;;
+    *style*) eq 'causes: style is copied as it is' "$got" "0 ('fail', 1, ['style'])" ;;
+    *) eq 'no causes line: no causes field' "$got" "0 ('fail', 2, '-')" ;;
+  esac
+done
 
 echo
 echo "best_helper_self_test: $pass passed, $fail failed"

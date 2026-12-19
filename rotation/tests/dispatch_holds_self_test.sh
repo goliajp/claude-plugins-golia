@@ -62,14 +62,17 @@ fresh() {
 }
 # ev <json>: one synthetic event line
 ev() { printf '%s\n' "$1" >> "$STATE/events.jsonl"; }
-# pre <tool_use_id> <subagent_type> <description>: the PreToolUse payload of the manager session's Agent call
+# pre <tool_use_id> <subagent_type> <description>: the PreToolUse payload of the manager session's Agent call; the
+# prompt names the kernel's role file, so the hook adds no note about it
 pre() {
   python3 -c '
 import json, sys
-tid, st, desc, cwd, session = sys.argv[1:6]
+tid, st, desc, cwd, session, kdir = sys.argv[1:7]
+role = st.removeprefix("rotation:").replace("worker-sonnet", "worker")
+prompt = f"Read {kdir}/roles/{role}.md first. p {tid}"
 print(json.dumps({"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": tid,
-                  "tool_input": {"subagent_type": st, "description": desc, "prompt": "p " + tid}, "cwd": cwd}))' \
-    "$1" "$2" "$3" "${HENV_CWD:-$REPO}" "${4:-s1}" | henv bash "$KBIN/dispatch_hook.sh"
+                  "tool_input": {"subagent_type": st, "description": desc, "prompt": prompt}, "cwd": cwd}))' \
+    "$1" "$2" "$3" "${HENV_CWD:-$REPO}" "${4:-s1}" "$(cd "$KBIN/.." && pwd)" | henv bash "$KBIN/dispatch_hook.sh"
 }
 reason() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["permissionDecisionReason"] if t.strip() else "")'; }
 

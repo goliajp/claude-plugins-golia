@@ -57,3 +57,10 @@ if [ "$conf_parsed" -eq 1 ]; then
   [ -n "${ROTATION_CLOSE_RULES:-}" ] || { fail conf.ROTATION_CLOSE_RULES "must point at the close rules table"; keys_bad=1; }
   [ "$keys_bad" -eq 1 ] || pass conf.keys "thresholds integer, modes legal, axes=${ROTATION_AXES} stamps=${ROTATION_STAMPS} sweepStamp=${ROTATION_SWEEP_STAMP}"
 fi
+
+if [ "$conf_parsed" -eq 1 ]; then
+  case "${ROTATION_DISPATCH_STEP:-warn}" in
+    warn|require) ;;
+    *) fail conf.ROTATION_DISPATCH_STEP "must be warn or require, got '$ROTATION_DISPATCH_STEP'" ;;
+  esac
+fi

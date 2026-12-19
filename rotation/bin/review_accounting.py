@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from dispatch_audit import CHECK_KINDS
+from dispatch_step import registration_problem as step_problem
 from review_identity import (KINDS, TYPES, attempt_number, eligible_reviewers, fields, helper_verdict_problem, lifecycle_ids,
                              reviewer_type, subject, trusted_reviewers, witnessed)
 from review_results import legacy_mismatch, matching_legacy
@@ -170,6 +171,8 @@ class Reviews:
                 or agent.get("role") != "reviewer" or not agent.get("id") or not ident
                 or not r.get("step") or not attempt_number(r.get("attempt"))):
             return "review registration needs a current round, agent.id, role reviewer, review.type, family, dispatch, step and attempt"
+        if why := step_problem(r["step"]):
+            return why
         row = self.dispatches.get(ident)
         aid = agent["id"]
         helper = bool(row) and row["via"] == "helper"
