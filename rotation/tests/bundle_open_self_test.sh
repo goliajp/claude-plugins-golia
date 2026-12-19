@@ -9,7 +9,7 @@ unset ROTATION_PROJECT_DIR ROTATION_LANE
 cd "$scratch"
 git init -q
 git commit -q --allow-empty -m fixture
-printf '.claude/\n*.log\n' >> .git/info/exclude
+printf '.claude/\n*.log\nhome/\n' >> .git/info/exclude  # the apple python writes its bytecode cache under HOME
 bash "$BIN/init.sh" >/dev/null
 printf '\nROTATION_PLAN_MODE=bundles\nROTATION_BUNDLE_MODE=observe\n' >> .claude/rotation/rotation.conf
 unset CLAUDE_CODE_SESSION_ID ROTATION_AGENT_FAMILY

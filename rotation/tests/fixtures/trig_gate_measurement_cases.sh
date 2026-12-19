@@ -208,8 +208,10 @@ same "96c …under enforce before the round opened, the same" "$(measured_why RO
 printf '{"id":"%s-aaaa0006","ts":%d,"kind":"rotation.start","rotationId":"r-x"}\n' "$(date +%s)" "$(( $(date +%s) - 1050 ))" >> "$TMP/events.jsonl"
 same "96d …under enforce in a round its executor opened, rplan start is refused, so the hint keeps the version" \
   "$(measured_why ROTATION_PLAN_REVIEW=enforce)" \
-  "NO r1 of m1 was accepted again since the start; with ROTATION_PLAN_REVIEW=enforce a round its executor opened keeps the plan version it was bound to: finish this round on version ${MSHA:0:8} and bind the new version to the next round"
+  "NO r1 of m1 was accepted again since the start; with ROTATION_PLAN_REVIEW=enforce a round its executor opened keeps the plan version it was bound to: copy r1.plan.${MSHA:0:8}.md back over r1.plan.md, run hardev rplan accept m1 1, finish this round on version ${MSHA:0:8} and bind the new version to the next round"
 same "96e …observe keeps the old hint" "$(measured_why ROTATION_PLAN_REVIEW=observe)" "NO r1 of m1 was accepted again since the start: run rplan start"
+printf '{"id":"%s-aaaa0007","ts":%d,"kind":"rplan.accept","rotationId":"r-x","rplan":{"bundle":"m1","n":1,"stage":"final","sha256":"%s","file":".claude/bundles/main/m1/r1.plan.%s.md"}}\n' "$(date +%s)" "$(( $(date +%s) - 600 ))" "$MSHA" "${MSHA:0:8}" >> "$TMP/events.jsonl"
+same "96f …the bound version accepted again, as the hint says: complete on it" "$(measured_why ROTATION_PLAN_REVIEW=enforce)" "COMPLETE m1 1 ${MSHA:0:8} 1 $MDONE"
 : > "$TMP/events.jsonl"
 run_case "93 no bound round plan, 0 commits: TRIG-1 fails as before" 1 'TRIG-1 FAIL commits=0'
 run_case "93b …and TRIG-3 cannot verify closed:" 1 'TRIG-3 FAIL .*rev-list .* returned nothing'

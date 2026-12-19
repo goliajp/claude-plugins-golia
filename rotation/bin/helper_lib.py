@@ -176,3 +176,14 @@ def forged(doc, log):
                 claims = True
                 break
     return "the events of a helper dispatch are recorded only by hardev agent launch and hardev agent wait" if claims else None
+
+
+def refused_settings(family, error):
+    """the ways out when marspot refuses a claude helper's settings file, as it does under a manager pane that asks for
+    permission; the file is never dropped to get the start through, which would bring the instructions and the rotation
+    hooks back"""
+    if family != "claude" or error.code != "bad_request" or "settings" not in str(error):
+        return ""
+    return ("\nThe settings file keeps the instructions and the rotation hooks out of the helper, so it is not left out. "
+            "Run the manager pane in bypass permission mode, launch with --family codex, or set "
+            "ROTATION_BEST_VIA=subagent in rotation.conf and dispatch the role as a subagent")

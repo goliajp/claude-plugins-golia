@@ -1,0 +1,4 @@
+{
+  "enabledPlugins": {"rotation@golia": false},
+  "env": {"ROTATION_HELPER": "1"}
+}

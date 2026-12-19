@@ -16,6 +16,8 @@ What marspot does not have yet, written ahead of it (the names follow the plan u
 - QUERY, the state of a start by dispatch id: queued | starting | running | absent, from queue.json and the list;
   query_states ({label: state}) overrides it. query_mode answers it as a marspot that does not know it: exit2 (exit 2,
   nothing on stdout), unknown_op (bad_request "unknown op …"), not_supported, or bad_args (an ordinary bad_request)
+- refuse_settings: a start with --settings is refused as marspot refuses a settings file under a parent that asks for
+  permission
 - limit: {"error": "limit_count" | "limit_rate", "retry_after": s}: a start is refused for the pane limit
 - slow_start: seconds a start takes before its helper is listed and the answer comes
 - garble: a start is taken and the helper started, but the answer is not JSON
@@ -97,6 +99,11 @@ def new_helper(argv):
     return row
 
 
+def load_settings(argv):
+    with open(opt(argv, "--settings")) as f:
+        return json.load(f)
+
+
 def start(argv):
     family, model, effort = opt(argv, "--agent"), opt(argv, "--model"), opt(argv, "--effort")
     with open(path("starts.jsonl"), "a") as f:
@@ -104,6 +111,9 @@ def start(argv):
     if family in load("no_account", []):
         refuse("no_account", f"no {family} account can take {model} now (weekly limit), and no other model is used "
                              "instead; each takes work again: P1 at 2026-12-18T03:00:00+00:00 (weekly limit), P2 at an unknown time")
+    if exists("refuse_settings") and "--settings" in argv:
+        refuse("bad_request", f"the role's settings key {next(iter(load_settings(argv)))} could run the claude helper with "
+                              "fewer permission prompts than its parent pane, which asks for permission")
     if exists("limit"):
         limit = load("limit", {})
         extra = {"retry_after": limit["retry_after"]} if "retry_after" in limit else {}
