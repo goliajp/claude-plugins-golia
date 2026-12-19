@@ -94,6 +94,7 @@ expect_eq "an executor registered without an id cannot be resumed: RESPAWN" "$(a
   [ "$(action)" = "RESUME $aid" ] || exit 1
   case "$(CODEX_THREAD_ID=manager-b action)" in RESPAWN*) ;; *) exit 1 ;; esac
   export HOME="$TMP/home"
+  worker_backend subagent
   rollout="$HOME/.codex-profile-2/sessions/2026/12/05/rollout-now-$aid.jsonl"
   mkdir -p "$(dirname "$rollout")"
   echo '{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{}"}}' > "$rollout"

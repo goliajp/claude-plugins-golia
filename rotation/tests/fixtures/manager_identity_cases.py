@@ -34,6 +34,9 @@ class Fixture:
         self.repo.mkdir()
         self.state = root / "receipt state"
         self.codex_home = root / "codex"
+        # the kernel below runs with HOME=root; carry over the worker implementation the calling test fixed
+        shutil.copytree(Path(os.environ["HOME"], ".config/rotation"), root / ".config/rotation")
+        assert (root / ".config/rotation/worker-backend").is_file(), root
         self.env = {k: v for k, v in os.environ.items() if not k.startswith((
             "HARDEV_", "AUTORUN_", "ROTATION_", "CLAUDE_CODE_", "CODEX_", "GIT_",
         ))}
