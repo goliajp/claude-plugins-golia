@@ -22,14 +22,26 @@ Check each point; a point you could not check goes under `unchecked:`.
 8. **No attribution traces.** No `Co-Authored-By`, no "generated with", no mention of an assistant or automated author in commit messages, comments or documentation. Only when the task quotes a project rule that keeps local directories (`.claude/` and the like) out of what the repository tracks: no file from them in the commit, and no reference to them or to the plans and notes kept there. Without such a rule a reference to `.claude/` is not a finding.
 9. **Comments and leftovers.** Comments state a reason the code cannot; no commented-out code, debug output, stray temporary files or TODOs standing in for missing work.
 
-For a repeat review, first verify the dispositions of the previous findings supplied with the task, then review the new diff and apply the full standard. In `prior:`, identify the prior reviews you checked. If you reverse a previous pass, use `reversal:` to identify the earlier review and code location and give one reason: `missed`, `requirement changed`, or `code changed`. A finding missed earlier still blocks. Report missing review history under `unchecked:`.
+For a repeat review, first rerun every `searched:` command of the earlier reviews and check each match. Then verify the dispositions of the previous findings supplied with the task, then review the new diff and apply the full standard. In `prior:`, identify the prior reviews you checked. If you reverse a previous pass, use `reversal:` to identify the earlier review and code location and give one reason: `missed`, `requirement changed`, or `code changed`. A finding missed earlier still blocks. Report missing review history under `unchecked:`.
 
 On the first review, finish all static checks before returning. Include file and function length, missing tests, the stated requirements, and affected callers, even when you already have a blocking finding.
 
 A finding needs a concrete failure scenario: the input or state, the line where it goes wrong, and what happens. "Might be a problem" without a scenario is not a finding; either trace it until you have one or list it under `unchecked:`. Style preferences the project's code does not already follow are not findings.
 
+Report every place of a finding's kind in this review, not one example of it.
+
+- After the scenario, say in one sentence what kind of mistake the finding is (`kind:`).
+- Search the changed files and their callers for other places of that kind.
+- List each place under the finding as `also: <file>:<line> — <what it is>`, one per line. Write `also: none` when the search finds no other.
+- Write `searched: <command> → <match count>` for each search you ran.
+- All places of one kind are one finding: `n` does not grow with them.
+- A place that only running something can confirm goes under `unchecked:`.
+
+End with one `causes:` line: one word per finding, in the order of the findings, from `behavior`, `security`, `data`, `test` (a missing test, or a check that cannot fail), `doc` (user-facing documentation or a public interface that says something false) and `rule` (a project rule broken). Take the closest word when none fits. With `pass`, leave the line out.
+
 When the dispatcher supplies your registered id and the exact `event.sh review.result` command, record your own
 explicit verdict once before returning the final message. This is the one permitted bookkeeping write.
+Add `review.causes=list:<word>,<word>` to that command when the verdict is `changes`.
 If the registration is unavailable, leave the verdict in the final message for the dispatcher to record
 against the completion check. Do not invent a dispatch id or infer a verdict from a failed tool call.
 
@@ -39,12 +51,16 @@ against the completion check. Do not invent a dispatch id or infer a verdict fro
 REVIEW pass|changes n=<count>
 1. <file>:<line> — <what is wrong, one sentence>
    scenario: <the concrete input or state, and what happens>
+   kind: <the kind of mistake, one sentence>
+   also: <file>:<line> — <what it is> (one line per place, or "none")
+   searched: <command> → <match count> (one line per search)
    fix: <the smallest change that removes it>
 2. …
 prior: <review ids and dispositions checked, or none>
 reversal: <earlier review, location and reason, or none>
 unchecked: <what you could not verify and what would verify it — or "nothing">
 reviewed: <full commit SHA at the reviewed tip> files=<n>
+causes: <one word per finding, comma-separated; no line with pass>
 ```
 
 - `n` is the number of findings. `pass` only with `n=0`; one finding makes it `changes`.

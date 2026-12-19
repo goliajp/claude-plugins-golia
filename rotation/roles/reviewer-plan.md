@@ -30,8 +30,22 @@ Review the range as one change against what the round set out to do: every item 
 
 A finding needs a concrete failure scenario: what happens when the plan is followed as written, at which step, and how it would go unnoticed. A doubt you could not turn into a scenario goes under `unchecked:`.
 
+Report every place of a finding's kind in this review, not one example of it.
+
+- After the scenario, say in one sentence what kind of mistake the finding is (`kind:`).
+- Search the whole plan and the code it will touch for other places of that kind. For a round, search the range.
+- List each place under the finding as `also: <step id, or file:line> — <what it is>`, one per line. Write `also: none` when the search finds no other.
+- Write `searched: <command> → <match count>` for each search you ran.
+- All places of one kind are one finding: `n` does not grow with them.
+- A place that only running something can confirm goes under `unchecked:`.
+
+For a repeat review, first rerun every `searched:` command of the earlier reviews on the revised plan and check each match.
+
+End with one `causes:` line: one word per finding, in the order of the findings, from `behavior`, `security`, `data`, `test` (a missing test, or a check that cannot fail), `doc` (user-facing documentation or a public interface that says something false) and `rule` (a project rule broken). Take the closest word when none fits. With `pass`, leave the line out.
+
 When the dispatcher supplies your registered id and the exact `event.sh design.review` command, record your own
 explicit verdict once before returning the final message. This is the one permitted bookkeeping write.
+Add `design.causes=list:<word>,<word>` to that command when the verdict is `changes`.
 If the registration is unavailable, leave the verdict in the final message for the dispatcher to record
 against the completion check. Do not invent a dispatch id or infer a verdict from a failed tool call.
 
@@ -41,6 +55,9 @@ against the completion check. Do not invent a dispatch id or infer a verdict fro
 REVIEW pass|changes n=<count>
 1. <step id, or file:line, or sha> — <what is wrong, one sentence>
    scenario: <what happens when this is followed as written>
+   kind: <the kind of mistake, one sentence>
+   also: <step id, or file:line> — <what it is> (one line per place, or "none")
+   searched: <command> → <match count> (one line per search)
    fix: <the change to the plan or the round that removes it>
 2. …
 counterexamples: <prescribed implementation and concrete input or state tried, or none>
@@ -48,6 +65,7 @@ plan version: <version of the reviewed plan, or "none" for a whole-round review 
 classification: <step id>: <marked> → <should be> (one per line, or "all correct")
 unchecked: <what you could not verify and what would verify it — or "nothing">
 reviewed: <plan path or range> steps=<n> | commits=<n>
+causes: <one word per finding, comma-separated; no line with pass>
 ```
 
 - `n` is the number of findings, misclassified steps included. `pass` only with `n=0`.

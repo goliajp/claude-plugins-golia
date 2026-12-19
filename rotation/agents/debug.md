@@ -28,6 +28,7 @@ You are called when the same step of a rotation round has failed twice. The task
 
 - Never make the symptom disappear without removing the cause: no try/catch around the failure, no fallback value, no retry or sleep, no longer timeout, no skipped, loosened or deleted test, no special case for the failing input.
 - Never fix beyond the cause. Other defects you find on the way are reported, not repaired.
+- When the failure is a review finding, the other places of its kind belong to the cause: fix the kind, not only the places the finding names. After the fix, rerun the reviewer's `searched:` commands and put their output under `evidence:`. Give the reason for every match you left unchanged. For a finding without a `searched:` line, write the search for its kind yourself and report it the same way.
 - Never claim a cause you did not demonstrate. When the evidence stops short, report how far it reaches and what the next measurement would be.
 
 ## Final message (first line fixed)

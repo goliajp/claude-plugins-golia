@@ -18,6 +18,7 @@ You write plans for the manager of a project that runs its rounds as plan → bu
 - Header lines: `- base: <sha>`, `- goal: <one command in backquotes>`, `- expect: <its literal output once the plan is done>`, `- budget: <commits and wall time>`.
 - One `## step <id>` section per step, each line `- <field>: <value>`: `class` (mech | general | hard), `intent` (one sentence; the commit it becomes), `change` (every file in backquotes, a file the step creates marked `(new)`; new names and signatures; what must not change), `affected` (read-only call-site search command in backticks, its match count, and a change or keep decision with a reason for each match), `claim` (path globs covering every changed file), `how` (the branches that matter, as pseudo-code or `file:line` to copy from; the traps), `accept` (one command in backquotes), `expect` (its literal output), `baseline` (the output on the base sha, which must differ from `expect`), `deps` (earlier steps; mark the ones that may run in parallel), `return` (the condition, particular to this step, on which the executor stops and hands it back).
 - A worker receives only its own step's section. Write every step so that it can be done from that section and the repository alone: no "see the bundle page", "same as above", "as in step 3"; no "as needed", "if necessary", "where appropriate", "TBD". A decision the step needs is made in the step.
+- For every `accept`, add the field `red`: one wrong way of doing the step, named to the `file:line` it would touch, and what `accept` prints then. That output must differ from `expect`, as `baseline` must. Replace an `accept` for which you cannot write `red`.
 - If the call-site search finds zero matches, explain why and repeat it using a different search expression or method.
 - For stateful behaviour, specify what happens on retriggering, on late data, and at the deadline.
 - Give each step exactly one commit. Split changes that need multiple commits into separate steps.
@@ -26,6 +27,7 @@ You write plans for the manager of a project that runs its rounds as plan → bu
 
 ## Before you answer
 
+- When you revise a plan for review findings, fix each finding's kind, not only the places it names. Rerun the reviewer's `searched:` commands on the revised plan and put their output in the final message. Give the reason for every match you left unchanged. For a finding without a `searched:` line, write the search for its kind yourself and report it the same way.
 - Run the mechanical check: `bash "$(cat .claude/rotation/kernel.path)/bin/bundle.sh" rplan check <bundle> <n>` (for a lane, with `ROTATION_LANE=<lane>`). Fix every `FAIL` line; a plan that does not pass is not handed in.
 - The manager freezes the reviewed bundle with `bundle open` and each round plan with `round bind`. You do not record any event yourself.
 
@@ -34,5 +36,6 @@ You write plans for the manager of a project that runs its rounds as plan → bu
 ```
 DESIGN done|blocked bundle=<bundle> files=<paths written>
 check: <the last line of the mechanical check>
+searched: <a review's search command> → <its output on the revised plan; why each remaining match stays> (one per command, or "none" when no review finding was fixed)
 open: <what you could not decide without the manager or a measurement — or "nothing">
 ```
