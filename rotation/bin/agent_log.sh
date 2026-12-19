@@ -142,7 +142,7 @@ try:
 except TableError as e:
     print("", " ".join(str(e).split()), sep="\t")
 PY
-)
+) || allowed=$'\t'"the tier lookup failed (exit $?)"
         table_problem=${allowed#*$'\t'}
         allowed=${allowed%%$'\t'*}
         if [ -n "$table_problem" ]; then

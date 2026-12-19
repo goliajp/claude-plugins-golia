@@ -164,4 +164,59 @@ assert start["agent"]["type"] == "research" and "inferred" not in c and c["type"
 assert c["expected"] == {"model": "claude-sonnet-5-5"}
 '
 if hinted typed-best; then echo "procedure_self_test: typed-best got the type hint" >&2; exit 1; fi
+# the allowed models of a kernel role whose types span several tiers are joined with |
+register worker-off worker haiku
+untyped_deviation worker-off 'claude-opus-5-5|claude-sonnet-5-5|claude-fable-5-2' haiku
+hinted worker-off
+register reviewer-off reviewer claude-sonnet-5-5
+untyped_deviation reviewer-off 'claude-opus-5-5|claude-fable-5-2' claude-sonnet-5-5
+register reviewer-best reviewer claude-fable-5-2
+only_start
+# a tier lookup that fails, from a table or from anything else, warns, logs a hook error and registers without a deviation
+lookup_failed() {
+  local name=$1 hook_errors=.claude/rotation-state/hook-errors.log
+  local logged
+  logged=$( (cat "$hook_errors" 2>/dev/null || true) | wc -l)
+  shift
+  "$@"
+  only_start
+  grep -q "registered without its tier" "$name.err"
+  hinted "$name"
+  [ "$(wc -l < "$hook_errors")" -eq $((logged + 1)) ]
+  tail -n 1 "$hook_errors" | grep -q "	agent_log	$name: "
+}
+tiers="$HOME/.config/rotation/tiers.tsv"
+mv "$tiers" "$tiers.away"
+lookup_failed tiers-gone register tiers-gone research claude-fable-5-2
+mv "$tiers.away" "$tiers"
+broken="$scratch/broken-tables"
+mkdir "$broken"
+cat > "$broken/sitecustomize.py" <<'PY'
+import importlib.machinery, sys
+
+
+class BreakTables:
+    """loads tables_lib, then makes building its Tables raise an error that is not a TableError"""
+
+    def find_spec(self, name, path, target=None):
+        if name != "tables_lib":
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name, path)
+        load = spec.loader.exec_module
+
+        def exec_module(module):
+            load(module)
+
+            def broken(*args, **kwargs):
+                raise KeyError("tier")
+
+            module.Tables = broken
+
+        spec.loader.exec_module = exec_module
+        return spec
+
+
+sys.meta_path.insert(0, BreakTables())
+PY
+PYTHONPATH="$broken" lookup_failed tables-raise register tables-raise research claude-fable-5-2
 echo 'procedure_self_test: pinned procedure and family briefs passed'
