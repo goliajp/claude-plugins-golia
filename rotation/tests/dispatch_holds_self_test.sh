@@ -20,13 +20,13 @@ KBIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 TMP=$(mktemp -d)
 export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
 mkdir -p "$HOME"
-. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 FROZEN_LOG=""
 cleanup() {
   [ -z "$FROZEN_LOG" ] || chflags nouchg "$FROZEN_LOG" || return
   rm -rf "${TMP:?}"
 }
 trap cleanup EXIT
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 TMP=$(cd "$TMP" && pwd -P)
 pass=0
 fail=0
