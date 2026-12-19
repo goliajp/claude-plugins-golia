@@ -7,10 +7,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 MANAGER=claude
 SETUP=""
 
-# a new round r-1 without helpers: limit [extra conf lines…]
+# a new round r-1 without helpers, its reviewers Claude subagents or Codex: limit [extra conf lines…]
 round() {
   local limit=$1 line
   shift
+  # fresh() of an earlier helper round set the machine's implementation to helper, which refuses those subagents
+  worker_backend subagent
   n=$((n + 1))
   STATE="$TMP/state-$n"
   EV="$STATE/events.jsonl"
