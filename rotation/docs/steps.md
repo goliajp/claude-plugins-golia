@@ -76,7 +76,11 @@ agent.review.dispatch=<dispatch id> agent.review.step= agent.review.attempt=int:
 the check can establish the same identity. A Codex dispatcher registers its actual agent id with the same fields,
 sets family to `codex` and uses a unique id for that generation in place of the Claude dispatch id. Close a manual
 review with `event.sh agent.end agent.name= agent.id= agent.review.dispatch=<generation id>`. Use the same id
-to link the result even when the result is recorded after completion. One real agent id has one review dispatch in a
+to link the result even when the result is recorded after completion. The try a dispatch names (`<step>#<try>`,
+`agent.review.attempt`, `--try`) is the try the dispatcher says the work is on, not a count of reviews: the kernel
+records its own count of the step's tries beside it as `tryCount`, on the `agent.dispatch` of a review and on a Codex
+reviewer's `agent.start` (`agent.review.tryCount`), and adds `tryMismatch: true` when the named try is above that
+count. Nothing is refused for a mismatch. One real agent id has one review dispatch in a
 round across both families. Continuing a paused call reuses that recorded identity. For a distinct review assignment
 use an independently dispatched reviewer; a new display name or generation string is not a new execution.
 
@@ -143,6 +147,50 @@ debug.report=`.
 Each suggestion is recorded once as `arbiter.suggest` under `<round>/<lane>/<step>/<plan version>/<try>/<action>`;
 asking again prints the recorded line with `duplicate`. A try that once had a failing verdict never gets `pass`.
 
+## Naming the step of a dispatch
+
+A dispatch names the step and try it works on at the start of its description, `<step>#<try>` (`s3#2 …`); `hardev
+agent launch` takes them as `--step` and `--try`, a Codex registration as `ROTATION_AGENT_STEP=<step>#<try>`
+(recorded as `agent.step` and `agent.attempt`). A try is a positive number: `#0` names no try. Work outside any
+step, such as the round's plan, a bundle page or the close, uses the reserved step `round` with the round's number
+(`round#3`, `--step round --try 3`).
+
+With `ROTATION_DISPATCH_STEP=warn` (the default) a dispatch without a step is recorded with `step` null, and only a
+review is told that its verdict will be advisory. With `ROTATION_DISPATCH_STEP=require`, every dispatch of a kernel
+type except a review must name its step:
+
+- a subagent dispatch without one is refused under `ROTATION_DISPATCH_MODE=enforce` (hold `dispatch-step`); in
+  observe mode it is recorded with `step` null and the hook adds a `NOTE` saying so
+- `hardev agent launch` of any type but a review without `--step` and `--try` exits 2
+- a Codex session's `agent_log.sh start` of anything but a reviewer without `ROTATION_AGENT_STEP` is recorded with a
+  warning on stderr (a manager segment registered without `ROTATION_AGENT_TYPE` is exempt)
+- a dispatch of a type the kernel does not know (`Explore`, `Plan`, a `general-purpose` call) is not checked
+
+A review without a step is still allowed, as with `warn`: its verdict is advisory, and a design review without a step
+is not counted towards `ROTATION_DESIGN_REVIEW_LIMIT`. A review never takes the step `round`: two failed reviews under
+one step name hold every worker of that name, so a review of the whole round gets a step of its own (`final-review`,
+say). Under `require` a subagent review named `round#<n>` is recorded as one without a step, and `launch` or a Codex
+reviewer's registration under `round` is refused.
+
+The hook's `NOTE` is one line, and it also says when a rotation type's prompt does not name the pinned kernel's role
+file: start such a prompt with `Read <role_file> first`, the path `hardev agent brief <type>` prints.
+
+## Design reviews that keep failing
+
+With `ROTATION_DESIGN_REVIEW_LIMIT=<n>` (unset or `0`: off), when `n` design reviews (`design.review`) of one step
+in a row do not pass, the kernel records a `step.redesign` with `schema: 3`, `cause: "design"`, `hold: "observe"`,
+`fails: n`, `reviews` (the ids of those reviews) and `ordinal` (the how-manyth such record of the step in the round),
+and the process that recorded the review prints `step <id>: <n> design reviews in a row did not pass (run <ordinal>
+this round); recorded only, nothing is held` on stderr. It is a record for the operator's statistics: the step's
+state, the holds and whether a verdict counts do not change, and the manager has nothing to do for it. A passing
+review (design or implementation) or a manager ruling (`step.ruling`) starts the count again; reviews launched before
+the ruling are not counted, and neither is a review of a step under a manager hold or closed. A design verdict
+replaced by a higher `--rev` still counts as one of the `n`.
+
+The `step.redesign` that two implementation review failures write (`schema: 2`, `hold` `design` or `manager`) has
+no `cause`: a `step.redesign` without `cause` is the one the implementation reviews caused, and it is the one that
+holds the step.
+
 ## Settings
 
 These are `rotation.conf` keys, read from that file only: set in a shell they have no effect.
@@ -153,6 +201,8 @@ These are `rotation.conf` keys, read from that file only: set in a shell they ha
 | `ROTATION_LADDER_BUDGETS` | `<action>=<n>[,…]`: that action's budget for every class |
 | `ROTATION_PLAN_MODE=bundles` | escalate and debug budgets are 0 unless overridden, so a step that fails its retry goes back to the designer (`replan`); a debug suggested here is report-only (`commit: false`) |
 | `ROTATION_STEP_CLASS` | `warn` (default) or `require` |
+| `ROTATION_DISPATCH_STEP` | `warn` (default) or `require`: whether a dispatch must name its step ([above](#naming-the-step-of-a-dispatch)) |
+| `ROTATION_DESIGN_REVIEW_LIMIT` | unset or `0` (default): off; `n`: record `n` design review failures of a step in a row ([above](#design-reviews-that-keep-failing)) |
 
 The arbiter runs after `step.sh done|fail`, after every `adapter_run.sh` run (on the steps the run covers), and after
 `review.result` / `debug.result`. Its failure never changes the exit code of the command that called it. In

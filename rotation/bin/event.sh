@@ -42,6 +42,15 @@
 #   design.review     design.step= design.try=int: design.verdict=pass|fail design.reviewer= design.dispatch=
 #                     a qualifying pass clears the first redesign. Two effective code failures record step.redesign;
 #                     a repeated redesign needs a manager ruling.
+#                     With ROTATION_DESIGN_REVIEW_LIMIT=<n> in rotation.conf, n design reviews of one step in a row
+#                     that do not pass also record a step.redesign with cause design (schema 3, hold observe) and a
+#                     line on stderr: a record only, nothing is held and the manager has nothing to do for it. A pass
+#                     or a step.ruling starts the count again. A step.redesign without cause is the code reviews' one.
+#   step names        a dispatch names its step and try as <step>#<try> (review.step / design.step, agent.review.step
+#                     with agent.review.attempt). With ROTATION_DISPATCH_STEP=require every dispatch but a review's
+#                     names one, work outside any step taking the reserved step round (round#<n>); a review never
+#                     takes round, and a reviewer's agent.start under it is refused. The try is the one the
+#                     dispatcher names, not a count of reviews: the kernel records its own count as tryCount
 #
 # With ROTATION_LANE unset, a call from inside a lane's tree is refused (autorun_lane_of_cwd: under
 # .claude/lanes/<lane>/, or a worktree on a lane's branch): there the first lane's log is what the links resolve

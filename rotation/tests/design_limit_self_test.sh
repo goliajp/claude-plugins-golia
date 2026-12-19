@@ -418,6 +418,16 @@ round 2
 designs fail s1-a s1-b
 check '25 limit 2, two failures: one record with fails 2' "$(q '[(d["fails"], len(d["reviews"])) for d in design]')" '[(2, 2)]'
 
+# ── 26. the two keys left in the shell do nothing without rotation.conf ──
+round "" "ROTATION_DISPATCH_MODE=enforce"
+export ROTATION_DESIGN_REVIEW_LIMIT=2 ROTATION_DISPATCH_STEP=require
+designs fail e1 e2 e3
+check '26 limit 2 in the environment only, three failures: no step.redesign' "$(q 'len(of("design.review")), len(of("step.redesign"))')" '(3, 0)'
+claude_dispatch tu-env rotation:worker 'implement without a step'
+check '26 require in the environment only, enforce: a worker without a step is allowed' \
+  "$(q 'last("agent.dispatch")["dispatch"]["decision"], [h["hold"] for h in last("agent.dispatch")["dispatch"]["held"]]')" "('allow', [])"
+unset ROTATION_DESIGN_REVIEW_LIMIT ROTATION_DISPATCH_STEP
+
 echo
 echo "design_limit_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
