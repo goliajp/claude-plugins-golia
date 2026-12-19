@@ -63,7 +63,8 @@ mode() { printf 'ROTATION_DISPATCH_MODE=%s\nROTATION_MAX_COMMITTERS=0\n' "$1" > 
 
 # pre <tool_use_id> <prompt> <subagent_type or -> [model] [effort] [caller agent id]
 # env: DESC the description, SID the session id (default s1), TP the payload's transcript_path
-pre() {
+pre() { payload "$@" | henv bash "$KBIN/dispatch_hook.sh"; }
+payload() {
   python3 -c '
 import json, os, sys
 tid, prompt, st, model, effort, caller = (sys.argv[1:] + [""] * 6)[:6]
@@ -75,7 +76,7 @@ p = {"session_id": os.environ.get("SID", "s1"), "hook_event_name": "PreToolUse",
 if tid != "-": p["tool_use_id"] = tid
 if os.environ.get("TP"): p["transcript_path"] = os.environ["TP"]
 if caller: p.update(agent_id=caller, agent_type="rotation:executor", effort="medium")
-print(json.dumps(p))' "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "$REPO" | henv bash "$KBIN/dispatch_hook.sh"
+print(json.dumps(p))' "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "$REPO"
 }
 # transcript <agent id> <tool_use_id or -> <prompt> <model or -> <effort or -> : a subagent transcript and its .meta.json
 transcript() {
@@ -324,128 +325,66 @@ expect_eq "lane: the dispatch is in the caller's lane log" "$(kinds "$R2/.claude
 expect_eq "lane: the dispatch names the lane" "$(field "$R2/.claude/rotation-state/lanes/l2/events.jsonl" agent.dispatch 'e.get("lane")')" "l2"
 expect_eq "lane: nothing in the first lane's log" "$(kinds "$R2/.claude/rotation-state/events.jsonl")" "(none)"
 
-# ── ROTATION_DISPATCH_STEP and the role-file note ───────────────────────
-STATE="$TMP/state-step"; EV="$STATE/events.jsonl"
+# ── the machine's worker implementation decides how the best-tier types run ──
+STATE="$TMP/state-wb"; EV="$STATE/events.jsonl"
 mkdir -p "$STATE"
-printf 'r-1796000000-beef\n' > "$STATE/rotation.current"
 henv bash "$KBIN/manager_log.sh" start >/dev/null
-# conf <dispatch mode or -> <dispatch step or ->
-conf() {
-  printf 'ROTATION_MAX_COMMITTERS=0\n' > "$CONF"
-  [ "$1" = - ] || printf 'ROTATION_DISPATCH_MODE=%s\n' "$1" >> "$CONF"
-  [ "$2" = - ] || printf 'ROTATION_DISPATCH_STEP=%s\n' "$2" >> "$CONF"
+WB="$HOME/.config/rotation/worker-backend"
+decision() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["permissionDecision"] if t else "allow")'; }
+# best <label> <conf lines>: the decisions on an Agent call of each best-tier type; a refusal that does not name
+# `hardev agent launch <type>` reads deny-unnamed
+best() {
+  local ty out d got=""
+  printf '%b' "$2" > "$CONF"
+  for ty in designer reviewer-plan debug; do
+    out=$(DESC="s1#1 x" pre "wb-$1-$ty" "p" "rotation:$ty")
+    d=$(decision "$out")
+    [ "$d" = allow ] || printf '%s' "$out" | grep -q "hardev agent launch $ty" || d=deny-unnamed
+    got="$got $d"
+  done
+  printf '%s' "${got# }"
 }
-decision() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"].get("permissionDecision", "allow") if t else "allow")'; }
-context() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"].get("additionalContext", "") if t else "")'; }
-REVIEW_NOTE="Review dispatch descriptions should start with <step>#<try>; this review's verdict will be advisory."
-STEP_NOTE="Under ROTATION_DISPATCH_STEP=require a dispatch description starts with <step>#<try> (round#<n> for work outside any step); this one is recorded without a step."
-
-conf enforce require
-out=$(DESC="run the round" pre ts1 "$(role executor x)" rotation:executor)
-expect_eq "require, enforce: an executor dispatch without a step is refused" "$(decision "$out")" deny
-expect_has "…and the refusal says why" "$out" "ROTATION_DISPATCH_STEP=require: the description must start with <step>#<try>"
-conf - require
-out=$(DESC="run the round" pre ts2 "$(role executor x)" rotation:executor)
-expect_eq "require, mode not set: allowed, step null" "$(decision "$out") $(field "$EV" agent.dispatch 'e["dispatch"]["decision"], e["dispatch"]["step"]')" "allow ('allow', None)"
-expect_eq "…with the note" "$(context "$out")" "$STEP_NOTE"
-expect_eq "…and nothing held: the step rule refuses under enforce alone" "$(field "$EV" agent.dispatch 'e["dispatch"]["held"]')" "[]"
-conf enforce require
-out=$(DESC="round#1 close up" pre ts3 "$(role worker x)" rotation:worker)
-expect_eq "require, enforce: a worker on round#1 is allowed" "$out $(field "$EV" agent.dispatch 'e["dispatch"]["step"]')" " round"
-for t in reviewer reviewer-plan; do
-  out=$(DESC="look" pre "ts-$t" "$(role "$t" x)" "rotation:$t")
-  expect_eq "require, enforce: a $t dispatch without a step is allowed with the review note alone" \
-    "$(decision "$out") [$(context "$out")]" "allow [$REVIEW_NOTE]"
-done
-# a subagent the kernel has no type for is not a dispatch the step rule covers
-for t in Explore Plan; do
-  out=$(DESC="find the callers" pre "tx-$t" "find the callers" "$t")
-  expect_eq "require, enforce: a dispatch to $t without a step is allowed, nothing said" "$out" ""
-done
-conf - require
-out=$(DESC="find the callers" pre tx-none "find the callers" Explore)
-expect_eq "require, mode not set: an Explore dispatch without a step has no note" "$out" ""
-conf enforce require
-
-# a review under `round` is a review without a step: two fails do not hold round#<n>
-for k in 1 2; do
-  out=$(DESC="round#$k final look" pre "tr$k" "$(role reviewer "final $k")" rotation:reviewer)
-  expect_eq "require, enforce: review round#$k is recorded without a step, with the review note" \
-    "$(field "$EV" agent.dispatch 'e["dispatch"]["step"], e["dispatch"]["attempt"], e["dispatch"]["decision"]') [$(context "$out")]" \
-    "(None, None, 'allow') [$REVIEW_NOTE]"
-  transcript "ar$k" "tr$k" "final $k" claude-opus-5-5 medium
-  stop "ar$k"
-  henv bash "$KBIN/event.sh" review.result review.step=round review.try=int:"$k" review.reviewer="ar$k" review.dispatch="tr$k" \
-    review.verdict=fail review.points=int:1 review.sha=HEAD >/dev/null 2>&1
-done
-expect_eq "…both verdicts are review.unlinked" "$(kinds "$EV" | tr ' ' '\n' | grep -cE '^review\.unlinked$') $(kinds "$EV" | tr ' ' '\n' | grep -cE '^(review\.result|step\.redesign)$')" "2 0"
-out=$(DESC="round#3 tidy" pre tr3 "$(role worker x)" rotation:worker)
-expect_eq "…and a worker on round#3 is still allowed" "$(decision "$out")" allow
-
-# Codex registrations
-cenv() { ( cd "$REPO" && env -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=th-codex ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$CONF" ROTATION_PROJECT_SH=/dev/null "$@" ); }
-conf - require
-out=$(cenv bash "$KBIN/event.sh" agent.start agent.name=cr1 agent.id=cr1 agent.role=reviewer agent.review.dispatch=gen-r1 \
-  agent.review.family=codex agent.review.type=reviewer agent.review.step=round agent.review.attempt=int:1 2>&1); rc=$?
-expect_eq "require: a Codex reviewer registered under round is refused" "$rc $(kinds "$EV" | awk '{print $NF}')" "2 review.rejected"
-expect_has "…naming a step of its own for the round's review" "$out" "final-review"
-out=$(ROTATION_AGENT_ID=a-cw1 cenv bash "$KBIN/agent_log.sh" start cw1 worker gpt-6.3-astra t 2>&1); rc=$?
-expect_eq "require: a Codex worker registered without ROTATION_AGENT_STEP is recorded" "$rc $(field "$EV" agent.start 'e["agent"]["name"], "step" in e["agent"]')" "0 ('cw1', False)"
-expect_has "…with a warning" "$out" "warning: ROTATION_DISPATCH_STEP=require: cw1 registered without ROTATION_AGENT_STEP"
-out=$(ROTATION_AGENT_STEP='s3#2' ROTATION_AGENT_ID=a-cw2 cenv bash "$KBIN/agent_log.sh" start cw2 worker gpt-6.3-astra t 2>&1); rc=$?
-expect_eq "…with s3#2: agent.step and agent.attempt, no warning" \
-  "$rc $(field "$EV" agent.start 'e["agent"]["name"], e["agent"]["step"], e["agent"]["attempt"]') $(printf '%s' "$out" | grep -c warning)" "0 ('cw2', 's3', 2) 0"
-for v in 's3#0' s3 '#2'; do
-  out=$(ROTATION_AGENT_STEP="$v" ROTATION_AGENT_ID="a-cwx$v" cenv bash "$KBIN/agent_log.sh" start "cwx$v" worker gpt-6.3-astra t 2>&1); rc=$?
-  expect_eq "ROTATION_AGENT_STEP=$v is not <step>#<try>: recorded without step or attempt" \
-    "$rc $(field "$EV" agent.start 'e["agent"]["name"], "step" in e["agent"], "attempt" in e["agent"]')" "0 ('cwx$v', False, False)"
-  expect_has "…with a warning naming it" "$out" "warning: ROTATION_AGENT_STEP '$v' is not <step>#<try>"
-done
-out=$(ROTATION_AGENT_ID=a-crv cenv bash "$KBIN/agent_log.sh" start crv reviewer gpt-6.3-astra t 2>&1)
-expect_eq "require: a Codex reviewer registered without ROTATION_AGENT_STEP has no step warning" "$(printf '%s' "$out" | grep -c ROTATION_DISPATCH_STEP)" 0
-out=$(ROTATION_AGENT_ID=a-hw1 henv bash "$KBIN/agent_log.sh" start hw1 worker claude-opus-5-5 t 2>&1); rc=$?
-expect_eq "require: a worker registered from a Claude session without ROTATION_AGENT_STEP has no step warning" \
-  "$rc $(field "$EV" agent.start 'e["agent"]["name"]') $(printf '%s' "$out" | grep -c ROTATION_DISPATCH_STEP)" "0 hw1 0"
-# a designer's kernel role is manager; only a manager segment registered without a type is exempt
-out=$(ROTATION_AGENT_TYPE=designer ROTATION_AGENT_ID=a-cd1 cenv bash "$KBIN/agent_log.sh" start cd1 manager gpt-6.3-astra t 2>&1); rc=$?
-expect_eq "require: a Codex designer registered without ROTATION_AGENT_STEP is recorded" "$rc $(field "$EV" agent.start 'e["agent"]["name"]')" "0 cd1"
-expect_has "…with a warning" "$out" "warning: ROTATION_DISPATCH_STEP=require: cd1 registered without ROTATION_AGENT_STEP"
-out=$(cenv bash "$KBIN/agent_log.sh" start seg1 manager gpt-6.3-astra m 2>&1); rc=$?
-expect_eq "require: a Codex manager segment without a type or ROTATION_AGENT_STEP is recorded without the step warning" \
-  "$rc $(field "$EV" agent.start 'e["agent"]["name"]') $(printf '%s' "$out" | grep -c ROTATION_DISPATCH_STEP)" "0 seg1 0"
-
-# warn, or nothing set: the step rule is off, the role-file note is not
-for v in warn -; do
-  conf enforce "$v"
-  out=$(DESC="run the round" pre "tw-$v" "$(role executor x)" rotation:executor)
-  expect_eq "step rule $v: an executor without a step is allowed, nothing said" "$out" ""
-  out=$(DESC="round#1 final look" pre "twr-$v" "$(role reviewer x)" rotation:reviewer)
-  expect_eq "step rule $v: a review on round#1 keeps the step round" "$out $(field "$EV" agent.dispatch 'e["dispatch"]["step"]')" " round"
-  out=$(cenv bash "$KBIN/event.sh" agent.start agent.name="crw-$v" agent.id="crw-$v" agent.role=reviewer agent.review.dispatch="gen-rw-$v" \
-    agent.review.family=codex agent.review.type=reviewer agent.review.step=round agent.review.attempt=int:1 2>&1); rc=$?
-  expect_eq "step rule $v: a Codex reviewer registered under round is recorded" "$rc $(kinds "$EV" | awk '{print $NF}')" "0 agent.start"
-  out=$(ROTATION_AGENT_ID="a-cww-$v" cenv bash "$KBIN/agent_log.sh" start "cww-$v" worker gpt-6.3-astra t 2>&1); rc=$?
-  expect_eq "step rule $v: a Codex worker without ROTATION_AGENT_STEP is recorded, no warning" \
-    "$rc $(field "$EV" agent.start 'e["agent"]["name"]') $(printf '%s' "$out" | grep -c warning)" "0 cww-$v 0"
-done
-conf - -
-out=$(DESC="s4#1 build" pre tn1 "build it" rotation:worker)
-expect_eq "no role file in the prompt: allowed with the note" "$(decision "$out") [$(context "$out")]" \
-  "allow [Start the prompt with: Read $KDIR/roles/worker.md first (hardev agent brief worker prints it as role_file).]"
-out=$(DESC="s4#1 build" pre tn2 "$(role worker "build it")" rotation:worker)
-expect_eq "the role file in the prompt: no note" "$out" ""
-out=$(DESC="look" pre tn4 "look at it" rotation:reviewer)
-expect_eq "a review without a step or the role file: one note, both sentences" "$(context "$out")" \
-  "$REVIEW_NOTE Start the prompt with: Read $KDIR/roles/reviewer.md first (hardev agent brief reviewer prints it as role_file)."
-conf - require
-printf 'ROTATION_AGENT_TYPE_WORKER=mywork\n' >> "$CONF"
-out=$(DESC="s4#1 build" pre tn6 "build it" mywork)
-expect_eq "a project's own type without the kernel's role file: no note" "$out" ""
-conf - require
-out=$(DESC="build" pre tn5 "build it" rotation:worker)
-expect_eq "require, a worker without a step or the role file: one note, both sentences" "$(context "$out")" \
-  "$STEP_NOTE Start the prompt with: Read $KDIR/roles/worker.md first (hardev agent brief worker prints it as role_file)."
+worker_backend helper
+expect_eq "helper, observe: the three types refused" "$(best h-observe 'ROTATION_DISPATCH_MODE=observe\n')" "deny deny deny"
+expect_eq "helper, enforce: the three types refused" "$(best h-enforce 'ROTATION_DISPATCH_MODE=enforce\n')" "deny deny deny"
+expect_eq "helper, the default mode (observe): refused" "$(best h-default '')" "deny deny deny"
+expect_eq "helper, off: nothing refused" "$(best h-off 'ROTATION_DISPATCH_MODE=off\n')" "allow allow allow"
+expect_eq "helper, the conf still says ROTATION_BEST_VIA=subagent: refused all the same" \
+  "$(best h-bestvia 'ROTATION_DISPATCH_MODE=observe\nROTATION_BEST_VIA=subagent\n')" "deny deny deny"
+mode observe
+out=$(DESC="s1#1 x" pre wb-worker "p" rotation:worker)
+expect_eq "helper, observe: a main-tier type passes" "$(decision "$out")" allow
+expect_eq "…recorded with decision allow" \
+  "$(field "$EV" agent.dispatch 'e["dispatch"]["type"], e["dispatch"]["decision"]')" "('worker', 'allow')"
+worker_backend subagent
+expect_eq "subagent, observe: nothing refused" "$(best s-observe 'ROTATION_DISPATCH_MODE=observe\n')" "allow allow allow"
+expect_eq "subagent, enforce: nothing refused" "$(best s-enforce 'ROTATION_DISPATCH_MODE=enforce\n')" "allow allow allow"
+mode observe
+one() { decision "$(DESC="s1#1 x" pre "wb-$1" "p" rotation:designer)"; }
+rm -f "${WB:?}"
+expect_eq "no worker-backend script: counted as helper, designer refused" "$(one none)" deny
+printf '#!/bin/sh\necho maybe\n' > "$WB"
+expect_eq "worker-backend prints another word: counted as helper, designer refused" "$(one word)" deny
+printf '#!/bin/sh\nprintf "subagent\\tx\\n"\nexit 3\n' > "$WB"
+expect_eq "worker-backend says subagent and exits 3: counted as helper, designer refused" "$(one failing)" deny
+printf '#!/bin/sh\nprintf "subagent\\nhelper\\n"\n' > "$WB"
+expect_eq "worker-backend prints two lines: only the first counts, designer passes" "$(one lines)" allow
+worker_backend subagent
+expect_eq "a ROTATION_WORKER_BACKEND=helper in the environment does not override the script" \
+  "$(ROTATION_WORKER_BACKEND=helper one envhelper)" allow
+worker_backend helper
+expect_eq "…nor ROTATION_WORKER_BACKEND=subagent" "$(ROTATION_WORKER_BACKEND=subagent one envsub)" deny
+# hardev inside hardev: lib.sh loaded twice in one process, then the dispatch hook from it
+nested=$(henv bash -c '. "$1/lib.sh"; . "$1/lib.sh"; printf "%s" "$ROTATION_WORKER_BACKEND"' _ "$KBIN")
+expect_eq "the configuration loaded twice: the implementation is still helper" "$nested" helper
+# the hook sourced in that same process, which was handed ROTATION_WORKER_BACKEND=subagent from outside
+out=$(DESC="s1#1 x" payload wb-nested "p" rotation:designer | ROTATION_WORKER_BACKEND=subagent henv bash -c \
+  '. "$1/lib.sh"; . "$1/lib.sh"; . "$1/dispatch_hook.sh"' "$KBIN/dispatch_hook.sh" "$KBIN")
+expect_eq "…and an Agent call of designer from that process is refused" "$(decision "$out")" deny
+worker_backend subagent
 : > "$CONF"
+
+. "$HERE/fixtures/dispatch_step_cases.sh"
 
 echo
 echo "dispatch_self_test: $pass passed, $fail failed"

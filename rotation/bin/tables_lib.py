@@ -16,6 +16,7 @@ exit: 0 · 2 usage, an unknown type or tier, or a table error
 """
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
 
@@ -28,6 +29,16 @@ SCOPED_CANARY_SINCE = "2026-12-17"
 
 class TableError(Exception):
     pass
+
+
+def worker_backend():
+    """how this machine starts the best-tier roles, as lib.sh read it: `subagent`, else `helper` (unset included)"""
+    return "subagent" if os.environ.get("ROTATION_WORKER_BACKEND") == "subagent" else "helper"
+
+
+def marspot_peer():
+    """the marspot-peer program worker-backend named, else the one on PATH, else None"""
+    return os.environ.get("ROTATION_MARSPOT_PEER") or shutil.which("marspot-peer")
 
 
 def table_dir(kdir):
@@ -131,7 +142,7 @@ def drift(kdir):
     """the Claude types whose shipped definition (the kernel's own tables) runs on another model or effort than the
     tables in force say: the subagent takes both from the definition"""
     here, shipped = Tables(kdir), Tables(kdir, shipped=True)
-    best_via_helper = os.environ.get("ROTATION_BEST_VIA") == "helper"
+    best_via_helper = worker_backend() == "helper"
     out = []
     for kind in here.roles:
         override = os.environ.get("ROTATION_AGENT_TYPE_" + kind.upper().replace("-", "_"))

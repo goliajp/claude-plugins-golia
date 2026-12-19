@@ -141,7 +141,7 @@ def pre(payload, log, kdir):
     if ty == SONNET_WORKER:
         held.extend(sonnet_hold(events, rid, step, attempt, mode, st))
     held.extend(helper_hold(tables, ty))
-    blocked = (mode == "enforce" or ty == SONNET_WORKER) and bool(held)
+    blocked = (mode == "enforce" or ty == SONNET_WORKER or any(h["hold"] == "best-via" for h in held)) and bool(held)
     project_type = ty is not None and not st.startswith("rotation:")
     if ty and not project_type:
         expected, permit = expectation(tables, ty, events, rid, log, blocked, ti, step, attempt)

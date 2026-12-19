@@ -157,7 +157,8 @@ lines() { wc -l < "$1" | tr -d ' '; }
 before="$(lines "$STANDIN/starts.jsonl") $(lines "$STANDIN/launched")"
 out=$(launch reviewer-plan --step s3 --task-file "$TASK" --try 1 2>&1); rc=$?
 has 'marspot refusing the settings file stops the launch and names the ways out' "$rc $(flat "$out")" \
-  '^1 .*\(bad_request\): the role.s settings key .* bypass permission mode, launch with --family codex, or set ROTATION_BEST_VIA=subagent'
+  '^1 .*\(bad_request\): the role.s settings key .* bypass permission mode, or launch with --family codex'
+eq '…and no longer offers ROTATION_BEST_VIA=subagent' "$(grep -c ROTATION_BEST_VIA <<<"$out")" 0
 eq '…ends the dispatch, starts no helper and tries no other family' \
   "$(py 'last("agent.end")["agent"]["status"], last("agent.end")["agent"]["reason"]') $(lines "$STANDIN/starts.jsonl") $(lines "$STANDIN/launched")" \
   "('abandoned', 'bad_request') $(( ${before% *} + 1 )) ${before#* }"
@@ -166,9 +167,12 @@ out=$(launch worker --task-file "$TASK" 2>&1); rc=$?
 has 'a role that is not best tier is refused' "$rc $out" '^2 .*dispatch it as a subagent'
 out=$(launch reviewer-plan --step s3 --task-file "$TASK" 2>&1); rc=$?
 has '--step without --try is refused' "$rc $out" '^2 .*go together'
-printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
+worker_backend subagent
 out=$(launch designer --task-file "$TASK" 2>&1); rc=$?
-has 'without ROTATION_BEST_VIA=helper launch stops' "$rc $out" '^2 .*ROTATION_BEST_VIA=helper'
+has 'where the worker implementation is subagent, launch stops and says to dispatch a subagent' "$rc $out" \
+  '^2 .*worker implementation is subagent.*dispatch this role as a subagent'
+eq '…and names no ROTATION_BEST_VIA' "$(grep -c ROTATION_BEST_VIA <<<"$out")" 0
+worker_backend helper "$TMP/path/marspot-peer"
 
 # ── refusals ────────────────────────────────────────────────────────────
 fresh claude
@@ -202,10 +206,13 @@ for ty in designer reviewer-plan debug; do
   has "the hook refuses an Agent call of $ty and names launch" "$(hook "$ty")" "\"deny\".*hardev agent launch $ty"
 done
 eq 'a main-tier role is dispatched as before' "$(hook worker)" ''
-printf 'ROTATION_DISPATCH_MODE=observe\nROTATION_BEST_VIA=helper\n' > "$CONF"
-eq 'observe mode records the hold and refuses nothing' "$(hook designer)$(py 'last("agent.dispatch")["dispatch"]["held"][0]["hold"]')" best-via
+printf 'ROTATION_DISPATCH_MODE=observe\n' > "$CONF"
+has 'observe mode refuses it too, and records the hold' "$(hook designer)$(py 'last("agent.dispatch")["dispatch"]["held"][0]["hold"]')" \
+  '"deny".*hardev agent launch designer.*best-via$'
 printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
-eq 'the default, subagent: the Agent call passes' "$(hook debug)" ''
+worker_backend subagent
+eq 'where the worker implementation is subagent the Agent call passes' "$(hook debug)" ''
+worker_backend helper "$TMP/path/marspot-peer"
 
 # ── no account ──────────────────────────────────────────────────────────
 fresh claude
@@ -377,58 +384,8 @@ finish 1702
 collected
 eq 'the helper it did start is collected' "$rc $(py 'last("agent.end")["agent"]["id"]')" '0 marspot-1702'
 
-# ── ROTATION_DISPATCH_STEP, tryCount and causes ─────────────────────────
-fresh claude
-started designer --task-file "$TASK"
-eq 'step rule not set: a designer launched without --step is launched as before' "$rc $(py 'last("agent.dispatch")["dispatch"]["step"]')" "0 None"
-started reviewer-plan --step round --try 1 --task-file "$TASK"
-eq 'step rule not set: a reviewer-plan on round#1 is launched, step round' "$rc $(py 'last("agent.dispatch")["dispatch"]["step"]')" "0 round"
-fresh claude
-echo 'ROTATION_DISPATCH_STEP=require' >> "$CONF"
-started designer --task-file "$TASK"
-has 'require: a designer launched without --step exits 2' "$rc $out" '^2 .*ROTATION_DISPATCH_STEP=require: give --step and --try'
-eq '…and nothing is dispatched' "$(py 'len(of("agent.dispatch"))')" 0
-started reviewer-plan --step round --try 1 --task-file "$TASK"
-has 'require: a reviewer-plan launched on the step round exits 2' "$rc $out" '^2 .*for example final-review'
-eq '…and nothing is dispatched' "$(py 'len(of("agent.dispatch"))')" 0
-started designer --step round --try 1 --task-file "$TASK"
-eq 'require: a designer on round#1 is launched' "$rc $(py 'last("agent.dispatch")["dispatch"]["step"]')" "0 round"
-started reviewer-plan --task-file "$TASK"
-eq 'require: a reviewer-plan without --step is launched as before' "$rc $(py 'last("agent.dispatch")["dispatch"]["step"]')" "0 None"
-fresh claude
-run bash "$BIN/step.sh" add s3 --class general tries >/dev/null || exit 1
-run bash "$BIN/step.sh" start s3 >/dev/null || exit 1
-run bash "$BIN/step.sh" fail s3 log:first >/dev/null || exit 1
-run bash "$BIN/step.sh" retry s3 --as retry-same >/dev/null || exit 1
-started reviewer-plan --step s3 --try 14804 --task-file "$TASK"
-eq 'launch: a review of a step of 2 tries with --try 14804 records tryCount 2 and tryMismatch' \
-  "$rc $(py 'last("agent.dispatch")["dispatch"].get("tryCount"), last("agent.dispatch")["dispatch"].get("tryMismatch")')" "0 (2, True)"
-started reviewer-plan --step s3 --try 2 --task-file "$TASK" --rev 2
-eq 'launch: --try 2 records tryCount 2 and no tryMismatch' \
-  "$rc $(py 'last("agent.dispatch")["dispatch"].get("tryCount"), "tryMismatch" in last("agent.dispatch")["dispatch"]')" "0 (2, False)"
-started reviewer-plan --step s3 --try 14804 --task-file "$TASK" --rev 3 --family codex
-eq 'launch: a codex helper review carries tryCount on its agent.dispatch, not on its agent.start' \
-  "$rc $(py 'last("agent.dispatch")["dispatch"].get("tryCount"), "tryCount" in last("agent.start")["agent"]["review"]')" "0 (2, False)"
-started reviewer-plan --step s9 --try 1 --task-file "$TASK"
-eq 'launch: a step not registered records neither' "$rc $(py '"tryCount" in last("agent.dispatch")["dispatch"]')" "0 False"
-started designer --step s3 --try 14804 --task-file "$TASK"
-eq 'launch: a designer records neither' "$rc $(py '"tryCount" in last("agent.dispatch")["dispatch"]')" "0 False"
-for result in 'REVIEW changes n=2\ncauses: test, behavior\n' 'REVIEW changes n=2\n' 'REVIEW changes n=1\ncauses: style\n' \
-  'REVIEW changes n=1\ncauses: rule\ncauses: data\n' 'REVIEW changes n=3\ncauses: \n'; do
-  fresh claude
-  started reviewer-plan --step s1 --try 1 --task-file "$TASK"
-  finish 1701
-  printf "$result" > "$STANDIN/1701/result.md"
-  collected
-  got="$rc $(py 'last("design.review")["design"]["verdict"], last("design.review")["design"]["points"], last("design.review")["design"].get("causes", "-")')"
-  case "$result" in
-    *behavior*) eq 'causes: test, behavior is copied, verdict and points as without it' "$got" "0 ('fail', 2, ['test', 'behavior'])" ;;
-    *style*) eq 'causes: style is copied as it is' "$got" "0 ('fail', 1, ['style'])" ;;
-    *rule*) eq 'two causes lines: the first is copied' "$got" "0 ('fail', 1, ['rule'])" ;;
-    *causes*) eq 'a causes line without words: no causes field' "$got" "0 ('fail', 3, '-')" ;;
-    *) eq 'no causes line: no causes field' "$got" "0 ('fail', 2, '-')" ;;
-  esac
-done
+. "$HERE/fixtures/best_helper_backend_cases.sh"
+. "$HERE/fixtures/best_helper_step_cases.sh"
 
 echo
 echo "best_helper_self_test: $pass passed, $fail failed"

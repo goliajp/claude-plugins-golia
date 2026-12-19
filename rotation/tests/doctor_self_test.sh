@@ -393,19 +393,78 @@ out=$(doctor --bogus); rc=$?
 expect_eq "15 unknown argument: exit 2" "$rc" 2
 expect_eq "15 nothing recorded" "$([ -f "$EV" ] && echo yes || echo no)" no
 
-# ── ROTATION_DISPATCH_STEP: warn or require ─────────────────────────────
+# ── 18. the machine's worker implementation ─────────────────────────────
+setup backend
+printf '#!/bin/sh\n' > "$R/peer"
+chmod +x "$R/peer"
+worker_backend helper "$R/peer"
+out=$(doctor); rc=$?
+expect_eq "18 helper, no key: exit 0" "$rc" 0
+expect_has "18 helper: best.via names worker-backend's marspot-peer" "$out" "^PASS best.via helper, $R/peer$"
+expect_not "18 no key: no warning about it" "$out" 'ROTATION_BEST_VIA'
+chmod -x "$R/peer"
+out=$(doctor); rc=$?
+expect_eq "18 worker-backend names a marspot-peer that cannot run: exit 1" "$rc" 1
+expect_has "18 …FAIL best.via names it" "$out" "^FAIL best.via .*no executable file: $R/peer$"
+worker_backend helper "$R"
+out=$(doctor); rc=$?
+expect_eq "18 …or a directory: exit 1" "$rc" 1
+expect_has "18 …FAIL best.via names the directory" "$out" "^FAIL best.via .*no executable file: $R$"
+chmod +x "$R/peer"
+worker_backend helper "$R/peer"
+set_key _ ROTATION_BEST_VIA subagent
+out=$(doctor); rc=$?
+expect_eq "18 ROTATION_BEST_VIA=subagent left in the conf, helper here: exit 0" "$rc" 0
+expect_has "18 WARN: the key is no longer read, delete it" "$out" '^WARN conf.ROTATION_BEST_VIA is no longer read: .*delete the line'
+set_key _ ROTATION_BEST_VIA sometimes
+out=$(doctor); rc=$?
+expect_eq "18 ROTATION_BEST_VIA=sometimes: exit 0, no FAIL" "$rc $(nfails "$out")" "0 0"
+expect_has "18 …the same warning" "$out" '^WARN conf.ROTATION_BEST_VIA is no longer read'
+drop_key _ ROTATION_BEST_VIA
+set_key _ ROTATION_PLAN_REVIEW enforce
+out=$(doctor); rc=$?
+expect_eq "18 helper, ROTATION_PLAN_REVIEW=enforce: exit 0" "$rc" 0
+worker_backend subagent
+out=$(doctor); rc=$?
+expect_eq "18 subagent, ROTATION_PLAN_REVIEW=enforce: exit 1" "$rc" 1
+expect_has "18 …the FAIL names the worker implementation" "$out" \
+  '^FAIL conf.ROTATION_PLAN_REVIEW requires this machine.s worker implementation to be helper .*says subagent'
+expect_not "18 …and not ROTATION_BEST_VIA" "$out" 'ROTATION_BEST_VIA'
+expect_not "18 subagent: no best.via line" "$out" 'best.via'
+
+# ── 19. the design review limit ─────────────────────────────────────────
+for v in abc ² 4 0 00 004 unset; do
+  setup "limit$v"
+  [ "$v" = unset ] || set_key _ ROTATION_DESIGN_REVIEW_LIMIT "$v"
+  out=$(doctor); rc=$?
+  case $v in
+    abc) expect_eq "19 ROTATION_DESIGN_REVIEW_LIMIT abc: exit 1, one FAIL line" "$rc $(nfails "$out")" '1 1'
+         expect_has "19 …naming the key" "$out" "^FAIL conf\.ROTATION_DESIGN_REVIEW_LIMIT must be a non-negative integer .*got 'abc'" ;;
+    ²) expect_eq "19 ROTATION_DESIGN_REVIEW_LIMIT ² (a digit only outside ASCII): exit 1, one FAIL line" "$rc $(nfails "$out")" '1 1' ;;
+    *) expect_eq "19 ROTATION_DESIGN_REVIEW_LIMIT $v: exit 0, no FAIL line" "$rc $(nfails "$out")" '0 0' ;;
+  esac
+  case $v in
+    ²) expect_has "19 …naming the key" "$out" "^FAIL conf\.ROTATION_DESIGN_REVIEW_LIMIT must be a non-negative integer .*got '²'" ;;
+    4) expect_has "19 …4 reads as 4" "$out" "^PASS conf\.ROTATION_DESIGN_REVIEW_LIMIT a step's 4 design review failures" ;;
+    unset) expect_not "19 …unset: no line about the key" "$out" 'conf\.ROTATION_DESIGN_REVIEW_LIMIT' ;;
+    0|00) expect_has "19 …$v reads as off, as the kernel reads it" "$out" "^PASS conf\.ROTATION_DESIGN_REVIEW_LIMIT $v: design review failures are not counted" ;;
+    004) expect_has "19 …004 reads as 4" "$out" "^PASS conf\.ROTATION_DESIGN_REVIEW_LIMIT a step's 4 design review failures" ;;
+  esac
+done
+
+# ── 20. ROTATION_DISPATCH_STEP: warn or require ─────────────────────────
 for v in require warn; do
   setup "dispatchstep-$v"
   set_key _ ROTATION_DISPATCH_STEP "$v"
   out=$(doctor); rc=$?
-  expect_eq "ROTATION_DISPATCH_STEP=$v: exit 0" "$rc" 0
-  expect_not "ROTATION_DISPATCH_STEP=$v: no line about it" "$out" 'ROTATION_DISPATCH_STEP'
+  expect_eq "20 ROTATION_DISPATCH_STEP=$v: exit 0" "$rc" 0
+  expect_not "20 ROTATION_DISPATCH_STEP=$v: no line about it" "$out" 'ROTATION_DISPATCH_STEP'
 done
 setup dispatchstep-maybe
 set_key _ ROTATION_DISPATCH_STEP maybe
 out=$(doctor); rc=$?
-expect_eq "ROTATION_DISPATCH_STEP=maybe: exit 1" "$rc" 1
-expect_has "ROTATION_DISPATCH_STEP=maybe: the key is named" "$out" "^FAIL conf.ROTATION_DISPATCH_STEP must be warn or require, got 'maybe'"
+expect_eq "20 ROTATION_DISPATCH_STEP=maybe: exit 1" "$rc" 1
+expect_has "20 ROTATION_DISPATCH_STEP=maybe: the key is named" "$out" "^FAIL conf.ROTATION_DISPATCH_STEP must be warn or require, got 'maybe'"
 
 echo
 echo "doctor_self_test: $pass passed, $fail failed"
