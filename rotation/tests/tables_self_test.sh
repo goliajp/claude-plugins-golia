@@ -35,8 +35,8 @@ compare_roles() {
     done
   done
 }
-# no ~/.config/rotation: the kernel's own tables (the fixture made one for worker-backend)
-rm -rf "${HOME:?}/.config/rotation"
+# the kernel's own tables are read only while ~/.config/rotation is absent; the fixture made one for worker-backend
+worker_backend_none
 compare_roles 'kernel tables' <<'ROWS'
 designer design claude-fable-5-2 medium gpt-6.3-astra medium
 reviewer-plan plan-review claude-fable-5-2 medium gpt-6.3-astra medium

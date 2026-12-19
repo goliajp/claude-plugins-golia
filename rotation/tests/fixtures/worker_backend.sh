@@ -9,6 +9,23 @@
 # Refuses (exit 1, nothing written) while $HOME is empty or the login user's real home.
 WORKER_BACKEND_FIXTURES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+worker_backend_home() {
+  if python3 -c 'import os, pwd, sys
+real = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+home = os.environ.get("HOME", "")
+sys.exit(0 if not home or os.path.realpath(home) == real else 1)'; then
+    echo "$1: HOME is empty or the real home (${HOME:-}); set HOME to a throwaway directory first" >&2
+    exit 1
+  fi
+}
+
+# worker_backend_none: removes $HOME/.config/rotation, for a case that needs the kernel's own tables read (a table
+# directory there wins over them); call worker_backend again after the case. Same refusal as worker_backend.
+worker_backend_none() {
+  worker_backend_home worker_backend_none
+  rm -rf "${HOME:?}/.config/rotation"
+}
+
 worker_backend() {
   local kind=${1:-} peer=${2:-} kdir dir line
   case "$kind" in
@@ -16,13 +33,7 @@ worker_backend() {
     helper) line="helper	${peer:-$WORKER_BACKEND_FIXTURES/marspot-peer}" ;;
     *) echo "worker_backend: usage: worker_backend <subagent|helper> [<marspot-peer path>]" >&2; exit 1 ;;
   esac
-  if python3 -c 'import os, pwd, sys
-real = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
-home = os.environ.get("HOME", "")
-sys.exit(0 if not home or os.path.realpath(home) == real else 1)'; then
-    echo "worker_backend: HOME is empty or the real home (${HOME:-}); set HOME to a throwaway directory first" >&2
-    exit 1
-  fi
+  worker_backend_home worker_backend
   kdir="$(cd "$WORKER_BACKEND_FIXTURES/../.." && pwd)"
   dir="$HOME/.config/rotation"
   mkdir -p "$dir"

@@ -328,6 +328,8 @@ cp -R "$KBIN" "$BROKEN/bin"
 cp "$KBIN/../roles.tsv" "$KBIN/../tasks.tsv" "$BROKEN/"
 printf 'tier\tfamily\tstatus\nsonnet-medium\tclaude\tactive\n' > "$BROKEN/tiers.tsv"
 KBIN="$BROKEN/bin"
+# the broken copy's tables are read only while ~/.config/rotation is absent; the fixture made one for worker-backend
+worker_backend_none
 out=$(pre ts-broken rotation:worker-sonnet 's1#1 implement')
 expect_has "a policy error denies Sonnet" "$(reason "$out")" 'requires a successful dispatch check'
 expect_eq "the failing policy did not admit a dispatch" "$(count "$STATE/events.jsonl" agent.dispatch)" "$before"
@@ -342,6 +344,7 @@ printf 'type\nkernel_role\nworker\n' > "$BROKEN/roles.tsv"
 printf '%s\n' "$BROKEN" > "$REPO/.claude/rotation/kernel.path"
 out=$(pre ts-old rotation:worker-sonnet 's1#1 implement')
 expect_has "an older pinned release cannot admit Sonnet" "$(reason "$out")" 'supported kernel'
+worker_backend subagent
 
 echo
 echo "dispatch_holds_self_test: $pass passed, $fail failed"
