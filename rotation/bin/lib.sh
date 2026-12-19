@@ -145,6 +145,26 @@ autorun_load_conf() {
   fi
 }
 autorun_load_conf
+# How this machine starts the best-tier roles, from the published ~/.config/rotation/worker-backend (one line: `helper`
+# or `subagent`, a tab, then marspot-peer's path or why there is none). Read on every load, outside the conf so that
+# neither a missing conf nor a nested load clears it; anything but `subagent` (no script, a failing one, another word)
+# is `helper`. ROTATION_MARSPOT_PEER is the path only when it is one; empty, readers look on PATH.
+rotation_worker_backend() {
+  local line kind rest
+  unset ROTATION_WORKER_BACKEND ROTATION_MARSPOT_PEER
+  line=$(sh "${HOME:-}/.config/rotation/worker-backend" 2>/dev/null) || line=""
+  line=${line%%$'\n'*}
+  kind=${line%%$'\t'*}
+  rest=""
+  case "$line" in *$'\t'*) rest=${line#*$'\t'} ;; esac
+  if [ "$kind" = subagent ]; then
+    export ROTATION_WORKER_BACKEND=subagent ROTATION_MARSPOT_PEER=""
+  else
+    case "$kind:$rest" in helper:/*) ;; *) rest="" ;; esac
+    export ROTATION_WORKER_BACKEND=helper ROTATION_MARSPOT_PEER="$rest"
+  fi
+}
+rotation_worker_backend
 # the conf may name the backend where the tree cannot show it (alt kept beside a git mirror at one level)
 if [ -n "${ROTATION_VCS:-}" ]; then
   rotation_vcs_select "$PROJECT_DIR" "$ROTATION_VCS" 2>/dev/null \

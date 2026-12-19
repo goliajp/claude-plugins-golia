@@ -1,7 +1,7 @@
 # task → tier and where it runs: the kernel's default table, replaced together with tiers.tsv by a ~/.config/rotation/
 # directory (docs/roles.md). The effort comes from the tier's row in tiers.tsv. run: helper | subagent | session, several
-# comma-separated. A task whose run is helper is started with `hardev agent launch` when rotation.conf sets
-# ROTATION_BEST_VIA=helper, and dispatched as a subagent otherwise.
+# comma-separated. A task whose run is helper is started with `hardev agent launch` when this machine's worker
+# implementation is helper (~/.config/rotation/worker-backend), and dispatched as a subagent otherwise.
 # columns: task, tier, run, when
 task	tier	run	when
 design	best	helper	an RFC, a plan, a bundle page, a round plan; the design before changing a public interface or a data format

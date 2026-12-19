@@ -157,7 +157,8 @@ lines() { wc -l < "$1" | tr -d ' '; }
 before="$(lines "$STANDIN/starts.jsonl") $(lines "$STANDIN/launched")"
 out=$(launch reviewer-plan --step s3 --task-file "$TASK" --try 1 2>&1); rc=$?
 has 'marspot refusing the settings file stops the launch and names the ways out' "$rc $(flat "$out")" \
-  '^1 .*\(bad_request\): the role.s settings key .* bypass permission mode, launch with --family codex, or set ROTATION_BEST_VIA=subagent'
+  '^1 .*\(bad_request\): the role.s settings key .* bypass permission mode, or launch with --family codex'
+eq '…and no longer offers ROTATION_BEST_VIA=subagent' "$(grep -c ROTATION_BEST_VIA <<<"$out")" 0
 eq '…ends the dispatch, starts no helper and tries no other family' \
   "$(py 'last("agent.end")["agent"]["status"], last("agent.end")["agent"]["reason"]') $(lines "$STANDIN/starts.jsonl") $(lines "$STANDIN/launched")" \
   "('abandoned', 'bad_request') $(( ${before% *} + 1 )) ${before#* }"
@@ -166,9 +167,12 @@ out=$(launch worker --task-file "$TASK" 2>&1); rc=$?
 has 'a role that is not best tier is refused' "$rc $out" '^2 .*dispatch it as a subagent'
 out=$(launch reviewer-plan --step s3 --task-file "$TASK" 2>&1); rc=$?
 has '--step without --try is refused' "$rc $out" '^2 .*go together'
-printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
+worker_backend subagent
 out=$(launch designer --task-file "$TASK" 2>&1); rc=$?
-has 'without ROTATION_BEST_VIA=helper launch stops' "$rc $out" '^2 .*ROTATION_BEST_VIA=helper'
+has 'where the worker implementation is subagent, launch stops and says to dispatch a subagent' "$rc $out" \
+  '^2 .*worker implementation is subagent.*dispatch this role as a subagent'
+eq '…and names no ROTATION_BEST_VIA' "$(grep -c ROTATION_BEST_VIA <<<"$out")" 0
+worker_backend helper "$TMP/path/marspot-peer"
 
 # ── refusals ────────────────────────────────────────────────────────────
 fresh claude
@@ -201,10 +205,13 @@ for ty in designer reviewer-plan debug; do
   has "the hook refuses an Agent call of $ty and names launch" "$(hook "$ty")" "\"deny\".*hardev agent launch $ty"
 done
 eq 'a main-tier role is dispatched as before' "$(hook worker)" ''
-printf 'ROTATION_DISPATCH_MODE=observe\nROTATION_BEST_VIA=helper\n' > "$CONF"
-eq 'observe mode records the hold and refuses nothing' "$(hook designer)$(py 'last("agent.dispatch")["dispatch"]["held"][0]["hold"]')" best-via
+printf 'ROTATION_DISPATCH_MODE=observe\n' > "$CONF"
+has 'observe mode refuses it too, and records the hold' "$(hook designer)$(py 'last("agent.dispatch")["dispatch"]["held"][0]["hold"]')" \
+  '"deny".*hardev agent launch designer.*best-via$'
 printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
-eq 'the default, subagent: the Agent call passes' "$(hook debug)" ''
+worker_backend subagent
+eq 'where the worker implementation is subagent the Agent call passes' "$(hook debug)" ''
+worker_backend helper "$TMP/path/marspot-peer"
 
 # ── no account ──────────────────────────────────────────────────────────
 fresh claude
@@ -375,6 +382,8 @@ has 'a start that hangs: exit 6 with the wait command, not abandoned' "$rc $(py 
 finish 1702
 collected
 eq 'the helper it did start is collected' "$rc $(py 'last("agent.end")["agent"]["id"]')" '0 marspot-1702'
+
+. "$HERE/fixtures/best_helper_backend_cases.sh"
 
 echo
 echo "best_helper_self_test: $pass passed, $fail failed"
