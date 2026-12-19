@@ -393,6 +393,33 @@ out=$(doctor --bogus); rc=$?
 expect_eq "15 unknown argument: exit 2" "$rc" 2
 expect_eq "15 nothing recorded" "$([ -f "$EV" ] && echo yes || echo no)" no
 
+# ── 18. the machine's worker implementation ─────────────────────────────
+setup backend
+worker_backend helper "$R/peer"
+out=$(doctor); rc=$?
+expect_eq "18 helper, no key: exit 0" "$rc" 0
+expect_has "18 helper: best.via names worker-backend's marspot-peer" "$out" "^PASS best.via helper, $R/peer$"
+expect_not "18 no key: no warning about it" "$out" 'ROTATION_BEST_VIA'
+set_key _ ROTATION_BEST_VIA subagent
+out=$(doctor); rc=$?
+expect_eq "18 ROTATION_BEST_VIA=subagent left in the conf, helper here: exit 0" "$rc" 0
+expect_has "18 WARN: the key is no longer read, delete it" "$out" '^WARN conf.ROTATION_BEST_VIA is no longer read: .*delete the line'
+set_key _ ROTATION_BEST_VIA sometimes
+out=$(doctor); rc=$?
+expect_eq "18 ROTATION_BEST_VIA=sometimes: exit 0, no FAIL" "$rc $(nfails "$out")" "0 0"
+expect_has "18 …the same warning" "$out" '^WARN conf.ROTATION_BEST_VIA is no longer read'
+drop_key _ ROTATION_BEST_VIA
+set_key _ ROTATION_PLAN_REVIEW enforce
+out=$(doctor); rc=$?
+expect_eq "18 helper, ROTATION_PLAN_REVIEW=enforce: exit 0" "$rc" 0
+worker_backend subagent
+out=$(doctor); rc=$?
+expect_eq "18 subagent, ROTATION_PLAN_REVIEW=enforce: exit 1" "$rc" 1
+expect_has "18 …the FAIL names the worker implementation" "$out" \
+  '^FAIL conf.ROTATION_PLAN_REVIEW requires this machine.s worker implementation to be helper .*says subagent'
+expect_not "18 …and not ROTATION_BEST_VIA" "$out" 'ROTATION_BEST_VIA'
+expect_not "18 subagent: no best.via line" "$out" 'best.via'
+
 echo
 echo "doctor_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

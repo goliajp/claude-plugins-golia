@@ -7,7 +7,6 @@ import os
 import re
 import secrets
 import shlex
-import shutil
 import sys
 
 from dispatch_audit import read_events
@@ -19,7 +18,7 @@ from helper_lib import KDIR, OUTSIDE, STOP, MarspotError, ending, find_start, ha
 from manager_auth import caller_session, manager_session
 from review_append import current_round, observed_round
 from review_identity import fields
-from tables_lib import FAMILIES, TableError, Tables
+from tables_lib import FAMILIES, TableError, Tables, marspot_peer, worker_backend
 
 # minutes; marspot closes a helper whose budget has run out, and `wait` extends it
 BUDGET = {"reviewer-plan": 60}
@@ -112,10 +111,25 @@ def task_text(a, role, ident, task):
     return "\n\n".join(parts) + "\n"
 
 
+def helper_cwd(a):
+    return os.path.realpath(a.worktree or os.environ["ROTATION_PROJECT_DIR"])
+
+
+def dotted_cwd(a):
+    """why a claude helper cannot start here: marspot does not see a claude helper stop when any part of its working
+    directory's path has a dot, so `hardev agent wait` would never return; the whole path counts, not only .tmp/"""
+    cwd = helper_cwd(a)
+    if "." not in cwd:
+        return None
+    return (f"a claude helper cannot run in {cwd}: the path has a dot in it, and marspot does not see such a helper "
+            f"stop, so `hardev agent wait` would never return. Launch with --family codex, or from a directory "
+            f"whose path has no dot")
+
+
 def start(a, role, row, ident, title, text):
     words = ["helper", "start", "--agent", row["family"], "--model", row["model"], "--effort", row["effort"],
              "--budget", str(BUDGET.get(a.type, DEFAULT_BUDGET)), "--name", ident, "--title", title,
-             "--cwd", os.path.realpath(a.worktree or os.environ["ROTATION_PROJECT_DIR"])]
+             "--cwd", helper_cwd(a)]
     if row["family"] == "claude":
         words += ["--settings", SETTINGS[role["claude_md"]]] + (["--strict-mcp-config"] if role["claude_md"] == "omit" else [])
     started = marspot(*words, "--json", "-", text=text)
@@ -245,10 +259,11 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
 def main(argv):
     log, state_dir, *rest = argv
     a = arguments(rest)
-    if os.environ.get("ROTATION_BEST_VIA") != "helper":
-        die("rotation.conf does not set ROTATION_BEST_VIA=helper: dispatch this role as a subagent (hardev agent brief)")
-    if not shutil.which("marspot-peer"):
-        die("ROTATION_BEST_VIA=helper needs marspot-peer on PATH")
+    if worker_backend() != "helper":
+        die("this machine's worker implementation is subagent (~/.config/rotation/worker-backend): "
+            "dispatch this role as a subagent (hardev agent brief)")
+    if not marspot_peer():
+        die("this machine's worker implementation is helper, and worker-backend names no marspot-peer and none is on PATH")
     try:
         with open(a.task_file, encoding="utf-8") as f:
             task = f.read()
@@ -262,6 +277,11 @@ def main(argv):
         round_id, caller = OUTSIDE, plan_review.submitter(events)
         if not caller:
             die("only the lane's registered manager session submits a plan for review", 3)
+    elif a.type == "designer" and not current_round():
+        # the project's first round has not started: its plan is written first, by the manager's designer, in no round
+        round_id, caller = OUTSIDE, plan_review.submitter(events)
+        if not caller:
+            die("before the first round only the lane's registered manager session launches a designer", 3)
     else:
         round_id = current_round()
         if not round_id or observed_round(events, round_id) != round_id:
@@ -277,6 +297,10 @@ def main(argv):
         held = holds(events, round_id, a.type, a.step)
         refusals = []
         for fam in (family, *(f for f in FAMILIES if f != family)):
+            if fam == "claude" and (dotted := dotted_cwd(a)):
+                if refusals:
+                    die(" | ".join(refusals) + f"; and {dotted}. Nothing is running", 4)
+                die(dotted)
             done, why = launch(a, tables, fam, caller, held, round_id, task, log, state_dir)
             if done:
                 break

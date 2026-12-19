@@ -321,6 +321,60 @@ expect_eq "lane: the dispatch is in the caller's lane log" "$(kinds "$R2/.claude
 expect_eq "lane: the dispatch names the lane" "$(field "$R2/.claude/rotation-state/lanes/l2/events.jsonl" agent.dispatch 'e.get("lane")')" "l2"
 expect_eq "lane: nothing in the first lane's log" "$(kinds "$R2/.claude/rotation-state/events.jsonl")" "(none)"
 
+# ── the machine's worker implementation decides how the best-tier types run ──
+STATE="$TMP/state-wb"; EV="$STATE/events.jsonl"
+mkdir -p "$STATE"
+henv bash "$KBIN/manager_log.sh" start >/dev/null
+WB="$HOME/.config/rotation/worker-backend"
+decision() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["permissionDecision"] if t else "allow")'; }
+# best <label> <conf lines>: the decisions on an Agent call of each best-tier type; a refusal that does not name
+# `hardev agent launch <type>` reads deny-unnamed
+best() {
+  local ty out d got=""
+  printf '%b' "$2" > "$CONF"
+  for ty in designer reviewer-plan debug; do
+    out=$(DESC="s1#1 x" pre "wb-$1-$ty" "p" "rotation:$ty")
+    d=$(decision "$out")
+    [ "$d" = allow ] || printf '%s' "$out" | grep -q "hardev agent launch $ty" || d=deny-unnamed
+    got="$got $d"
+  done
+  printf '%s' "${got# }"
+}
+worker_backend helper
+expect_eq "helper, observe: the three types refused" "$(best h-observe 'ROTATION_DISPATCH_MODE=observe\n')" "deny deny deny"
+expect_eq "helper, enforce: the three types refused" "$(best h-enforce 'ROTATION_DISPATCH_MODE=enforce\n')" "deny deny deny"
+expect_eq "helper, the default mode (observe): refused" "$(best h-default '')" "deny deny deny"
+expect_eq "helper, off: nothing refused" "$(best h-off 'ROTATION_DISPATCH_MODE=off\n')" "allow allow allow"
+expect_eq "helper, the conf still says ROTATION_BEST_VIA=subagent: refused all the same" \
+  "$(best h-bestvia 'ROTATION_DISPATCH_MODE=observe\nROTATION_BEST_VIA=subagent\n')" "deny deny deny"
+mode observe
+out=$(DESC="s1#1 x" pre wb-worker "p" rotation:worker)
+expect_eq "helper, observe: a main-tier type passes" "$(decision "$out")" allow
+expect_eq "…recorded with decision allow" \
+  "$(field "$EV" agent.dispatch 'e["dispatch"]["type"], e["dispatch"]["decision"]')" "('worker', 'allow')"
+worker_backend subagent
+expect_eq "subagent, observe: nothing refused" "$(best s-observe 'ROTATION_DISPATCH_MODE=observe\n')" "allow allow allow"
+expect_eq "subagent, enforce: nothing refused" "$(best s-enforce 'ROTATION_DISPATCH_MODE=enforce\n')" "allow allow allow"
+mode observe
+one() { decision "$(DESC="s1#1 x" pre "wb-$1" "p" rotation:designer)"; }
+rm -f "${WB:?}"
+expect_eq "no worker-backend script: counted as helper, designer refused" "$(one none)" deny
+printf '#!/bin/sh\necho maybe\n' > "$WB"
+expect_eq "worker-backend prints another word: counted as helper, designer refused" "$(one word)" deny
+printf '#!/bin/sh\nprintf "subagent\\tx\\n"\nexit 3\n' > "$WB"
+expect_eq "worker-backend says subagent and exits 3: counted as helper, designer refused" "$(one failing)" deny
+worker_backend subagent
+expect_eq "a ROTATION_WORKER_BACKEND=helper in the environment does not override the script" \
+  "$(ROTATION_WORKER_BACKEND=helper one envhelper)" allow
+worker_backend helper
+expect_eq "…nor ROTATION_WORKER_BACKEND=subagent" "$(ROTATION_WORKER_BACKEND=subagent one envsub)" deny
+# hardev inside hardev: lib.sh loaded twice in one process, then the dispatch hook from it
+nested=$(henv bash -c '. "$1/lib.sh"; . "$1/lib.sh"; printf "%s" "$ROTATION_WORKER_BACKEND"' _ "$KBIN")
+expect_eq "the configuration loaded twice: the implementation is still helper" "$nested" helper
+expect_eq "…and an Agent call of designer from that process is refused" "$(ROTATION_WORKER_BACKEND="$nested" one nested)" deny
+worker_backend subagent
+: > "$CONF"
+
 echo
 echo "dispatch_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

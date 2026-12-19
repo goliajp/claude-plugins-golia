@@ -82,16 +82,33 @@ out=$(doctor)
 has 'doctor names the published tables and their checksums' "$out" "^PASS tables $PUB tiers=[0-9a-f]{12} tasks=[0-9a-f]{12}$"
 has 'doctor: helper mode with marspot-peer' "$out" '^PASS best.via helper, '
 eq 'doctor: a role run as a helper has no definition to drift' "$(grep -c '^WARN agents.model' <<<"$out")" 0
-: > "$CONF"
-has 'doctor warns of a definition that differs, with both models and the table' "$(doctor)" \
+worker_backend subagent
+has 'doctor, subagent: warns of a definition that differs, with both models and the table' "$(doctor)" \
   "^WARN agents.model designer: agents/designer.md runs on claude-fable-5-2 medium, row n1 says claude-next-6 high \($PUB tiers=[0-9a-f]{12} tasks="
+worker_backend helper "$TMP/path/marspot-peer"
 printf 'ROTATION_BEST_VIA=sometimes\n' > "$CONF"
-has 'doctor: an unknown ROTATION_BEST_VIA' "$(doctor)" '^FAIL conf.ROTATION_BEST_VIA must be subagent or helper'
-printf 'ROTATION_BEST_VIA=helper\n' > "$CONF"
-has 'doctor: helper mode without marspot-peer fails' "$(PATH=/usr/bin:/bin doctor)" '^FAIL best.via .*not on PATH'
-out=$(PATH=/usr/bin:/bin launch designer --task-file "$TASK" 2>&1); rc=$?
-has 'launch without marspot-peer stops' "$rc $out" '^2 agent launch: .*marspot-peer on PATH'
+out=$(doctor)
+has 'doctor: any ROTATION_BEST_VIA left in the conf is a warning to delete it' "$out" \
+  '^WARN conf.ROTATION_BEST_VIA is no longer read: .*worker-backend.*delete the line'
+eq '…not a FAIL' "$(grep -c '^FAIL conf.ROTATION_BEST_VIA' <<<"$out")" 0
+printf 'ROTATION_BEST_VIA=subagent\n' > "$CONF"
+out=$(doctor)
+has 'doctor: ROTATION_BEST_VIA=subagent is the same warning' "$out" '^WARN conf.ROTATION_BEST_VIA is no longer read'
+has '…and best.via still passes on the helper implementation' "$out" '^PASS best.via helper, '
+: > "$CONF"
+# PATH without any marspot-peer
+nopeer=""
+IFS=: read -r -a dirs <<<"$PATH"
+for d in "${dirs[@]}"; do [ -x "$d/marspot-peer" ] || nopeer="$nopeer${nopeer:+:}$d"; done
+has 'doctor: worker-backend names marspot-peer, none on PATH: best.via passes with that path' \
+  "$(PATH="$nopeer" doctor)" "^PASS best.via helper, $TMP/path/marspot-peer$"
+printf '#!/bin/sh\necho helper\n' > "$PUB/worker-backend"
+has 'doctor: worker-backend names no path, none on PATH: best.via fails' "$(PATH="$nopeer" doctor)" \
+  '^FAIL best.via .*names no marspot-peer and none is on PATH'
+out=$(PATH="$nopeer" launch designer --task-file "$TASK" 2>&1); rc=$?
+has 'launch without marspot-peer stops' "$rc $out" '^2 agent launch: .*names no marspot-peer and none is on PATH'
 eq '…and records nothing' "$(py 'len(of("agent.dispatch"))')" 0
+worker_backend helper "$TMP/path/marspot-peer"
 
 # ── a broken published table ────────────────────────────────────────────
 for broken in empty short missing; do

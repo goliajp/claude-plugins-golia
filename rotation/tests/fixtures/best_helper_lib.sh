@@ -87,7 +87,7 @@ else:
 PY
 }
 
-# a new round r-1 managed by the family, the stand-in without helpers
+# a new round r-1 managed by the family, the stand-in without helpers, on a machine whose worker implementation is helper
 fresh() {
   MANAGER=$1
   n=$((n + 1))
@@ -96,7 +96,8 @@ fresh() {
   mkdir -p "$STATE"
   rm -rf "${STANDIN:?}"
   mkdir -p "$STANDIN"
-  printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_BEST_VIA=helper\n' > "$CONF"
+  printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
+  worker_backend helper "$TMP/path/marspot-peer"
   printf 'r-1\n' > "$STATE/rotation.current"
   run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
 }

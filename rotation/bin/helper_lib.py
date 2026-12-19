@@ -12,6 +12,7 @@ import re
 import subprocess
 
 from review_identity import fields
+from tables_lib import marspot_peer
 
 BIN = os.path.dirname(os.path.abspath(__file__))
 KDIR = os.path.dirname(BIN)
@@ -33,9 +34,10 @@ class MarspotError(Exception):
 def marspot(*args, text=None):
     """the `result` of one marspot-peer call, or MarspotError with the error code of its answer"""
     try:
-        done = subprocess.run(["marspot-peer", *args], input=text, capture_output=True, text=True, timeout=TIMEOUT)
+        done = subprocess.run([marspot_peer() or "marspot-peer", *args], input=text, capture_output=True, text=True,
+                              timeout=TIMEOUT)
     except FileNotFoundError:
-        raise MarspotError("not_installed", "marspot-peer is not on PATH") from None
+        raise MarspotError("not_installed", "marspot-peer is neither where worker-backend says nor on PATH") from None
     except subprocess.TimeoutExpired:
         raise MarspotError("timeout", f"marspot-peer {' '.join(args[:2])} did not answer within {TIMEOUT} s") from None
     try:
@@ -185,5 +187,4 @@ def refused_settings(family, error):
     if family != "claude" or error.code != "bad_request" or "settings" not in str(error):
         return ""
     return ("\nThe settings file keeps the instructions and the rotation hooks out of the helper, so it is not left out. "
-            "Run the manager pane in bypass permission mode, launch with --family codex, or set "
-            "ROTATION_BEST_VIA=subagent in rotation.conf and dispatch the role as a subagent")
+            "Run the manager pane in bypass permission mode, or launch with --family codex")

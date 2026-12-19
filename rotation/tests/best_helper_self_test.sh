@@ -157,7 +157,8 @@ lines() { wc -l < "$1" | tr -d ' '; }
 before="$(lines "$STANDIN/starts.jsonl") $(lines "$STANDIN/launched")"
 out=$(launch reviewer-plan --step s3 --task-file "$TASK" --try 1 2>&1); rc=$?
 has 'marspot refusing the settings file stops the launch and names the ways out' "$rc $(flat "$out")" \
-  '^1 .*\(bad_request\): the role.s settings key .* bypass permission mode, launch with --family codex, or set ROTATION_BEST_VIA=subagent'
+  '^1 .*\(bad_request\): the role.s settings key .* bypass permission mode, or launch with --family codex'
+eq '…and no longer offers ROTATION_BEST_VIA=subagent' "$(grep -c ROTATION_BEST_VIA <<<"$out")" 0
 eq '…ends the dispatch, starts no helper and tries no other family' \
   "$(py 'last("agent.end")["agent"]["status"], last("agent.end")["agent"]["reason"]') $(lines "$STANDIN/starts.jsonl") $(lines "$STANDIN/launched")" \
   "('abandoned', 'bad_request') $(( ${before% *} + 1 )) ${before#* }"
@@ -166,9 +167,12 @@ out=$(launch worker --task-file "$TASK" 2>&1); rc=$?
 has 'a role that is not best tier is refused' "$rc $out" '^2 .*dispatch it as a subagent'
 out=$(launch reviewer-plan --step s3 --task-file "$TASK" 2>&1); rc=$?
 has '--step without --try is refused' "$rc $out" '^2 .*go together'
-printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
+worker_backend subagent
 out=$(launch designer --task-file "$TASK" 2>&1); rc=$?
-has 'without ROTATION_BEST_VIA=helper launch stops' "$rc $out" '^2 .*ROTATION_BEST_VIA=helper'
+has 'where the worker implementation is subagent, launch stops and says to dispatch a subagent' "$rc $out" \
+  '^2 .*worker implementation is subagent.*dispatch this role as a subagent'
+eq '…and names no ROTATION_BEST_VIA' "$(grep -c ROTATION_BEST_VIA <<<"$out")" 0
+worker_backend helper "$TMP/path/marspot-peer"
 
 # ── refusals ────────────────────────────────────────────────────────────
 fresh claude
@@ -201,10 +205,13 @@ for ty in designer reviewer-plan debug; do
   has "the hook refuses an Agent call of $ty and names launch" "$(hook "$ty")" "\"deny\".*hardev agent launch $ty"
 done
 eq 'a main-tier role is dispatched as before' "$(hook worker)" ''
-printf 'ROTATION_DISPATCH_MODE=observe\nROTATION_BEST_VIA=helper\n' > "$CONF"
-eq 'observe mode records the hold and refuses nothing' "$(hook designer)$(py 'last("agent.dispatch")["dispatch"]["held"][0]["hold"]')" best-via
+printf 'ROTATION_DISPATCH_MODE=observe\n' > "$CONF"
+has 'observe mode refuses it too, and records the hold' "$(hook designer)$(py 'last("agent.dispatch")["dispatch"]["held"][0]["hold"]')" \
+  '"deny".*hardev agent launch designer.*best-via$'
 printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
-eq 'the default, subagent: the Agent call passes' "$(hook debug)" ''
+worker_backend subagent
+eq 'where the worker implementation is subagent the Agent call passes' "$(hook debug)" ''
+worker_backend helper "$TMP/path/marspot-peer"
 
 # ── no account ──────────────────────────────────────────────────────────
 fresh claude
@@ -375,6 +382,98 @@ has 'a start that hangs: exit 6 with the wait command, not abandoned' "$rc $(py 
 finish 1702
 collected
 eq 'the helper it did start is collected' "$rc $(py 'last("agent.end")["agent"]["id"]')" '0 marspot-1702'
+
+# ── the machine's worker implementation ─────────────────────────────────
+# PATH without any marspot-peer: worker-backend's path is the only way to the stand-in
+nopeer=""
+IFS=: read -r -a dirs <<<"$PATH"
+for d in "${dirs[@]}"; do [ -x "$d/marspot-peer" ] || nopeer="$nopeer${nopeer:+:}$d"; done
+fresh claude
+started designer --task-file "$TASK"
+has 'helper, no key in the conf: launch designer starts it' "$rc $out" '^0 LAUNCHED .* family=claude '
+printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_BEST_VIA=subagent\n' > "$CONF"
+started designer --task-file "$TASK"
+has 'helper, the conf still says ROTATION_BEST_VIA=subagent: it starts all the same' "$rc $out" '^0 LAUNCHED '
+printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
+PATH="$nopeer" started designer --task-file "$TASK"
+has 'worker-backend names the stand-in, none on PATH: launch starts it' "$rc $out" '^0 LAUNCHED '
+printf '#!/bin/sh\necho helper\n' > "$HOME/.config/rotation/worker-backend"
+started designer --task-file "$TASK"
+has 'worker-backend says helper with no path, marspot-peer on PATH: launch starts it' "$rc $out" '^0 LAUNCHED '
+worker_backend helper "$TMP/path/marspot-peer"
+
+# a subagent of a best-tier type registered by hand: refused where the implementation is helper
+fresh claude
+register() { run env ROTATION_AGENT_ID="$1" ROTATION_AGENT_TYPE="$2" bash "$BIN/agent_log.sh" start "$1-name" "$3" claude-fable-5-2 2>&1; }
+out=$(register d9 designer manager); rc=$?
+has 'helper: agent_log.sh start of a designer subagent is refused and names launch' "$rc $(flat "$out")" \
+  '^3 .*started as a subagent.*Stop it.*hardev agent launch designer'
+eq '…and records no agent.start' "$(py '[e["agent"]["name"] for e in of("agent.start")]')" '[]'
+out=$(register r9 reviewer-plan reviewer); rc=$?
+eq 'helper: a reviewer-plan subagent is refused too' "$rc" 3
+out=$(register w9 worker worker); rc=$?
+eq 'helper: a worker registers as before' "$rc $(py 'last("agent.start")["agent"]["name"]')" '0 w9-name'
+started designer --task-file "$TASK"
+eq 'launch designer registers it itself, via=helper' "$rc $(py 'last("agent.start")["agent"]["via"], last("agent.start")["agent"]["role"]')" \
+  "0 ('helper', 'manager')"
+worker_backend subagent
+out=$(register d8 designer manager); rc=$?
+eq 'subagent: the designer subagent registers as before' "$rc $(py 'last("agent.start")["agent"]["name"]')" '0 d8-name'
+worker_backend helper "$TMP/path/marspot-peer"
+
+# a claude helper in a directory with a dot: marspot would not see it stop
+fresh claude
+mkdir -p "$REPO/.tmp/worktrees/x"
+before=$(wc -l < "$EV")
+out=$(launch debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" 2>&1); rc=$?
+has 'claude, --worktree under .tmp/worktrees: refused with the reason' "$rc $(flat "$out")" \
+  "^2 agent launch: a claude helper cannot run in $REPO/.tmp/worktrees/x: the path has a dot in it.*--family codex"
+eq '…nothing recorded, nothing started' "$(wc -l < "$EV") $(grep -c . "$STANDIN/starts.jsonl" 2>/dev/null || echo 0)" "$before 0"
+started debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" --family codex
+has 'the same worktree with --family codex: started' "$rc $out" '^0 LAUNCHED .* family=codex '
+fresh codex
+echo '["codex"]' > "$STANDIN/no_account"
+out=$(launch debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" 2>&1); rc=$?
+has 'codex has no account, claude is tried in the dotted worktree: refused, exit 4' "$rc $(flat "$out")" \
+  '^4 .*gpt-6.3-astra.*a claude helper cannot run in .*the path has a dot in it'
+eq '…only the codex dispatch, ended; no claude start' \
+  "$(py '[(e["dispatch"]["family"]) for e in of("agent.dispatch")], len(of("agent.end"))') $(grep -c '"claude"' "$STANDIN/starts.jsonl")" \
+  "(['codex'], 1) 0"
+DOTTED="$TMP/a.b/repo"
+mkdir -p "$DOTTED/.claude/rotation"
+git -C "$DOTTED" init -q -b develop
+fresh claude
+REAL_REPO=$REPO
+REPO=$DOTTED
+run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
+out=$(launch designer --task-file "$TASK" 2>&1); rc=$?
+REPO=$REAL_REPO
+has 'claude, a project under a dotted directory, no --worktree: refused' "$rc $(flat "$out")" \
+  "^2 agent launch: a claude helper cannot run in $TMP/a.b/repo: the path has a dot"
+rm -rf "${REPO:?}/.tmp"
+
+# a designer between two rounds: the trigger has published the next round, no executor is registered yet
+fresh claude
+python3 - "$EV" "$STATE/rotations.jsonl" <<'PY'
+import json, sys
+open(sys.argv[1], "a").write(json.dumps({"id": "e1", "ts": 2, "at": "x", "kind": "rotation.end", "rotationId": "r-1", "next": "r-2"}) + "\n")
+open(sys.argv[2], "a").write(json.dumps({"rotationId": "r-2", "at": "x", "ts": 2}) + "\n")
+PY
+started designer --task-file "$TASK"
+eq 'between two rounds the manager launches a designer, in the next round' "$rc $(py 'last("agent.dispatch")["rotationId"]')" '0 r-2'
+# …and before the project's first round
+n=$((n + 1))
+STATE="$TMP/state-$n"
+EV="$STATE/events.jsonl"
+mkdir -p "$STATE"
+run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
+started designer --task-file "$TASK"
+eq 'before the first round the manager launches a designer, in no round' "$rc $(py 'last("agent.dispatch")["rotationId"]')" '0 None'
+finish 1702
+collected
+has '…and wait collects it' "$rc $out" "^0 COLLECTED dispatch=$ID type=designer status=ok"
+out=$(launch debug --task-file "$TASK" 2>&1); rc=$?
+has 'before the first round other types still need a round' "$rc $out" '^3 .*no round is in progress'
 
 echo
 echo "best_helper_self_test: $pass passed, $fail failed"
