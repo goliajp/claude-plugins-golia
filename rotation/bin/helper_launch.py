@@ -24,6 +24,9 @@ from tables_lib import FAMILIES, TableError, Tables
 # minutes; marspot closes a helper whose budget has run out, and `wait` extends it
 BUDGET = {"reviewer-plan": 60}
 DEFAULT_BUDGET = 180
+# a claude_md=omit role keeps every settings source, so the user's hooks and permissions.deny still load; this file
+# only leaves out the instruction files and auto memory
+OMIT_SETTINGS = os.path.join(KDIR, "bin", "claude-md-omit.json")
 
 
 def die(message, code=2, verb="launch"):
@@ -114,7 +117,7 @@ def start(a, role, row, ident, title, text):
              "--budget", str(BUDGET.get(a.type, DEFAULT_BUDGET)), "--name", ident, "--title", title,
              "--cwd", os.path.realpath(a.worktree or os.environ["ROTATION_PROJECT_DIR"])]
     if row["family"] == "claude" and role["claude_md"] == "omit":
-        words += ["--setting-sources", "", "--strict-mcp-config"]
+        words += ["--settings", OMIT_SETTINGS, "--strict-mcp-config"]
     started = marspot(*words, "--json", "-", text=text)
     if started.get("state") in work_lib.WAITING and not started.get("id"):
         return None

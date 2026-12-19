@@ -116,7 +116,12 @@ done
 fresh claude
 started reviewer-plan --step s3 --try 2 --task-file "$TASK" --bundle b1
 argv=$(standin argv)
-has 'a claude reviewer-plan starts without the project settings' "$argv" '"--setting-sources", "", "--strict-mcp-config"'
+flags="$KDIR/bin/claude-md-omit.json"
+has 'a claude reviewer-plan leaves the instructions out through a settings file' "$argv" "\"--settings\", \"$flags\", \"--strict-mcp-config\""
+eq '…and keeps every settings source, so user hooks and permissions.deny still load' "$(grep -c setting-sources <<<"$argv")" 0
+eq 'the settings file only leaves out instructions and auto memory' \
+  "$(python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); print(sorted(s), s["autoMemoryEnabled"])' "$flags")" \
+  "['autoMemoryEnabled', 'claudeMdExcludes'] False"
 has 'model, effort, budget and title are explicit' "$argv" \
   '"--model", "claude-fable-5-2", "--effort", "medium", "--budget", "60", .*"--title", "plan-review: s3#2"'
 text=$(standin text)

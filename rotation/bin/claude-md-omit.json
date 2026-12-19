@@ -1,0 +1,4 @@
+{
+  "claudeMdExcludes": ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/.claude/rules/**", "**/.claude-shared/**", "**/.claude-profile-*/**"],
+  "autoMemoryEnabled": false
+}
