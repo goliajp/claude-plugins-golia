@@ -36,7 +36,11 @@
 # With ROTATION_PLAN_REVIEW=observe|enforce a `start … rotation` looks for the review of the round's plan
 # (plan_review.py): observe warns without one, enforce refuses.
 #
-# exit: 0 recorded · 3 an executor refused (its round, or the review of its plan) · 2 usage (including an executor's start without ROTATION_AGENT_ID, or any start whose id is its name)
+# A best-tier type (designer, reviewer-plan, debug) is refused while this machine's worker implementation is helper:
+# hardev agent launch records those itself, so one registered here was started as a subagent.
+#
+# exit: 0 recorded · 3 refused: an executor (its round, or the review of its plan), or a best-tier type started as a
+# subagent where the worker implementation is helper · 2 usage (including an executor's start without ROTATION_AGENT_ID, or any start whose id is its name)
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -88,7 +92,7 @@ if [ "$PHASE" = start ]; then
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from tables_lib import ROLE_COLUMNS, TableError, Tables, read
+from tables_lib import ROLE_COLUMNS, TableError, Tables, read, worker_backend
 
 kdir, (kind, family) = sys.argv[1] + "/..", sys.argv[2:]
 role, model, problem = "", "", ""
@@ -99,13 +103,20 @@ try:
         sys.exit(2)
     role = roles[kind]
     tables = Tables(kdir)
+    if worker_backend() == "helper" and tables.runs_as_helper(kind):
+        # hardev agent launch records its own agent.start; one that comes here was started some other way
+        print(f"agent_log.sh: {kind} runs as a helper on this machine (its worker implementation is helper), and this "
+              f"{kind} was started as a subagent: it is not registered. Stop it, and start the role with "
+              f"`hardev agent launch {kind} --task-file <file>` (add --step <step> --try <n> for a step)",
+              file=sys.stderr)
+        sys.exit(3)
     row = tables.row(tables.roles[kind]["tier"], family)
     model = row["model"] if row else ""
 except TableError as e:
     problem = " ".join(str(e).split())
 print(role, model, problem, sep="\t")
 PY
-) || exit 2
+) || { rc=$?; [ "$rc" -eq 3 ] && exit 3; exit 2; }
     table_problem=${role_row##*$'\t'}
     role_row=${role_row%$'\t'*}
     ROLE=${role_row%%$'\t'*}

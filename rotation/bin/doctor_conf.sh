@@ -43,10 +43,11 @@ if [ "$conf_parsed" -eq 1 ]; then
       [ "${ROTATION_PLAN_MODE:-}" = bundles ] || { fail conf.ROTATION_BUNDLE_MODE "requires ROTATION_PLAN_MODE=bundles"; keys_bad=1; } ;;
     *) fail conf.ROTATION_BUNDLE_MODE "must be observe or enforce when set"; keys_bad=1 ;;
   esac
-  case "${ROTATION_BEST_VIA:-subagent}" in subagent|helper) ;; *) fail conf.ROTATION_BEST_VIA "must be subagent or helper, got '$ROTATION_BEST_VIA'"; keys_bad=1 ;; esac
+  grep -qE '^[[:space:]]*ROTATION_BEST_VIA[[:space:]]*=' "$ROTATION_CONF_FILE" 2>/dev/null \
+    && warn conf.ROTATION_BEST_VIA "is no longer read: this machine's ~/.config/rotation/worker-backend decides whether designer, reviewer-plan and debug run as helpers; delete the line"
   case "${ROTATION_PLAN_REVIEW:-off}" in
     off) ;;
-    observe|enforce) [ "${ROTATION_BEST_VIA:-}" = helper ] || { fail conf.ROTATION_PLAN_REVIEW "requires ROTATION_BEST_VIA=helper: a plan is reviewed before its round only by a helper"; keys_bad=1; } ;;
+    observe|enforce) [ "${ROTATION_WORKER_BACKEND:-helper}" = helper ] || { fail conf.ROTATION_PLAN_REVIEW "requires this machine's worker implementation to be helper (~/.config/rotation/worker-backend says ${ROTATION_WORKER_BACKEND}): a plan is reviewed before its round only by a helper"; keys_bad=1; } ;;
     *) fail conf.ROTATION_PLAN_REVIEW "must be off, observe or enforce, got '$ROTATION_PLAN_REVIEW'"; keys_bad=1 ;;
   esac
   case "${ROTATION_TRIG8_GATE_COVERAGE:-off}" in on|off) ;; *) fail conf.ROTATION_TRIG8_GATE_COVERAGE "must be on or off, got '$ROTATION_TRIG8_GATE_COVERAGE'"; keys_bad=1 ;; esac
