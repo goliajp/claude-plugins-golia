@@ -60,7 +60,8 @@ mode() { printf 'ROTATION_DISPATCH_MODE=%s\nROTATION_MAX_COMMITTERS=0\n' "$1" > 
 
 # pre <tool_use_id> <prompt> <subagent_type or -> [model] [effort] [caller agent id]
 # env: DESC the description, SID the session id (default s1), TP the payload's transcript_path
-pre() {
+pre() { payload "$@" | henv bash "$KBIN/dispatch_hook.sh"; }
+payload() {
   python3 -c '
 import json, os, sys
 tid, prompt, st, model, effort, caller = (sys.argv[1:] + [""] * 6)[:6]
@@ -72,7 +73,7 @@ p = {"session_id": os.environ.get("SID", "s1"), "hook_event_name": "PreToolUse",
 if tid != "-": p["tool_use_id"] = tid
 if os.environ.get("TP"): p["transcript_path"] = os.environ["TP"]
 if caller: p.update(agent_id=caller, agent_type="rotation:executor", effort="medium")
-print(json.dumps(p))' "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "$REPO" | henv bash "$KBIN/dispatch_hook.sh"
+print(json.dumps(p))' "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "$REPO"
 }
 # transcript <agent id> <tool_use_id or -> <prompt> <model or -> <effort or -> : a subagent transcript and its .meta.json
 transcript() {
@@ -371,7 +372,10 @@ expect_eq "…nor ROTATION_WORKER_BACKEND=subagent" "$(ROTATION_WORKER_BACKEND=s
 # hardev inside hardev: lib.sh loaded twice in one process, then the dispatch hook from it
 nested=$(henv bash -c '. "$1/lib.sh"; . "$1/lib.sh"; printf "%s" "$ROTATION_WORKER_BACKEND"' _ "$KBIN")
 expect_eq "the configuration loaded twice: the implementation is still helper" "$nested" helper
-expect_eq "…and an Agent call of designer from that process is refused" "$(ROTATION_WORKER_BACKEND="$nested" one nested)" deny
+# the hook sourced in that same process, which was handed ROTATION_WORKER_BACKEND=subagent from outside
+out=$(DESC="s1#1 x" payload wb-nested "p" rotation:designer | ROTATION_WORKER_BACKEND=subagent henv bash -c \
+  '. "$1/lib.sh"; . "$1/lib.sh"; . "$1/dispatch_hook.sh"' "$KBIN/dispatch_hook.sh" "$KBIN")
+expect_eq "…and an Agent call of designer from that process is refused" "$(decision "$out")" deny
 worker_backend subagent
 : > "$CONF"
 

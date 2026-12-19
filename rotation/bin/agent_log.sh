@@ -116,7 +116,7 @@ except TableError as e:
     problem = " ".join(str(e).split())
 print(role, model, problem, sep="\t")
 PY
-) || exit
+) || { rc=$?; [ "$rc" -eq 3 ] && exit 3; exit 2; }
     table_problem=${role_row##*$'\t'}
     role_row=${role_row%$'\t'*}
     ROLE=${role_row%%$'\t'*}

@@ -400,6 +400,12 @@ has 'worker-backend names the stand-in, none on PATH: launch starts it' "$rc $ou
 printf '#!/bin/sh\necho helper\n' > "$HOME/.config/rotation/worker-backend"
 started designer --task-file "$TASK"
 has 'worker-backend says helper with no path, marspot-peer on PATH: launch starts it' "$rc $out" '^0 LAUNCHED '
+printf '#!/bin/sh\nprintf "helper\\tHOME unset, x\\n"\n' > "$HOME/.config/rotation/worker-backend"
+started designer --task-file "$TASK"
+has 'worker-backend gives a reason, not a path, in its second column: marspot-peer on PATH starts it' "$rc $out" '^0 LAUNCHED '
+worker_backend helper "$TMP/path/marspot-peer"
+out=$(run env ROTATION_MARSPOT_PEER=/nonexistent "$BIN/hardev" agent launch designer --task-file "$TASK" 2>&1); rc=$?
+has 'a ROTATION_MARSPOT_PEER brought in from outside is not used' "$rc $out" '^0 LAUNCHED '
 worker_backend helper "$TMP/path/marspot-peer"
 
 # a subagent of a best-tier type registered by hand: refused where the implementation is helper
@@ -411,6 +417,11 @@ has 'helper: agent_log.sh start of a designer subagent is refused and names laun
 eq '…and records no agent.start' "$(py '[e["agent"]["name"] for e in of("agent.start")]')" '[]'
 out=$(register r9 reviewer-plan reviewer); rc=$?
 eq 'helper: a reviewer-plan subagent is refused too' "$rc" 3
+# tables_lib imports shutil: one that raises makes the embedded python fail with neither a refusal nor a TableError
+mkdir -p "$TMP/badpy"
+echo 'raise RuntimeError("broken")' > "$TMP/badpy/shutil.py"
+out=$(run env PYTHONPATH="$TMP/badpy" ROTATION_AGENT_ID=x9 ROTATION_AGENT_TYPE=designer bash "$BIN/agent_log.sh" start x9-name manager claude-fable-5-2 2>&1); rc=$?
+eq 'agent_log.sh start: the embedded python failing otherwise is exit 2, not its own 1' "$rc $(py '[e["agent"]["name"] for e in of("agent.start")]')" '2 []'
 out=$(register w9 worker worker); rc=$?
 eq 'helper: a worker registers as before' "$rc $(py 'last("agent.start")["agent"]["name"]')" '0 w9-name'
 started designer --task-file "$TASK"
@@ -431,6 +442,10 @@ has 'claude, --worktree under .tmp/worktrees: refused with the reason' "$rc $(fl
 eq '…nothing recorded, nothing started' "$(wc -l < "$EV") $(grep -c . "$STANDIN/starts.jsonl" 2>/dev/null || echo 0)" "$before 0"
 started debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" --family codex
 has 'the same worktree with --family codex: started' "$rc $out" '^0 LAUNCHED .* family=codex '
+first=$ID
+out=$(launch debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" 2>&1); rc=$?
+has 'the same launch again without --family: EXISTS for the codex one, not the dot refusal' "$rc $(flat "$out")" \
+  "^0 EXISTS dispatch=$first .*wait: .*agent wait $first"
 fresh codex
 echo '["codex"]' > "$STANDIN/no_account"
 out=$(launch debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" 2>&1); rc=$?
@@ -474,6 +489,14 @@ collected
 has '…and wait collects it' "$rc $out" "^0 COLLECTED dispatch=$ID type=designer status=ok"
 out=$(launch debug --task-file "$TASK" 2>&1); rc=$?
 has 'before the first round other types still need a round' "$rc $out" '^3 .*no round is in progress'
+before=$(py 'len(of("agent.dispatch"))')
+out=$(run env CLAUDE_CODE_AGENT_ID=a1 "$BIN/hardev" agent launch designer --task-file "$TASK" 2>&1); rc=$?
+has 'before the first round a subagent of the manager session launches no designer' "$rc $(flat "$out")" \
+  "^3 .*only the lane's registered manager session launches a designer"
+out=$(run env CLAUDE_CODE_SESSION_ID=s2 "$BIN/hardev" agent launch designer --task-file "$TASK" 2>&1); rc=$?
+has 'before the first round another session launches no designer' "$rc $(flat "$out")" \
+  "^3 .*only the lane's registered manager session launches a designer"
+eq '…and neither records a dispatch' "$(py 'len(of("agent.dispatch"))')" "$before"
 
 echo
 echo "best_helper_self_test: $pass passed, $fail failed"

@@ -194,14 +194,20 @@ def enroll(a, role, row, ident, round_id, title, started):
     die(f"{started['name']} could not be registered (the round may have closed): stopped it", 1)
 
 
-def claim(a, log, state_dir, work, sha):
-    """with the lock held: whether this work may start now; prints EXISTS and exits 0 when it runs already"""
+def judged(a, log, work, sha):
+    """the work_lib verdict on this launch; prints EXISTS and exits 0 when the work runs already"""
     events = read_events(log)
     verdict, found = work_lib.judge(plan_review.not_cancelled(events, a.since) if a.plan else events, work, a.rev, a.attempt, sha)
     if verdict == "exists":
         print(f"EXISTS dispatch={found['id']} work={work} rev={a.rev}")
         print(f"wait: {shlex.join(hardev('agent', 'wait', found['id']))}")
         sys.exit(0)
+    return verdict, found
+
+
+def claim(a, log, state_dir, work, sha):
+    """with the lock held: whether this work may start now; prints EXISTS and exits 0 when it runs already"""
+    verdict, found = judged(a, log, work, sha)
     if verdict == "conflict":
         die(f"CONFLICT: {found['id']} is rev {a.rev} of {work} with another task file: give it --rev {a.rev + 1}")
     if verdict == "refuse":
@@ -298,6 +304,10 @@ def main(argv):
         refusals = []
         for fam in (family, *(f for f in FAMILIES if f != family)):
             if fam == "claude" and (dotted := dotted_cwd(a)):
+                # the same launch run again for work started with --family codex finds it, as it would elsewhere
+                work, compared = work_lib.work_of(a, round_id, None)
+                if compared:
+                    judged(a, log, work, a.plan["sha256"] if a.plan else work_lib.sha_of(a.task_file))
                 if refusals:
                     die(" | ".join(refusals) + f"; and {dotted}. Nothing is running", 4)
                 die(dotted)
