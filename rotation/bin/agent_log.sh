@@ -84,6 +84,8 @@ agent_type=""
 agent_bundle=""
 agent_family=""
 off_tier=""
+inferred_tier=0
+type_hint=0
 if [ "$PHASE" = start ]; then
   agent_type=${ROTATION_AGENT_TYPE:-}
   agent_bundle=${ROTATION_AGENT_BUNDLE:-}
@@ -134,6 +136,44 @@ PY
     if [ "$MODEL" != "$expected" ]; then
       case "$expected" in "claude-$MODEL-"*) ;; *) off_tier=${expected:-unavailable} ;; esac
     fi
+  elif [ "$ROLE" != manager ]; then
+    type_hint=1
+    # a model of no known family (a placeholder, a path) has no row in any tier to compare with
+    case "$ROLE/$agent_family" in
+      rotation/?*|worker/?*|reviewer/?*|research/?*)
+        # the models in force for the family in the tiers of every type of the kernel role
+        allowed=$(python3 -B - "$SCRIPT_DIR" "$ROLE" "$agent_family" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from tables_lib import TableError, Tables
+
+kdir, (role, family) = sys.argv[1] + "/..", sys.argv[2:]
+try:
+    tables = Tables(kdir)
+    tiers = dict.fromkeys(r["tier"] for r in tables.roles.values() if r["kernel_role"] == role)
+    rows = (tables.row(tier, family) for tier in tiers)
+    print("|".join(dict.fromkeys(r["model"] for r in rows if r)), "", sep="\t")
+except TableError as e:
+    print("", " ".join(str(e).split()), sep="\t")
+except Exception as e:
+    print("", f"{type(e).__name__}: {' '.join(str(e).split())}", sep="\t")
+PY
+) || allowed=$'\t'"the tier lookup failed (exit $?)"
+        table_problem=${allowed#*$'\t'}
+        allowed=${allowed%%$'\t'*}
+        if [ -n "$table_problem" ]; then
+          echo "agent_log.sh: warning: $NAME registered without its tier: $table_problem" >&2
+          autorun_hook_error agent_log "$NAME: $table_problem"
+        else
+          in_tier=0
+          for expected in ${allowed//|/ }; do
+            case "$expected" in "$MODEL"|"claude-$MODEL-"*) in_tier=1 ;; esac
+          done
+          [ "$in_tier" -eq 1 ] || { off_tier=${allowed:-unavailable}; inferred_tier=1; }
+        fi
+        ;;
+    esac
   fi
 fi
 case "$ROLE" in
@@ -247,16 +287,23 @@ if [ "$ROLE" = rotation ] && [ "$PHASE" = start ]; then
 else
   autorun_record_event "agent.$PHASE" "agent=raw:$agent_json" || exit "$?"
 fi
+if [ "$type_hint" -eq 1 ]; then
+  echo "agent_log.sh: hint: register $NAME with ROTATION_AGENT_TYPE=<its type in roles.tsv>; without it the model is only checked against every tier the kernel role $ROLE allows" >&2
+fi
 if [ -n "$off_tier" ]; then
-  deviation=$(python3 - "${ROTATION_AGENT_ID:-}" "$agent_type" "$MODEL" "$off_tier" <<'PYTHON'
+  deviation=$(python3 - "${ROTATION_AGENT_ID:-}" "$agent_type" "$MODEL" "$off_tier" "$inferred_tier" <<'PYTHON'
 import json
 import sys
 import uuid
 
-agent_id, agent_type, actual, expected = sys.argv[1:]
-print(json.dumps(dict(dispatch="registration:" + uuid.uuid4().hex, source="registration",
-                      agentId=agent_id or None, type=agent_type, subagentType=agent_type,
-                      diff=["model"], expected={"model": expected}, actual={"model": actual})))
+agent_id, agent_type, actual, expected, inferred = sys.argv[1:]
+check = dict(dispatch="registration:" + uuid.uuid4().hex, source="registration",
+             agentId=agent_id or None, type=agent_type, subagentType=agent_type,
+             diff=["model"], expected={"model": expected}, actual={"model": actual})
+if inferred == "1":
+    # no type: expected.model is every model the kernel role allows, joined by |
+    check.update(type=None, subagentType=None, inferred=True)
+print(json.dumps(check))
 PYTHON
   )
   autorun_record_event agent.deviation "check=raw:$deviation" || exit "$?"
