@@ -394,6 +394,13 @@ expect_has "…with a warning" "$out" "warning: ROTATION_DISPATCH_STEP=require: 
 out=$(ROTATION_AGENT_STEP='s3#2' ROTATION_AGENT_ID=a-cw2 cenv bash "$KBIN/agent_log.sh" start cw2 worker gpt-6.3-astra t 2>&1); rc=$?
 expect_eq "…with s3#2: agent.step and agent.attempt, no warning" \
   "$rc $(field "$EV" agent.start 'e["agent"]["name"], e["agent"]["step"], e["agent"]["attempt"]') $(printf '%s' "$out" | grep -c warning)" "0 ('cw2', 's3', 2) 0"
+# a designer's kernel role is manager; only a manager segment registered without a type is exempt
+out=$(ROTATION_AGENT_TYPE=designer ROTATION_AGENT_ID=a-cd1 cenv bash "$KBIN/agent_log.sh" start cd1 manager gpt-6.3-astra t 2>&1); rc=$?
+expect_eq "require: a Codex designer registered without ROTATION_AGENT_STEP is recorded" "$rc $(field "$EV" agent.start 'e["agent"]["name"]')" "0 cd1"
+expect_has "…with a warning" "$out" "warning: ROTATION_DISPATCH_STEP=require: cd1 registered without ROTATION_AGENT_STEP"
+out=$(cenv bash "$KBIN/agent_log.sh" start seg1 manager gpt-6.3-astra m 2>&1); rc=$?
+expect_eq "require: a Codex manager segment without a type or ROTATION_AGENT_STEP is recorded without the step warning" \
+  "$rc $(field "$EV" agent.start 'e["agent"]["name"]') $(printf '%s' "$out" | grep -c ROTATION_DISPATCH_STEP)" "0 seg1 0"
 
 # warn, or nothing set: the step rule is off, the role-file note is not
 for v in warn -; do

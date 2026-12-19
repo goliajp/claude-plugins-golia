@@ -30,8 +30,8 @@
 #     ROTATION_AGENT_TYPE      the role type from roles.tsv; derives the kernel role on start
 #     ROTATION_AGENT_STEP      <step>#<try>, the step and try the agent works on (agent.step, agent.attempt);
 #                              with ROTATION_DISPATCH_STEP=require a Codex session's start of anything but a reviewer
-#                              or a manager segment without it is recorded with a warning (round#<n> for work
-#                              outside any step)
+#                              or a manager segment registered without ROTATION_AGENT_TYPE without it is recorded
+#                              with a warning (round#<n> for work outside any step)
 #     ROTATION_AGENT_BUNDLE    the bundle this agent works on
 #     ROTATION_AGENT_WORKTREE  the worker's worktree path
 #     ROTATION_AGENT_SCRATCH   its scratch directory on the runner
@@ -137,7 +137,7 @@ if [ "$PHASE" = start ]; then
     agent_attempt=$((10#${BASH_REMATCH[2]}))
   elif [ -n "${ROTATION_AGENT_STEP:-}" ]; then
     echo "agent_log.sh: warning: ROTATION_AGENT_STEP '$ROTATION_AGENT_STEP' is not <step>#<try>; $NAME registered without a step" >&2
-  elif [ "${ROTATION_DISPATCH_STEP:-}" = require ] && [ "$ROLE" != reviewer ] && [ "$ROLE" != manager ]; then
+  elif [ "${ROTATION_DISPATCH_STEP:-}" = require ] && [ "$ROLE" != reviewer ] && { [ "$ROLE" != manager ] || [ -n "$agent_type" ]; }; then
     case "$session_id" in
       codex:*) echo "agent_log.sh: warning: ROTATION_DISPATCH_STEP=require: $NAME registered without ROTATION_AGENT_STEP=<step>#<try> (round#<n> for work outside any step)" >&2 ;;
     esac
