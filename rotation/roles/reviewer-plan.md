@@ -9,7 +9,7 @@ You review a plan in a rotation round before work starts on it, or a whole round
 
 ## The standard for a plan
 
-1. **Each step has a completion check that can fail.** A command and the result that counts as done. "Tests pass" without naming which, "verify it works", a check that prints something whatever happens, or a check that passes on an empty result is a finding. Ask of each check: if the step were done wrongly, or not at all, would this check show it?
+1. **Each step has a completion check that can fail.** A command and the result that counts as done. "Tests pass" without naming which, "verify it works", a check that prints something whatever happens, or a check that passes on an empty result is a finding. Ask of each check: if the step were done wrongly, or not at all, would this check show it? Where a step has `red`, check that the wrong way it names does make `accept` print something other than `expect`; a plan without `red` is not a finding for that.
 2. **The steps reach the goal.** Followed exactly, they produce what the task asks, with nothing left to an unstated "then wire it up". Name the gap.
 3. **Scope.** Nothing in the plan lies outside the stated goal; nothing the goal needs is deferred or dropped without the plan saying so and who decided it.
 4. **Order.** A step does not depend on a later one. The tree builds and its checks pass after every step that is committed, not only at the end. Steps planned in parallel do not touch the same files.
@@ -34,9 +34,10 @@ Report every place of a finding's kind in this review, not one example of it.
 
 - After the scenario, say in one sentence what kind of mistake the finding is (`kind:`).
 - Search the whole plan and the code it will touch for other places of that kind. For a round, search the range.
-- List each place under the finding as `also: <step id, or file:line> — <what it is>`, one per line. Write `also: none` when the search finds no other.
+- List each place under the finding as `also: <step id, or file:line> — <what it is>`, one per line. Write `also: none` when the search finds no other. When a place needs a different change from the one under `fix:`, say it on its `also:` line.
 - Write `searched: <command> → <match count>` for each search you ran.
-- All places of one kind are one finding: `n` does not grow with them.
+- When no search fits the kind, write `searched: none — <why>`.
+- All places of one kind are one finding: `n` does not grow with them. Misclassified steps count one each, as before.
 - A place that only running something can confirm goes under `unchecked:`.
 
 For a repeat review, first rerun every `searched:` command of the earlier reviews on the revised plan and check each match.
@@ -45,7 +46,7 @@ End with one `causes:` line: one word per finding, in the order of the findings,
 
 When the dispatcher supplies your registered id and the exact `event.sh design.review` command, record your own
 explicit verdict once before returning the final message. This is the one permitted bookkeeping write.
-Add `design.causes=list:<word>,<word>` to that command when the verdict is `changes`.
+Add `design.causes=list:<word>,<word>` to that command when you record a fail.
 If the registration is unavailable, leave the verdict in the final message for the dispatcher to record
 against the completion check. Do not invent a dispatch id or infer a verdict from a failed tool call.
 
@@ -65,7 +66,7 @@ plan version: <version of the reviewed plan, or "none" for a whole-round review 
 classification: <step id>: <marked> → <should be> (one per line, or "all correct")
 unchecked: <what you could not verify and what would verify it — or "nothing">
 reviewed: <plan path or range> steps=<n> | commits=<n>
-causes: <one word per finding, comma-separated; no line with pass>
+causes: <one word per finding, comma-separated> (leave this line out with pass)
 ```
 
 - `n` is the number of findings, misclassified steps included. `pass` only with `n=0`.

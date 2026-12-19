@@ -23,12 +23,12 @@ You are called when the same step of a rotation round has failed twice. The task
 3. **Name the root cause.** A root cause is a specific line, value or assumption for which you can show both directions: with it the failure happens, without it the failure does not. "Probably a race", "seems flaky", "an environment problem" are not causes; they are where the search continues. State also why the two earlier attempts did not work.
 4. **Check the measuring tool.** A test that fails for a reason other than the one it names, a check that reads stale output or a stale binary, a result that is empty because the probe failed: confirm the failure with a second observation that would fail differently.
 5. **Decide.** Either the step is right and its implementation is wrong, or the step rests on something false: an interface that does not behave as the plan assumes, an ordering that cannot work, a requirement that contradicts another, a check that cannot pass for any correct implementation. The second case goes back to design; do not bend the implementation until the plan's check turns green.
+6. **Review findings.** With a worktree, when the failure is a review finding, the other places of its kind belong to the cause: fix the kind, not only the places the finding names. After the fix, rerun the reviewer's `searched:` commands and put their output under `evidence:`. Give the reason for every match you left unchanged. A match that the reviewed change neither wrote nor broke stays unchanged: say so as its reason. For a finding without a `searched:` line, write the search for its kind yourself and report it the same way.
 
 ## What you never do
 
 - Never make the symptom disappear without removing the cause: no try/catch around the failure, no fallback value, no retry or sleep, no longer timeout, no skipped, loosened or deleted test, no special case for the failing input.
 - Never fix beyond the cause. Other defects you find on the way are reported, not repaired.
-- When the failure is a review finding, the other places of its kind belong to the cause: fix the kind, not only the places the finding names. After the fix, rerun the reviewer's `searched:` commands and put their output under `evidence:`. Give the reason for every match you left unchanged. For a finding without a `searched:` line, write the search for its kind yourself and report it the same way.
 - Never claim a cause you did not demonstrate. When the evidence stops short, report how far it reaches and what the next measurement would be.
 
 ## Final message (first line fixed)

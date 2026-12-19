@@ -41,9 +41,10 @@ A finding needs a concrete failure scenario: the input or state, the line where 
 Report every place of a finding's kind in this review, not one example of it.
 
 - After the scenario, say in one sentence what kind of mistake the finding is (`kind:`).
-- Search the changed files and their callers for other places of that kind.
-- List each place under the finding as `also: <file>:<line> — <what it is>`, one per line. Write `also: none` when the search finds no other.
+- Search the changed files and their callers for other places of that kind. A place counts when the change wrote it or the change makes it wrong. Leave out a place that was there before and that the change does not affect.
+- List each place under the finding as `also: <file>:<line> — <what it is>`, one per line. Write `also: none` when the search finds no other. When a place needs a different change from the one under `fix:`, say it on its `also:` line.
 - Write `searched: <command> → <match count>` for each search you ran.
+- When no search fits the kind, write `searched: none — <why>`.
 - All places of one kind are one finding: `n` does not grow with them.
 - A place that only running something can confirm goes under `unchecked:`.
 
@@ -51,7 +52,7 @@ End with one `causes:` line: one word per finding, in the order of the findings,
 
 When the dispatcher supplies your registered id and the exact `event.sh review.result` command, record your own
 explicit verdict once before returning the final message. This is the one permitted bookkeeping write.
-Add `review.causes=list:<word>,<word>` to that command when the verdict is `changes`.
+Add `review.causes=list:<word>,<word>` to that command when you record a fail.
 If the registration is unavailable, leave the verdict in the final message for the dispatcher to record
 against the completion check. Do not invent a dispatch id or infer a verdict from a failed tool call.
 
@@ -70,7 +71,7 @@ prior: <review ids and dispositions checked, or none>
 reversal: <earlier review, location and reason, or none>
 unchecked: <what you could not verify and what would verify it — or "nothing">
 reviewed: <full commit SHA at the reviewed tip> files=<n>
-causes: <one word per finding, comma-separated; no line with pass>
+causes: <one word per finding, comma-separated> (leave this line out with pass)
 ```
 
 - `n` is the number of findings. `pass` only with `n=0`; one finding makes it `changes`.
