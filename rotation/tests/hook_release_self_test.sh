@@ -22,8 +22,8 @@ KBIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 TMP=$(mktemp -d)
 export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
 mkdir -p "$HOME"
-. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 trap 'chmod -R u+w "${TMP:?}"; rm -rf "${TMP:?}"' EXIT
+. "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 pass=0
 fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }

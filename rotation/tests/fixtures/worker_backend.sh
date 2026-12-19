@@ -6,6 +6,8 @@
 # `helper<TAB><marspot-peer path>` or `subagent<TAB><reason>`); helper without a path names the stand-in in this
 # directory. The kernel reads its tables from that directory once it exists, so the kernel's own tiers.tsv and
 # tasks.tsv are copied in when missing. Calling it again switches the implementation and leaves the tables alone.
+# The tables copied are the source tree's (this directory's ../..), not those of a kernel copy a test runs: a test
+# that edits a copy's tiers.tsv or tasks.tsv calls worker_backend_none first, or the copied tables win over its edit.
 # Refuses (exit 1, nothing written) while $HOME is empty or the login user's real home.
 WORKER_BACKEND_FIXTURES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
