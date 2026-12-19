@@ -37,7 +37,7 @@ class Rework:
 
 def design_review_limit():
     v = os.environ.get("ROTATION_DESIGN_REVIEW_LIMIT") or "0"
-    return int(v) if v.isdigit() else 0
+    return int(v) if v.isascii() and v.isdigit() else 0
 
 
 def effective_order(ledger):

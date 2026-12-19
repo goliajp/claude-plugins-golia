@@ -68,7 +68,7 @@ claude_stop() {
 }
 
 # one reading of the log: an expression over of(kind), design (the step.redesign rows with cause design), ids(kind),
-# status (of s1 in r-1), effective, last(kind)
+# status (of s1 in r-1), effective, last(kind), ledger, pending (the cause-design records calculate() would write now)
 # status is read with the limit the round's conf sets, so a verdict counted only for the limit cannot move it unseen
 q() {
   # shellcheck disable=SC2046
@@ -85,7 +85,9 @@ def last(kind): return (of(kind) or [{}])[-1]
 def ids(kind, **match): return [e["id"] for e in of(kind) if all(e[kind.split(".")[1] if kind != "design.review" else "design"].get(k) == v for k, v in match.items())]
 design = [e["step"] for e in of("step.redesign") if e["step"].get("cause") == "design"]
 ledger = Reviews(events, "r-1")
-status = calculate(ledger, "s1").status
+state = calculate(ledger, "s1")
+status = state.status
+pending = [t for t in state.transitions if t.get("cause") == "design"]
 effective = [e["design"]["dispatch"] for e in ledger.effective if e["kind"] == "design.review"]
 print(eval(sys.argv[2]))
 PY
@@ -327,6 +329,79 @@ check '17 two implementation failures: redesign' "$(q 'status')" redesign
 helper_review 1 'REVIEW pass n=0'
 helper_review 2 'REVIEW changes n=1'
 check '17 rev 1 passes, rev 2 fails: the step stays in redesign' "$(q 'status')" redesign
+
+# ── 18. counted while the step is back in redesign ──────────────────────
+round 4
+must run bash "$BIN/step.sh" add s1 --class general test
+must run bash "$BIN/step.sh" start s1
+code p1 fail; code p2 fail
+check '18 two implementation failures: redesign' "$(q 'status')" redesign
+designs fail p3 p4 p5 p6
+check '18 …four design failures in redesign: one record, status still redesign' "$(q 'len(design), status')" "(1, 'redesign')"
+
+# ── 19. an implementation pass checked after the step left clear still starts the count again ──
+round 4
+must run bash "$BIN/step.sh" add s1 --class general test
+must run bash "$BIN/step.sh" start s1
+designs fail q1 q2
+claude_dispatch tu-q rotation:reviewer 's1#1 code review'
+must event agent.start agent.name=aid-q agent.id=aid-q agent.role=reviewer agent.review.dispatch=tu-q \
+  agent.review.family=claude agent.review.type=reviewer agent.review.step=s1 agent.review.attempt=int:1
+must event review.result review.step=s1 review.try=int:1 review.reviewer=aid-q review.dispatch=tu-q review.verdict=pass \
+  review.points=int:0 review.sha=HEAD
+code q3 fail; code q4 fail
+check '19 a pass not yet checked, two implementation failures: redesign' "$(q 'status')" redesign
+claude_stop tu-q aid-q rotation:reviewer claude-opus-5-5
+designs fail q5 q6
+check '19 …q1 q2, the pass checked in redesign, q5 q6: none' "$(q 'len(design)')" 0
+designs fail q7 q8
+check '19 …two more: one, its reviews q5 to q8' "$(q 'len(design), design[0]["reviews"] == ids("design.review")[-4:]')" '(1, True)'
+
+# ── 20. a superseded verdict whose reviewer is not trusted is not counted ──
+helper_round
+designs fail v1 v2 v3
+H=$((H + 1))
+started reviewer-plan --step s1 --try 1 --rev 1 --task-file "$TASK"
+[ "$rc" -eq 0 ] || SETUP="rev 1 did not start: $(flat "$out")"
+inject fail HelperStop
+H=$((H + 1))
+started reviewer-plan --step s1 --try 1 --rev 2 --task-file "$TASK"
+[ "$rc" -eq 0 ] || SETUP="${SETUP:+$SETUP; }rev 2 did not start: $(flat "$out")"
+check '20 rev 1 answered past hardev agent wait, so its reviewer is never checked; rev 2 dispatched: rev 1 not counted' \
+  "$(q '[o["authority"] for o in ledger.outcomes[last("design.review")["design"]["dispatch"]]], len(ledger.superseded_designs), len(pending)')" \
+  "(['pending'], 0, 0)"
+
+# ── 21. a limit that is a digit only outside ASCII is off, as doctor fails it ──
+round ²
+designs fail t1 t2 t3 t4
+check '21 limit ²: four failures recorded, no step.redesign' "$(q 'len(of("design.review")), len(of("step.redesign"))')" '(4, 0)'
+
+# ── 22. a Claude subagent's verdict takes its place when its check arrives, after a later pass ──
+round 4
+designs fail m1 m2 m3
+claude_dispatch tu-m4 rotation:reviewer-plan 's1#1 plan review'
+must event agent.start agent.name=aid-m4 agent.id=aid-m4 agent.role=reviewer agent.review.dispatch=tu-m4 \
+  agent.review.family=claude agent.review.type=reviewer-plan agent.review.step=s1 agent.review.attempt=int:1
+must event design.review design.step=s1 design.try=int:1 design.reviewer=aid-m4 design.dispatch=tu-m4 design.verdict=fail \
+  design.points=int:1
+designs pass m5
+claude_stop tu-m4 aid-m4 rotation:reviewer-plan claude-fable-5-2
+check '22 three failures, a Claude failure submitted, a pass, then its check: none' "$(q 'len(design), len(pending)')" '(0, 0)'
+designs fail m6 m7 m8
+check '22 …three more: one, its reviews the Claude failure and those three' \
+  "$(q 'len(design), design[0]["reviews"] == ids("design.review", reviewer="aid-m4") + ids("design.review")[-3:]')" '(1, True)'
+
+# ── 23. only a dispatch's first verdict is counted when a higher rev supersedes it ──
+helper_round
+RID=""
+designs fail o1 o2
+helper_review 1 'REVIEW changes n=1'
+inject fail HelperStop
+H=$((H + 1))
+started reviewer-plan --step s1 --try 1 --rev 2 --task-file "$TASK"
+[ "$rc" -eq 0 ] || SETUP="${SETUP:+$SETUP; }rev 2 did not start: $(flat "$out")"
+check '23 two failures, rev 1 fails and a second verdict reaches its dispatch, rev 2 dispatched: rev 1 counted once' \
+  "$(q 'len(ledger.outcomes["'"$RID"'"]), len(ledger.superseded_designs), len(pending)')" '(2, 1, 0)'
 
 echo
 echo "design_limit_self_test: $pass passed, $fail failed"
