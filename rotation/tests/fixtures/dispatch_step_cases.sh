@@ -19,6 +19,13 @@ conf enforce require
 out=$(DESC="run the round" pre ts1 "$(role executor x)" rotation:executor)
 expect_eq "require, enforce: an executor dispatch without a step is refused" "$(decision "$out")" deny
 expect_has "…and the refusal says why" "$out" "ROTATION_DISPATCH_STEP=require: the description must start with <step>#<try>"
+out=$(DESC="s3#0 build" pre ts0 "$(role worker x)" rotation:worker)
+expect_eq "require, enforce: a worker on s3#0 names no try and is refused" \
+  "$(decision "$out") $(field "$EV" agent.dispatch 'e["dispatch"]["step"], e["dispatch"]["attempt"]')" "deny (None, None)"
+conf enforce warn
+out=$(DESC="s3#0 build" pre ts0w "$(role worker x)" rotation:worker)
+expect_eq "warn, enforce: a worker on s3#0 is allowed with its step, as before" \
+  "$(decision "$out") $(field "$EV" agent.dispatch 'e["dispatch"]["step"], e["dispatch"]["attempt"]')" "allow ('s3', 0)"
 conf - require
 out=$(DESC="run the round" pre ts2 "$(role executor x)" rotation:executor)
 expect_eq "require, mode not set: allowed, step null" "$(decision "$out") $(field "$EV" agent.dispatch 'e["dispatch"]["decision"], e["dispatch"]["step"]')" "allow ('allow', None)"

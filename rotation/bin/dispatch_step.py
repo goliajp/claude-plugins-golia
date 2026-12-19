@@ -36,6 +36,9 @@ def described(step, attempt, ty):
     review = ty in TYPES
     if required() and review and step == ROUND:
         return None, None, False
+    if required() and not review and attempt == 0:
+        # try 0 names no try, as for `hardev agent launch` and ROTATION_AGENT_STEP
+        return None, None, ty is not None
     return step, attempt, required() and ty is not None and not review and step is None
 
 
