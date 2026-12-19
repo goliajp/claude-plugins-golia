@@ -7,4 +7,4 @@ trap 'rm -rf "${TMP:?}"' EXIT
 export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
 mkdir -p "$HOME"
 . "$HERE/fixtures/worker_backend.sh"; worker_backend subagent
-exec python3 -B "$HERE/fixtures/manager_identity_cases.py" "$HERE/../bin"
+python3 -B "$HERE/fixtures/manager_identity_cases.py" "$HERE/../bin"
