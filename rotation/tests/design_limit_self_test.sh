@@ -403,6 +403,19 @@ started reviewer-plan --step s1 --try 1 --rev 2 --task-file "$TASK"
 check '23 two failures, rev 1 fails and a second verdict reaches its dispatch, rev 2 dispatched: rev 1 counted once' \
   "$(q 'len(ledger.outcomes["'"$RID"'"]), len(ledger.superseded_designs), len(pending)')" '(2, 1, 0)'
 
+# ── 24. an implementation failure does not start the count again ────────
+round 4
+designs fail l1 l2
+code l3 fail
+designs fail l4 l5
+check '24 two failures, an implementation failure, two failures: one, its reviews the four design verdicts' \
+  "$(q 'len(design), design[0]["reviews"] == ids("design.review")')" '(1, True)'
+
+# ── 25. the limit is the configured number ──────────────────────────────
+round 2
+designs fail s1-a s1-b
+check '25 limit 2, two failures: one record with fails 2' "$(q '[(d["fails"], len(d["reviews"])) for d in design]')" '[(2, 2)]'
+
 echo
 echo "design_limit_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
