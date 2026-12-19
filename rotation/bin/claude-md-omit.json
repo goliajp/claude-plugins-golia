@@ -1,0 +1,5 @@
+{
+  "claudeMdExcludes": ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md", "**/.claude/rules/**", "**/.claude-shared/**", "**/.claude-profile-*/**"],
+  "enabledPlugins": {"rotation@golia": false},
+  "env": {"ROTATION_HELPER": "1"}
+}

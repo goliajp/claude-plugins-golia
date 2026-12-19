@@ -116,7 +116,17 @@ done
 fresh claude
 started reviewer-plan --step s3 --try 2 --task-file "$TASK" --bundle b1
 argv=$(standin argv)
-has 'a claude reviewer-plan starts without the project settings' "$argv" '"--setting-sources", "", "--strict-mcp-config"'
+flags="$KDIR/bin/claude-md-omit.json"
+has 'a claude reviewer-plan leaves the instructions out through a settings file' "$argv" "\"--settings\", \"$flags\", \"--strict-mcp-config\""
+eq '…and keeps every settings source, so user hooks and permissions.deny still load' "$(grep -c setting-sources <<<"$argv")" 0
+settings() { python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$1" "$2"; }
+eq 'the omit file leaves out every instruction file, AGENTS.md among them' "$(settings "$flags" 's["claudeMdExcludes"]')" \
+  "['**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md', '**/.claude/rules/**', '**/.claude-shared/**', '**/.claude-profile-*/**']"
+eq '…keeps auto memory on, so a plan review sees the project memory' "$(settings "$flags" '"autoMemoryEnabled" in s')" False
+eq '…turns the rotation plugin off, whose hooks would rewrite kernel.path and take a pending intent' \
+  "$(settings "$flags" 's["enabledPlugins"]')" "{'rotation@golia': False}"
+eq '…marks the helper for the user hooks and sets nothing else' "$(settings "$flags" 's["env"], sorted(s)')" \
+  "({'ROTATION_HELPER': '1'}, ['claudeMdExcludes', 'enabledPlugins', 'env'])"
 has 'model, effort, budget and title are explicit' "$argv" \
   '"--model", "claude-fable-5-2", "--effort", "medium", "--budget", "60", .*"--title", "plan-review: s3#2"'
 text=$(standin text)
@@ -132,8 +142,26 @@ mkdir -p "$TMP/wt"
 started debug --step s3 --try 2 --task-file "$TASK" --worktree "$TMP/wt"
 argv=$(standin argv)
 has 'debug runs in the worktree it is given' "$argv" "\"--cwd\", \"$TMP/wt\""
-eq 'debug keeps the default settings' "$(grep -c setting-sources <<<"$argv")" 0
+keep="$KDIR/bin/claude-md-keep.json"
+has 'debug keeps its instructions and gets only the plugin and env file' "$argv" "\"--settings\", \"$keep\", \"--json\""
+eq '…with every settings source' "$(grep -c -e setting-sources -e strict-mcp-config <<<"$argv")" 0
+eq 'the keep file turns the rotation plugin off and marks the helper, nothing else' "$(settings "$keep" 's')" \
+  "{'enabledPlugins': {'rotation@golia': False}, 'env': {'ROTATION_HELPER': '1'}}"
 has 'debug is told the name of its commit trailer' "$(standin text)" "your agent name is debug-$ID"
+started designer --task-file "$TASK"
+has 'designer gets the keep file too' "$(standin argv)" "\"--settings\", \"$keep\", \"--json\""
+started designer --task-file "$TASK" --family codex
+eq 'a codex helper gets no settings file' "$(grep -c -e '--settings' <<<"$(standin argv)")" 0
+touch "$STANDIN/refuse_settings"
+lines() { wc -l < "$1" | tr -d ' '; }
+before="$(lines "$STANDIN/starts.jsonl") $(lines "$STANDIN/launched")"
+out=$(launch reviewer-plan --step s3 --task-file "$TASK" --try 1 2>&1); rc=$?
+has 'marspot refusing the settings file stops the launch and names the ways out' "$rc $(flat "$out")" \
+  '^1 .*\(bad_request\): the role.s settings key .* bypass permission mode, launch with --family codex, or set ROTATION_BEST_VIA=subagent'
+eq '…ends the dispatch, starts no helper and tries no other family' \
+  "$(py 'last("agent.end")["agent"]["status"], last("agent.end")["agent"]["reason"]') $(lines "$STANDIN/starts.jsonl") $(lines "$STANDIN/launched")" \
+  "('abandoned', 'bad_request') $(( ${before% *} + 1 )) ${before#* }"
+rm "$STANDIN/refuse_settings"
 out=$(launch worker --task-file "$TASK" 2>&1); rc=$?
 has 'a role that is not best tier is refused' "$rc $out" '^2 .*dispatch it as a subagent'
 out=$(launch reviewer-plan --step s3 --task-file "$TASK" 2>&1); rc=$?

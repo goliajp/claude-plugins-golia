@@ -15,7 +15,7 @@ from dispatch_holds import holds
 import plan_review
 import quota_lib
 import work_lib
-from helper_lib import KDIR, OUTSIDE, STOP, MarspotError, ending, find_start, hardev, marspot, record
+from helper_lib import KDIR, OUTSIDE, STOP, MarspotError, ending, find_start, hardev, marspot, record, refused_settings
 from manager_auth import caller_session, manager_session
 from review_append import current_round, observed_round
 from review_identity import fields
@@ -24,6 +24,9 @@ from tables_lib import FAMILIES, TableError, Tables
 # minutes; marspot closes a helper whose budget has run out, and `wait` extends it
 BUDGET = {"reviewer-plan": 60}
 DEFAULT_BUDGET = 180
+# a claude helper keeps every settings source (user hooks, permissions.deny); the files turn the rotation plugin off (its
+# hooks rewrite kernel.path, take an autorun intent), set ROTATION_HELPER=1, and for omit leave out the instructions
+SETTINGS = {"omit": os.path.join(KDIR, "bin", "claude-md-omit.json"), "keep": os.path.join(KDIR, "bin", "claude-md-keep.json")}
 
 
 def die(message, code=2, verb="launch"):
@@ -113,8 +116,8 @@ def start(a, role, row, ident, title, text):
     words = ["helper", "start", "--agent", row["family"], "--model", row["model"], "--effort", row["effort"],
              "--budget", str(BUDGET.get(a.type, DEFAULT_BUDGET)), "--name", ident, "--title", title,
              "--cwd", os.path.realpath(a.worktree or os.environ["ROTATION_PROJECT_DIR"])]
-    if row["family"] == "claude" and role["claude_md"] == "omit":
-        words += ["--setting-sources", "", "--strict-mcp-config"]
+    if row["family"] == "claude":
+        words += ["--settings", SETTINGS[role["claude_md"]]] + (["--strict-mcp-config"] if role["claude_md"] == "omit" else [])
     started = marspot(*words, "--json", "-", text=text)
     if started.get("state") in work_lib.WAITING and not started.get("id"):
         return None
@@ -233,7 +236,7 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
             if compared:
                 quota_lib.no_account(read_events(log), round_id, work, ident, family, row["model"], role["task"])
             return None, f"{family} {row['model']}: {e}"
-        die(f"marspot did not start {family} {row['model']} ({e.code}): {e}", 1)
+        die(f"marspot did not start {family} {row['model']} ({e.code}): {e}{refused_settings(family, e)}", 1)
     if started is None:
         return (ident, None, row), None
     return (ident, register(a, role, row, ident, round_id, title, started, log, state_dir), row), None
