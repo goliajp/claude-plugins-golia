@@ -395,11 +395,23 @@ expect_eq "15 nothing recorded" "$([ -f "$EV" ] && echo yes || echo no)" no
 
 # ── 18. the machine's worker implementation ─────────────────────────────
 setup backend
+printf '#!/bin/sh\n' > "$R/peer"
+chmod +x "$R/peer"
 worker_backend helper "$R/peer"
 out=$(doctor); rc=$?
 expect_eq "18 helper, no key: exit 0" "$rc" 0
 expect_has "18 helper: best.via names worker-backend's marspot-peer" "$out" "^PASS best.via helper, $R/peer$"
 expect_not "18 no key: no warning about it" "$out" 'ROTATION_BEST_VIA'
+chmod -x "$R/peer"
+out=$(doctor); rc=$?
+expect_eq "18 worker-backend names a marspot-peer that cannot run: exit 1" "$rc" 1
+expect_has "18 …FAIL best.via names it" "$out" "^FAIL best.via .*no executable file: $R/peer$"
+worker_backend helper "$R"
+out=$(doctor); rc=$?
+expect_eq "18 …or a directory: exit 1" "$rc" 1
+expect_has "18 …FAIL best.via names the directory" "$out" "^FAIL best.via .*no executable file: $R$"
+chmod +x "$R/peer"
+worker_backend helper "$R/peer"
 set_key _ ROTATION_BEST_VIA subagent
 out=$(doctor); rc=$?
 expect_eq "18 ROTATION_BEST_VIA=subagent left in the conf, helper here: exit 0" "$rc" 0

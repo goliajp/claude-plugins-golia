@@ -18,7 +18,9 @@ else
 fi
 if [ "${ROTATION_WORKER_BACKEND:-helper}" = helper ]; then
   peer=${ROTATION_MARSPOT_PEER:-$(command -v marspot-peer 2>/dev/null)}
-  if [ -n "$peer" ]; then
+  if [ -n "$peer" ] && ! { [ -f "$peer" ] && [ -x "$peer" ]; }; then
+    fail best.via "this machine's worker implementation is helper, and the marspot-peer worker-backend names is no executable file: $peer"
+  elif [ -n "$peer" ]; then
     pass best.via "helper, $peer"
   else
     fail best.via "this machine's worker implementation is helper, and worker-backend names no marspot-peer and none is on PATH: hardev agent launch cannot start a helper"

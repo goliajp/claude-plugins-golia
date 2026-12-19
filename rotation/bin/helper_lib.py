@@ -38,6 +38,8 @@ def marspot(*args, text=None):
                               timeout=TIMEOUT)
     except FileNotFoundError:
         raise MarspotError("not_installed", "marspot-peer is neither where worker-backend says nor on PATH") from None
+    except PermissionError:
+        raise MarspotError("not_installed", f"{marspot_peer()} is not an executable marspot-peer") from None
     except subprocess.TimeoutExpired:
         raise MarspotError("timeout", f"marspot-peer {' '.join(args[:2])} did not answer within {TIMEOUT} s") from None
     try:

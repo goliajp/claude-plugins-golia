@@ -23,11 +23,16 @@ def main(argv):
     if not WORK.fullmatch(a.work):
         die("the work is a work id ([A-Za-z0-9._-])")
     events = read_events(log)
-    if any(d.get("plan") for d in dispatches(events, a.work)):
+    known = dispatches(events, a.work)
+    round_id = current_round()
+    if any(d.get("plan") for d in known):
         if not plan_review.submitter(events):
             die("only the lane's registered manager session cancels the review of a plan", 3)
+    elif not round_id and known and all(d.get("type") == "designer" and not d["rotationId"] for d in known):
+        # a designer launched before the project's first round: only the manager session launched it
+        if not plan_review.submitter(events):
+            die("before the first round only the lane's registered manager session cancels a designer", 3)
     else:
-        round_id = current_round()
         if not round_id or observed_round(events, round_id) != round_id:
             die("no round is in progress, or it has just closed", 3)
         helper_launch.caller_of(events, "cancel")
