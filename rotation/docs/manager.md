@@ -38,7 +38,8 @@ along with the returned agent ID and the model that actually ran. The registrati
 type.
 
 With `ROTATION_DISPATCH_STEP=require` every dispatch but a review's names its step (`<step>#<try>`, `round#<n>`
-for work outside any step, `--step`/`--try` for `launch`); a review never takes `round`. With
+for work outside any step, `--step`/`--try` for `launch`); the executor you start each round is one, so its
+description starts with `round#<n>` (in enforce mode the hook refuses it otherwise); a review never takes `round`. With
 `ROTATION_DESIGN_REVIEW_LIMIT` set, a step whose design reviews fail that many times in a row gets a `step.redesign`
 with `cause: "design"`: a record only, nothing is held and there is nothing for you to do
 ([steps.md](steps.md#design-reviews-that-keep-failing)).
@@ -153,7 +154,7 @@ because each of these commands checks the manager of the lane it writes to.
 1. `git status --porcelain` empty; `bash .claude/rotation/log.sh --tail 1` → `prev:`
 2. The project's verification block, pasted verbatim into `verified:`
 3. Fill the executor prompt (`prev` / `verified` / `next` = the handoff's next-item section verbatim / `inbox` / `leftover`)
-4. `Agent` with `subagent_type` = `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" executor` (`rotation:executor`, or the project's own type), no `model` or `effort` (the definition sets both; a dispatch hook records the call and, in enforce mode, refuses `general-purpose` and a model or effort other than the type's), **no isolation**. On its id, at once: `ROTATION_AGENT_ID=<id> ROTATION_AGENT_TYPE=executor bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"`, then `hardev manager spawn <id> <name>`
+4. `Agent` with `subagent_type` = `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" executor` (`rotation:executor`, or the project's own type), no `model` or `effort` (the definition sets both; a dispatch hook records the call and, in enforce mode, refuses `general-purpose` and a model or effort other than the type's), **no isolation**, a `description` starting with `round#<n>` (the round's number), the prompt starting with `Read <role_file> first` (the `role_file` that `hardev agent brief executor` prints). On its id, at once: `ROTATION_AGENT_ID=<id> ROTATION_AGENT_TYPE=executor bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"`, then `hardev manager spawn <id> <name>`
 5. `bash .claude/rotation/watchdog.sh` with `run_in_background: true` (long timeout). Then wait; nothing else runs. Never ask the executor to check in or report progress
 
 ## Watchdog first word → action (then re-arm)

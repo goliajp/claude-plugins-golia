@@ -3,7 +3,7 @@
 The round: read `.claude/handoff.md` in full → ship the next items in order → pre-flight every commit, gate every batch → close by the plan → write the handoff → `bash .claude/rotation/trigger.sh self` → report. Full text: `docs/protocol.md`, `docs/gates.md`, `docs/close.md`, `docs/roles.md`, `docs/recovery.md` in the plugin directory (`cat .claude/rotation/kernel.path`).
 
 
-A Claude `Agent` call names a rotation type (the second column of `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" --list`), passes no model or effort, and starts its `description` with `<step>#<attempt>` (`s3#2 …`); work outside any step uses `round#<n>` (`docs/steps.md`, Naming the step of a dispatch). The prompt of a reviewer or any worker starts with `Read <role_file> first`, the path `hardev agent brief <type>` prints; the dispatch hook adds a `NOTE` when a rotation type's prompt does not.
+A Claude `Agent` call names a rotation type (the second column of `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" --list`), passes no model or effort, and starts its `description` with `<step>#<attempt>` (`s3#2 …`); work outside any step, including a `research` or `collector` agent not working on a step, uses `round#<n>` (`docs/steps.md`, Naming the step of a dispatch). The prompt of an agent of any rotation type (a reviewer, a worker, `research`, `collector`) starts with `Read <role_file> first`, the path `hardev agent brief <type>` prints; the dispatch hook adds a `NOTE` when a rotation type's prompt does not.
 
 ## Running in Codex
 

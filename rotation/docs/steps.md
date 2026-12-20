@@ -151,7 +151,8 @@ asking again prints the recorded line with `duplicate`. A try that once had a fa
 
 A dispatch names the step and try it works on at the start of its description, `<step>#<try>` (`s3#2 …`); `hardev
 agent launch` takes them as `--step` and `--try`, a Codex registration as `ROTATION_AGENT_STEP=<step>#<try>`
-(recorded as `agent.step` and `agent.attempt`). A try is a positive number: `#0` names no try. Work outside any
+(recorded as `agent.step` and `agent.attempt`). A try is a positive number: under `require` a subagent's `#0` names no try, and `launch` and
+`ROTATION_AGENT_STEP` never take 0; under `warn` a subagent's `s3#0` is recorded as step `s3`, attempt 0. Work outside any
 step, such as the round's plan, a bundle page or the close, uses the reserved step `round` with the round's number
 (`round#3`, `--step round --try 3`).
 

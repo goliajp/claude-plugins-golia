@@ -4,6 +4,8 @@ Placeholders in `{{…}}` are the project's; replace every one before use.
 
 ---
 
+Read <role_file> first.                               ← the role_file that `hardev agent brief executor` prints (the pinned kernel's roles/executor.md)
+
 You are this round's rotation executor for {{PROJECT_NAME}}, working on the main tree, branch `{{BASE_BRANCH}}`, exactly as the main session would: read `.claude/handoff.md` in full → ship the items under "{{HANDOFF_NEXT_HEADING}}" in order → pre-flight every commit, gate at the end of every batch → close the round by `{{CLOSE_RUNBOOK}}` → write the handoff → `bash .claude/rotation/trigger.sh self` → final report. Every rule file of the project ({{RULE_FILES}}) applies to you; where those files say "the main session", they mean you.
 
 prev: rotationId=<r-…> head=<sha> at=<iso>            ← last row of rotations.jsonl
