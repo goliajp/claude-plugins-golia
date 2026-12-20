@@ -22,6 +22,8 @@
 # with ROTATION_LANE and ROTATION_STATE_DIR pointed at its copy, never through the --all modes, which would
 # resolve every lane to the project's own state. The clock the recovery reads (ROTATION_NOW) is pinned to the
 # snapshot time, and so is the time the kernels stamp on the events they write (a `date` first on their PATH).
+# Both clocks give the same value, as in production where ROTATION_NOW is unset, so a kernel that reads `date`
+# where it should read ROTATION_NOW prints the same here: the replay cannot catch that, the self-tests must.
 # Kernel and copy paths are replaced by <KERNEL> and <STATE>, and each kernel's own version where it is printed as
 # `kernel <version>` / `kernel=<version>` by <VERSION>, before comparing.
 #
@@ -71,9 +73,10 @@ if [ "$KEEP" -eq 1 ]; then echo "kept: $TMP" >&2; else trap 'rm -rf "${TMP:?}"' 
 
 # a `date` first on the kernels' PATH that answers the current time with the snapshot time (REPLAY_DATE_NOW): the
 # event writer stamps at and ts with `date`, not ROTATION_NOW, and a later command of the same run prints the stamp
-# (watchdog.sh --once records close.overdue, lanes.sh shows it as lastEvent). Any other use of date goes to the real one
+# (watchdog.sh --once records close.overdue, lanes.sh shows it as lastEvent). Any other use of date goes to the real one.
+# An unset or empty REPLAY_DATE_NOW fails the call instead of stamping the epoch (`date -r ""` answers 0)
 REAL_DATE=$(command -v date)
-if "$REAL_DATE" -d @0 >/dev/null 2>&1; then pin='-d "@$REPLAY_DATE_NOW"'; else pin='-r "$REPLAY_DATE_NOW"'; fi
+if "$REAL_DATE" -d @0 >/dev/null 2>&1; then pin='-d "@${REPLAY_DATE_NOW:?}"'; else pin='-r "${REPLAY_DATE_NOW:?}"'; fi
 mkdir -p "$TMP/clock"
 cat > "$TMP/clock/date" <<EOF
 #!/bin/sh
