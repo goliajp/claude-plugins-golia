@@ -21,13 +21,17 @@
 # The project's repository, conf, project.sh and agent transcripts are read in place (read-only); a lane is run
 # with ROTATION_LANE and ROTATION_STATE_DIR pointed at its copy, never through the --all modes, which would
 # resolve every lane to the project's own state. The clock the recovery reads (ROTATION_NOW) is pinned to the
-# snapshot time. Kernel and copy paths are replaced by <KERNEL> and <STATE>, and each kernel's own version where
-# it is printed as `kernel <version>` / `kernel=<version>` by <VERSION>, before comparing.
+# snapshot time, and so is the time the kernels stamp on the events they write (a `date` first on their PATH).
+# Both clocks give the same value, as in production where ROTATION_NOW is unset, so a kernel that reads `date`
+# where it should read ROTATION_NOW prints the same here: the replay cannot catch that, the self-tests must.
+# Kernel and copy paths are replaced by <KERNEL> and <STATE>, and each kernel's own version where it is printed as
+# `kernel <version>` / `kernel=<version>` by <VERSION>, before comparing.
 #
 # Records check: the candidate also runs against the snapshot with one event of each record-only kind the dispatch
 # hooks and the watchdog write (agent.dispatch, agent.verified, agent.deviation, agent.unverified, permit.issue,
 # permit.use, deviation.reported), of every other kind the candidate's kinds.tsv counts as no activity (the plan,
-# bundle, round-plan, account, notice and step-14 records) and of one kind with no row appended
+# bundle, round-plan, account, notice and step-14 records; not step.carry, rplan.start and round.unbundled, which
+# are the round's state) and of one kind with no row appended
 # to every lane's events log at the snapshot time. Its recover.sh and watchdog.sh output must equal the candidate's
 # without them: those events are records, never a sign of the executor's activity.
 #
@@ -66,6 +70,20 @@ done
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/rotation-replay.XXXXXX")
 if [ "$KEEP" -eq 1 ]; then echo "kept: $TMP" >&2; else trap 'rm -rf "${TMP:?}"' EXIT; fi
+
+# a `date` first on the kernels' PATH that answers the current time with the snapshot time (REPLAY_DATE_NOW): the
+# event writer stamps at and ts with `date`, not ROTATION_NOW, and a later command of the same run prints the stamp
+# (watchdog.sh --once records close.overdue, lanes.sh shows it as lastEvent). Any other use of date goes to the real one.
+# An unset or empty REPLAY_DATE_NOW fails the call instead of stamping the epoch (`date -r ""` answers 0)
+REAL_DATE=$(command -v date)
+if "$REAL_DATE" -d @0 >/dev/null 2>&1; then pin='-d "@${REPLAY_DATE_NOW:?}"'; else pin='-r "${REPLAY_DATE_NOW:?}"'; fi
+mkdir -p "$TMP/clock"
+cat > "$TMP/clock/date" <<EOF
+#!/bin/sh
+for a in "\$@"; do case "\$a" in -u|+*) ;; *) exec '$REAL_DATE' "\$@" ;; esac; done
+exec '$REAL_DATE' $pin "\$@"
+EOF
+chmod +x "$TMP/clock/date"
 
 # lanes of a project, one per line `<ROTATION_LANE value>|<name>`, the way lane_lib.sh autorun_lanes lists them
 project_lanes() {
@@ -115,7 +133,7 @@ run_kernel() {
              "lanes.sh --one $name" "stats.sh" "stats.sh --effect" "stats.sh --suggest" "doctor.sh"; do
       printf '### lane=%s %s\n' "$name" "$c" >> "$out"
       # shellcheck disable=SC2086
-      (cd "$proj" && env -i HOME="$HOME" PATH="$PATH" USER="${USER:-}" LANG="${LANG:-C}" TMPDIR="${TMPDIR:-/tmp}" \
+      (cd "$proj" && env -i HOME="$HOME" PATH="$TMP/clock:$PATH" REPLAY_DATE_NOW="$now" USER="${USER:-}" LANG="${LANG:-C}" TMPDIR="${TMPDIR:-/tmp}" \
         ROTATION_PROJECT_DIR="$proj" ROTATION_LANE="$val" ROTATION_STATE_DIR="$state" \
         ROTATION_PROJECT_SH="$wrap" ROTATION_NOW="$now" \
         bash "$kernel/bin/"$c </dev/null >> "$out" 2>&1)
@@ -172,8 +190,11 @@ for log in [os.path.join(root, "events.jsonl")] + sorted(glob.glob(os.path.join(
         {"kind": "deviation.reported", "reported": {"dispatches": ["toolu_replay"]}},
     ]
     # every other kind the candidate's kinds.tsv counts as no activity (manager.* aside: the readers act on them),
-    # with its required fields, and one kind with no row
-    have = {r["kind"] for r in rows}
+    # with its required fields, and one kind with no row. Also aside, the kinds that are the round's own state though
+    # not the executor's activity: step.carry puts a step into the round (one with every field its writer gives is
+    # listed as a started step), rplan.start binds the round to a bundle and round.unbundled decides it has none;
+    # recover.sh is meant to show them (a step to resume, BIND gone)
+    have = {r["kind"] for r in rows} | {"step.carry", "rplan.start", "round.unbundled"}
     for line in (open(kinds, encoding="utf-8") if os.path.isfile(kinds) else []):
         cols = line.rstrip("\n").split("\t")
         if line.startswith("#") or len(cols) < 4 or cols[0] == "kind" or cols[2] != "no" or cols[0].endswith(".*") \
