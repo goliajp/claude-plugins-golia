@@ -5,36 +5,48 @@ Four things in a loop: **verify → compose the executor prompt → start one ex
 
 ## Running in Codex
 
-Use the same project shims, lane, gate and close report. Every `spawn_agent` call and every helper launch passes an explicit model and effort: read them with `hardev agent codex-model <type>` (the rotation type, e.g. `executor`, `worker`, `reviewer`, `designer`; `best|main|lean` also work) and pass every returned field through. Never leave them out: a Codex child without a model inherits its parent's, so a manager on the best tier would run its executors on the best tier too. Executor, worker and reviewer are main tier, research is lean; only designer, reviewer-plan and debug are best.
+Use the same project shims, lane, gate and close report. Every `spawn_agent` call passes an explicit model and effort: read them with `hardev agent codex-model <type>` (the rotation type, e.g. `executor`, `worker`, `reviewer`, `designer`; `best|main|lean` also work) and pass every returned field through. Never leave them out: a Codex child without a model inherits its parent's, so a manager on the best tier would run its executors on the best tier too. Executor, worker and reviewer are main tier, research is lean; only designer, reviewer-plan and debug are best.
 
-Use `fork_turns="none"` for a model override. Include the project path, lane, role and full task in the prompt. For a worktree worker create its worktree first and give the child that path. For a marspot helper, pass the same model and any explicit effort through its launcher, verify the effective settings and keep the pane address for messages. Register the child's thread UUID as `ROTATION_AGENT_ID` and its actual model in `agent_log.sh start`. If the launcher returns a task path, obtain the child's `CODEX_THREAD_ID` from the child and keep its task path for messaging. Use `send_message` for an active child and `followup_task` for an idle one. Record the end explicitly. The Codex thread ID in the shell identifies the manager to recovery. At session startup run recovery explicitly. Run the watchdog in a shell tool session, retaining its session ID for polling.
+Use `fork_turns="none"` for a model override. Include the project path, lane, role and full task in the prompt. For a worktree worker create its worktree first and give the child that path. Register the child's thread UUID as `ROTATION_AGENT_ID`, its type as `ROTATION_AGENT_TYPE` and its actual model in `agent_log.sh start`. `designer`, `reviewer-plan` and `debug` are not started this way where this machine's worker implementation is `helper` ([below](#dispatch-a-designer-or-plan-reviewer)). If the launcher returns a task path, obtain the child's `CODEX_THREAD_ID` from the child and keep its task path for messaging. Use `send_message` for an active child and `followup_task` for an idle one. Record the end explicitly. The Codex thread ID in the shell identifies the manager to recovery. At session startup run recovery explicitly. Run the watchdog in a shell tool session, retaining its session ID for polling.
 
 At report verification confirm the executor consumed the intent through the kernel's Stop hook. On recovery of a pending intent, finish the invariant check for the existing round before opening the next one.
 
 ## Dispatch a designer or plan reviewer
 
-Run `hardev agent brief designer` or `hardev agent brief reviewer-plan`.
-Start the prompt with `Read <role_file> first`, using the absolute path from
-the brief, then give the lane, bundle and task. For Claude, pass the returned
-`subagent_type` and let its definition choose the model and effort. For Codex,
-pass the returned `spawn_agent` settings. If the current family's best tier
-is out of quota, use the other family's best tier. When registering the
-agent, pass `ROTATION_AGENT_TYPE` and `ROTATION_AGENT_BUNDLE` along with
-the returned agent ID and the model that actually ran. The registration
-derives the kernel role from the type.
+A worker is any agent you or the executor dispatch; how it runs is this machine's worker implementation, named by
+`~/.config/rotation/worker-backend` and shown by `doctor.sh` as `best.via`: `helper` (a marspot helper, in a pane
+of its own, on any account that still has quota) or `subagent`. A missing or failing script counts as `helper`.
 
-With `ROTATION_BEST_VIA=helper` in `rotation.conf`, start these roles with
-`hardev agent launch designer --bundle B --task-file FILE` instead (for a step's
-plan review: `launch reviewer-plan --step S --try N --task-file FILE`). Run the
-`hardev agent wait` command it prints in a background shell and read the result
-file when it ends; in Codex, poll the shell session. A non-zero exit says what to
-do (`docs/roles.md`, Best-tier roles as helpers). marspot also sends you a notice
-when a helper stops, titled `design:`, `plan-review:` or `debug:`: do not act on
-it or forward it, end your turn. The `wait` is what collects the result.
+Where the implementation is `helper`, start `designer`, `reviewer-plan` and `debug` with `hardev agent launch`,
+in Claude and in Codex alike: `hardev agent launch designer --step S --try N --task-file FILE [--bundle B]` (for
+work outside any step, a round plan or a bundle page: `--step round --try <round number>`; for a step's plan review:
+`launch reviewer-plan --step S --try N --task-file FILE`). `launch` takes the model and effort from the tables and
+registers the helper itself. Run the `hardev agent wait` command it prints in a background shell and read the result
+file when it ends; in Codex, poll the shell session. A non-zero exit says what to do (`docs/roles.md`, Best-tier
+roles as helpers). marspot also sends you a notice when a helper stops, titled `design:`, `plan-review:` or
+`debug:`: do not act on it or forward it, end your turn. The `wait` is what collects the result. Never start these
+three types as subagents or as helpers of your own: the dispatch hook refuses the `Agent` call, and `agent_log.sh
+start` refuses the registration (exit 3) of one already running: stop it and use `launch`. Before the project's
+first round only the lane's manager session itself can launch a `designer`.
+
+Where the implementation is `subagent`, `launch` exits 2. Run `hardev agent brief designer` or `hardev agent brief
+reviewer-plan`, start the prompt with `Read <role_file> first`, using the absolute path from the brief, then give
+the lane, bundle and task. For Claude, pass the returned `subagent_type` and let its definition choose the model and
+effort. For Codex, pass the returned `spawn_agent` settings. If the current family's best tier is out of quota, use
+the other family's best tier. When registering the agent, pass `ROTATION_AGENT_TYPE` and `ROTATION_AGENT_BUNDLE`
+along with the returned agent ID and the model that actually ran. The registration derives the kernel role from the
+type.
+
+With `ROTATION_DISPATCH_STEP=require` every dispatch but a review's names its step (`<step>#<try>`, `round#<n>`
+for work outside any step, `--step`/`--try` for `launch`); the executor you start each round is one, so its
+description starts with `round#<n>` (in enforce mode the hook refuses it otherwise); a review never takes `round`. With
+`ROTATION_DESIGN_REVIEW_LIMIT` set, a step whose design reviews fail that many times in a row gets a `step.redesign`
+with `cause: "design"`: a record only, nothing is held and there is nothing for you to do
+([steps.md](steps.md#design-reviews-that-keep-failing)).
 
 ### Review of a plan before its round opens
 
-With `ROTATION_BEST_VIA=helper`, submit the next round's plan before you register its executor, with or without a
+Where this machine's worker implementation is `helper`, submit the next round's plan before you register its executor, with or without a
 round in progress: `hardev agent launch reviewer-plan --plan FILE [--bundle B] --task-file FILE`, then the `wait`
 command it prints. Only the lane's registered manager session may submit one. After findings, change the plan and
 submit it again: the changed file is another piece of work. With `ROTATION_PLAN_REVIEW=enforce` the registration of
@@ -142,7 +154,7 @@ because each of these commands checks the manager of the lane it writes to.
 1. `git status --porcelain` empty; `bash .claude/rotation/log.sh --tail 1` → `prev:`
 2. The project's verification block, pasted verbatim into `verified:`
 3. Fill the executor prompt (`prev` / `verified` / `next` = the handoff's next-item section verbatim / `inbox` / `leftover`)
-4. `Agent` with `subagent_type` = `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" executor` (`rotation:executor`, or the project's own type), no `model` or `effort` (the definition sets both; a dispatch hook records the call and, in enforce mode, refuses `general-purpose` and a model or effort other than the type's), **no isolation**. On its id, at once: `ROTATION_AGENT_ID=<id> bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"`, then `hardev manager spawn <id> <name>`
+4. `Agent` with `subagent_type` = `bash "$(cat .claude/rotation/kernel.path)/bin/agent_type.sh" executor` (`rotation:executor`, or the project's own type), no `model` or `effort` (the definition sets both; a dispatch hook records the call and, in enforce mode, refuses `general-purpose` and a model or effort other than the type's), **no isolation**, a `description` starting with `round#<n>` (the round's number), the prompt starting with `Read <role_file> first` (the `role_file` that `hardev agent brief executor` prints). On its id, at once: `ROTATION_AGENT_ID=<id> ROTATION_AGENT_TYPE=executor bash .claude/rotation/agent_log.sh start <name> rotation <model> "<one line>"`, then `hardev manager spawn <id> <name>`
 5. `bash .claude/rotation/watchdog.sh` with `run_in_background: true` (long timeout). Then wait; nothing else runs. Never ask the executor to check in or report progress
 
 ## Watchdog first word → action (then re-arm)

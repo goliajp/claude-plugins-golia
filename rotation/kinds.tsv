@@ -5,13 +5,13 @@
 # columns: kind (exact, or <prefix>.* for a family), writer (manager | executor | hook | job), activity (yes | no),
 #          required (space-separated dotted keys that must be present and non-empty; - none), note
 kind	writer	activity	required	note
-agent.start	executor	yes	agent.name	agent_log.sh; role manager marks a manager-side agent (not the executor's activity)
+agent.start	executor	yes	agent.name	agent_log.sh; role manager marks a manager-side agent (not the executor's activity); agent.step and agent.attempt from ROTATION_AGENT_STEP (the try the caller names, not a count); a Codex reviewer's agent.review adds tryCount, tryMismatch
 agent.end	executor	yes	agent.name	agent_log.sh, or the SubagentStop hook
 agent.stop	hook	yes	-	SubagentStop hook: an agent's reply ended
-agent.dispatch	hook	no	-	PreToolUse hook on Agent calls, or agent launch for a helper: a record, never activity
+agent.dispatch	hook	no	-	PreToolUse hook on Agent calls, or agent launch for a helper: a record, never activity; a review of a started step adds tryCount (the kernel's count of the step's tries) and tryMismatch when attempt is above it
 dispatch.quota	hook	no	-	agent launch: what ROTATION_QUOTA_CMD decided after a no_account, or cmd_failed; agent cancel: cancelled
 agent.verified	hook	no	-	SubagentStop hook, or agent wait for a helper: the dispatch checked
-agent.deviation	hook	no	-	SubagentStop hook, or agent wait for a helper: the agent ran off its tier
+agent.deviation	hook	no	-	SubagentStop hook, or agent wait for a helper: the agent ran off its tier; agent_log.sh start (source registration): the registered model is off the tier, and without ROTATION_AGENT_TYPE type null and inferred true (manager registrations are not compared)
 agent.unverified	job	no	-	trigger.sh at the close: an allowed dispatch with no check
 plan.review	hook	no	-	agent wait: the verdict of a plan review made outside any round (agent launch --plan)
 permit.issue	executor	no	permit.id permit.type permit.model permit.effort permit.step	one escalated dispatch
@@ -73,8 +73,8 @@ review.result	executor	no	review.step review.verdict review.reviewer	a reviewer'
 review.rejected	job	no	reviewRejection.reason	A refused review result and its linkage evidence
 review.unlinked	job	no	reviewUnlinked.verdict	An explicit advisory verdict without a dispatch step or try
 debug.result	executor	no	debug.step debug.cause	rotation:debug's finding
-design.review	executor	no	design.step design.verdict design.reviewer	a review of a step's revised design after step.redesign
-step.redesign	job	no	step.id	a batch of failed reviews that requires design or a manager ruling
+design.review	executor	no	design.step design.verdict design.reviewer	a review of a step's design; agent wait adds causes from the result's causes: line
+step.redesign	job	no	step.id	no cause (schema 2): two failed implementation reviews, the step needs design or a manager ruling; cause design (schema 3, hold observe): ROTATION_DESIGN_REVIEW_LIMIT design reviews in a row failed, a record only
 step.ruling	manager	no	step.id step.action step.reason	manager ruling on a held step
 step.carry	job	no	step.id step.originRound	a manager hold queued in a new rotation
 step.reopen	job	no	step.id step.review	a late confirmed review invalidated completion

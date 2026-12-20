@@ -70,13 +70,20 @@ ROTATION_WORKER_STALE=1200
 # dispatch hook, enforce mode: committing workers (worker, worker-mech) of the round running at once; one more is
 # refused, naming them; 0 = no cap. Kernel default 3
 # ROTATION_MAX_COMMITTERS=3
-# how the best-tier roles (designer, reviewer-plan, debug) run: subagent, or helper = `hardev agent launch` on a marspot
-# account that has quota (needs marspot-peer on PATH). Kernel default subagent
-# ROTATION_BEST_VIA=helper
-# with helpers: whether an executor's registration looks for a review of the plan made before the round opened
+# ROTATION_BEST_VIA is no longer read (since 2.10.0): this machine's ~/.config/rotation/worker-backend decides whether
+# designer, reviewer-plan and debug run as marspot helpers (`hardev agent launch`) or as subagents; delete the line
+# when the conf still has it (doctor.sh warns)
+# every dispatch but a review's names its step as <step>#<try> (round#<n> for work outside any step); a review never
+# takes round. warn = record a dispatch without one with step null; require = refuse it (subagents only in enforce
+# mode; `hardev agent launch` exits 2, a Codex registration warns). Kernel default warn
+# ROTATION_DISPATCH_STEP=require
+# n design reviews of one step in a row that do not pass are recorded as a step.redesign with cause design: a record
+# only, nothing is held and the manager has nothing to do for it. 0 or unset = off
+# ROTATION_DESIGN_REVIEW_LIMIT=4
+# where the worker implementation is helper: whether an executor's registration looks for a review of the plan made before the round opened
 # (`hardev agent launch reviewer-plan --plan FILE`): observe = warn without one, enforce = refuse. Kernel default off
 # ROTATION_PLAN_REVIEW=observe
-# with helpers: the command asked whether to wait for a quota reset or try the other family when marspot has no account
+# where the worker implementation is helper: the command asked whether to wait for a quota reset or try the other family when marspot has no account
 # (one JSON line in on stdin, one out); unset = the other family at once. Its time limit in seconds, kernel default 60
 # ROTATION_QUOTA_CMD=<absolute path>/bin/dispatch quota-decide
 # ROTATION_QUOTA_TIMEOUT_S=60

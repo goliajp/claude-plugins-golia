@@ -3,7 +3,7 @@
 # PATH without any marspot-peer: worker-backend's path is the only way to the stand-in
 nopeer=""
 IFS=: read -r -a dirs <<<"$PATH"
-for d in "${dirs[@]}"; do [ -x "$d/marspot-peer" ] || nopeer="$nopeer${nopeer:+:}$d"; done
+for d in ${dirs[@]+"${dirs[@]}"}; do [ -x "$d/marspot-peer" ] || nopeer="$nopeer${nopeer:+:}$d"; done
 fresh claude
 started designer --task-file "$TASK"
 has 'helper, no key in the conf: launch designer starts it' "$rc $out" '^0 LAUNCHED .* family=claude '

@@ -99,7 +99,7 @@ has '…and best.via still passes on the helper implementation' "$out" '^PASS be
 # PATH without any marspot-peer
 nopeer=""
 IFS=: read -r -a dirs <<<"$PATH"
-for d in "${dirs[@]}"; do [ -x "$d/marspot-peer" ] || nopeer="$nopeer${nopeer:+:}$d"; done
+for d in ${dirs[@]+"${dirs[@]}"}; do [ -x "$d/marspot-peer" ] || nopeer="$nopeer${nopeer:+:}$d"; done
 has 'doctor: worker-backend names marspot-peer, none on PATH: best.via passes with that path' \
   "$(PATH="$nopeer" doctor)" "^PASS best.via helper, $TMP/path/marspot-peer$"
 printf '#!/bin/sh\necho helper\n' > "$PUB/worker-backend"
