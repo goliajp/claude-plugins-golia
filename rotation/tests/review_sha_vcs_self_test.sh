@@ -74,11 +74,15 @@ PY
   (cd "$repo" && run bash "$BIN/step.sh" add d1 first >/dev/null 2>&1 && run bash "$BIN/step.sh" add d2 second >/dev/null 2>&1)
   (cd "$repo" && run bash "$BIN/step.sh" done d1 -h >/dev/null 2>&1)
   (cd "$repo" && run bash "$BIN/step.sh" done d2 "$short" >/dev/null 2>&1)
+  (cd "$repo" && run bash "$BIN/step.sh" add d4 fourth >/dev/null 2>&1 && run bash "$BIN/step.sh" done d4 "^$short" >/dev/null 2>&1)
+  eq "$label: step done with a negated commit records no step.sha" "$(done_sha "$state" d4)" ""
   eq "$label: step done with -h records no step.sha" "$(done_sha "$state" d1)" ""
   eq "$label: step done with the commit records its full id" "$(done_sha "$state" d2)" "$full"
   (cd "$repo" && run bash "$BIN/step.sh" add d3 third >/dev/null 2>&1)
   (cd "$repo" && run bash "$BIN/step.sh" start d3 --branch -h >/dev/null 2>&1)
   eq "$label: step start with a branch read as an option is refused" "$?" 2
+  (cd "$repo" && run bash "$BIN/step.sh" start d3 --branch "^$short" >/dev/null 2>&1)
+  eq "$label: step start with a negated branch is refused" "$?" 2
 
   printf '# p\nbase: %s\ngoal: g\nexpect: e\nbudget: b\n## step x\ndo x\n' "$short" > "$TMP/plan-$label.md"
   out=$(cd "$repo" && run python3 "$BIN/plan_check.py" "$TMP/plan-$label.md" --base -h 2>&1)

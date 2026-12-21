@@ -81,7 +81,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 TEXT="${WORDS[*]+"${WORDS[*]}"}"
-case "$BRANCH" in -*) echo "step.sh: branch '$BRANCH' is not a branch name" >&2; exit 2 ;; esac
+case "$BRANCH" in -*|^*) echo "step.sh: branch '$BRANCH' is not a branch name" >&2; exit 2 ;; esac
 IFS=$'\037' read -r STATE TRY ATTEMPT CUR_TIER PLANVER PLANFILE STEPCLASS _BASE <<EOF
 $(view info "$ID")
 EOF
@@ -132,6 +132,15 @@ PYREL
   ) || exit 2
   printf '%s\n' "step.plan=$relative$suffix" "step.planVersion=${out%% *}" "step.planScope=${out#* }"
 }
+# commit_of <word>: the full commit id the word names, empty when it names none. A word read as an option is
+# never one (alt has no --end-of-options and answers -h with its help), and git resolves ^X to "^<id>"
+commit_of() {
+  local out
+  case "$1" in -*) return 0 ;; esac
+  out=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --verify -q "$1^{commit}" 2>/dev/null)
+  [[ "$out" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] && echo "$out"
+  return 0
+}
 # the branch, worktree and base of a try: given, else the working directory's when it is a linked worktree
 where_kv() {
   local top gd cd base
@@ -145,11 +154,11 @@ where_kv() {
     fi
   fi
   base=""
-  [ -z "$BRANCH" ] || base=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --verify -q "$BRANCH^{commit}" 2>/dev/null)
+  [ -z "$BRANCH" ] || base=$(commit_of "$BRANCH")
   # no branch of its own: the lane's head (its base branch in a lane), not the main tree's
   if [ -z "$base" ]; then
     base=$(autorun_git_head)
-    [ "$base" = unknown ] && base="" || base=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --verify -q "$base^{commit}" 2>/dev/null)
+    [ "$base" = unknown ] && base="" || base=$(commit_of "$base")
   fi
   [ -z "$base" ] || echo "step.base=$base"
   [ -z "$BRANCH" ] || echo "step.branch=$BRANCH"
@@ -233,10 +242,7 @@ case "$CMD" in
     [ -n "$TEXT" ] || { echo "step.sh: done needs the evidence (a sha, a log, a reading)" >&2; exit 2; }
     need planned started
     first=${TEXT%% *}; sha=
-    # a word that reads as an option is never a commit: alt has no --end-of-options and answers -h with its help
-    if [[ "$first" != -* && ! "$first" =~ ^[Rr][Ee][Aa][Dd][Ii][Nn][Gg]([:=]|$) ]]; then
-      sha=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --verify -q "$first^{commit}" 2>/dev/null)
-    fi
+    [[ "$first" =~ ^[Rr][Ee][Aa][Dd][Ii][Nn][Gg]([:=]|$) ]] || sha=$(commit_of "$first")
     KV=(); [ -z "$sha" ] || KV+=("step.sha=$sha")
     [ "${TRY:-0}" -gt 0 ] && KV+=("step.try=int:$TRY")
     rec step.done "step.id=$ID" "step.evidence=$TEXT" ${KV[@]+"${KV[@]}"}
