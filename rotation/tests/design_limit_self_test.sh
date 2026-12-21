@@ -353,7 +353,7 @@ must event review.result review.step=s1 review.try=int:1 review.reviewer=aid-q r
   review.points=int:0 review.sha=HEAD
 code q3 fail; code q4 fail
 check '19 a pass not yet checked, two implementation failures: redesign' "$(q 'status')" redesign
-claude_stop tu-q aid-q rotation:reviewer claude-opus-5-5
+claude_stop tu-q aid-q rotation:reviewer claude-opus-5-6
 designs fail q5 q6
 check '19 …q1 q2, the pass checked in redesign, q5 q6: none' "$(q 'len(design)')" 0
 designs fail q7 q8

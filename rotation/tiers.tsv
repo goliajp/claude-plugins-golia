@@ -9,10 +9,13 @@
 id	tier	family	model	effort	status	since	basis	price	prev	scope
 t1	best	claude	claude-fable-5-2	medium	active	2026-12-10	operator's starting point 2026-12-10	-	-	-
 t2	best	codex	gpt-6.2-astra	medium	superseded	2026-12-10	the codex_model.sh mapping in use	-	-	-
-t3	main	claude	claude-opus-5-5	medium	active	2026-12-10	equals the model and effort in use	-	-	-
+t3	main	claude	claude-opus-5-5	medium	superseded	2026-12-10	equals the model and effort in use	-	-	-
 t4	main	codex	gpt-6.2-sol	medium	active	2026-12-10	codex_model.sh model; effort now explicit	-	-	-
-t5	lean	claude	claude-sonnet-5-5	low	canary	2026-12-10	no quality data yet	-	-	-
+t5	lean	claude	claude-sonnet-5-5	low	superseded	2026-12-10	no quality data yet	-	-	-
 t6	lean	codex	gpt-6.2-sol	low	canary	2026-12-10	used before at this effort; no quality data	-	-	-
 t7	best	codex	gpt-6.3-astra	medium	active	2026-12-12	operator 2026-12-12: newest astra replaces 6.2-astra; per family only the newest of a line	-	t2	-
-t8	sonnet-medium	claude	claude-sonnet-5-5	medium	canary	2026-12-15	first implementation of general and mech steps	-	-	-
+t8	sonnet-medium	claude	claude-sonnet-5-5	medium	superseded	2026-12-15	first implementation of general and mech steps	-	-	-
 t9	sonnet-medium	codex	gpt-6.2-sol	medium	active	2026-12-17	the first implementation tier needs a codex row	-	-	-
+t12	main	claude	claude-opus-5-6	medium	active	2026-12-22	operator 2026-12-22: Opus 5.6 released, replaces opus-5-5 at the same effort; per family only the newest of a line	-	t3	-
+t13	lean	claude	claude-sonnet-5-6	low	active	2026-12-22	operator 2026-12-22: Sonnet 5.6 released, replaces sonnet-5-5 at the same effort; no quality data yet; active because a canary row from 2026-12-17 must name its projects and t5 applied to every project	-	t5	-
+t14	sonnet-medium	claude	claude-sonnet-5-6	medium	active	2026-12-22	operator 2026-12-22: Sonnet 5.6 released, replaces sonnet-5-5 at the same effort; no quality data yet; active because a canary row from 2026-12-17 must name its projects and t8 applied to every project	-	t8	-

@@ -55,7 +55,7 @@ for k in 1 2; do
   expect_eq "require, enforce: review round#$k is recorded without a step, with the review note" \
     "$(field "$EV" agent.dispatch 'e["dispatch"]["step"], e["dispatch"]["attempt"], e["dispatch"]["decision"]') [$(context "$out")]" \
     "(None, None, 'allow') [$REVIEW_NOTE]"
-  transcript "ar$k" "tr$k" "final $k" claude-opus-5-5 medium
+  transcript "ar$k" "tr$k" "final $k" claude-opus-5-6 medium
   stop "ar$k"
   henv bash "$KBIN/event.sh" review.result review.step=round review.try=int:"$k" review.reviewer="ar$k" review.dispatch="tr$k" \
     review.verdict=fail review.points=int:1 review.sha=HEAD >/dev/null 2>&1
@@ -85,7 +85,7 @@ for v in 's3#0' s3 '#2'; do
 done
 out=$(ROTATION_AGENT_ID=a-crv cenv bash "$KBIN/agent_log.sh" start crv reviewer gpt-6.3-astra t 2>&1)
 expect_eq "require: a Codex reviewer registered without ROTATION_AGENT_STEP has no step warning" "$(printf '%s' "$out" | grep -c ROTATION_DISPATCH_STEP)" 0
-out=$(ROTATION_AGENT_ID=a-hw1 henv bash "$KBIN/agent_log.sh" start hw1 worker claude-opus-5-5 t 2>&1); rc=$?
+out=$(ROTATION_AGENT_ID=a-hw1 henv bash "$KBIN/agent_log.sh" start hw1 worker claude-opus-5-6 t 2>&1); rc=$?
 expect_eq "require: a worker registered from a Claude session without ROTATION_AGENT_STEP has no step warning" \
   "$rc $(field "$EV" agent.start 'e["agent"]["name"]') $(printf '%s' "$out" | grep -c ROTATION_DISPATCH_STEP)" "0 hw1 0"
 # a designer's kernel role is manager; only a manager segment registered without a type is exempt

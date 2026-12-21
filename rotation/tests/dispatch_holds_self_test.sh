@@ -180,7 +180,7 @@ expect_has "Sonnet cannot start from outside the registered round" "$(reason "$(
 printf 'ROTATION_AGENT_TYPE_WORKER_SONNET=project-sonnet\n' >> "$CONF"
 expect_has "a project alias cannot stand in for the shipped Sonnet definition" "$(reason "$(pre ts-custom project-sonnet 's1#1 implement')")" "shipped rotation:worker-sonnet definition"
 expect_eq "Claude Sonnet may implement general" "$(pre ts1 rotation:worker-sonnet 's1#1 implement')" ""
-expect_eq "Sonnet has the medium Claude tier"   "$(last_dispatch "$STATE/events.jsonl" 'd["expected"]["model"], d["expected"]["effort"], d["expected"]["tier"]')"   "('claude-sonnet-5-5', 'medium', 'sonnet-medium')"
+expect_eq "Sonnet has the medium Claude tier"   "$(last_dispatch "$STATE/events.jsonl" 'd["expected"]["model"], d["expected"]["effort"], d["expected"]["tier"]')"   "('claude-sonnet-5-6', 'medium', 'sonnet-medium')"
 expect_has "a Sonnet worker occupies the shared cap" "$(reason "$(pre tw1 rotation:worker 's2#1 rename')")" "ROTATION_MAX_COMMITTERS=1"
 expect_has "a Sonnet launch observes that same cap" "$(reason "$(pre ts2 rotation:worker-sonnet 's2#1 rename')")" "ROTATION_MAX_COMMITTERS=1"
 ev '{"kind":"agent.unverified","ts":1,"rotationId":"r-cur","check":{"dispatch":"ts1","agentId":"missing-result"}}'
@@ -193,7 +193,7 @@ review s1 1 fail || exit 1
 expect_has "a real failed review refuses Sonnet for the same step" "$(reason "$(pre ts-retry rotation:worker-sonnet 's1#2 retry')")" "retry it through the Opus worker route"
 expect_has "resubmitting attempt 1 after the failed review cannot reuse Sonnet" "$(reason "$(pre ts-reuse rotation:worker-sonnet 's1#1 retry')")" "retry it through the Opus worker route"
 expect_eq "the same retry can use the normal worker" "$(pre tw-opus rotation:worker 's1#2 retry')" ""
-expect_eq "the normal retry still expects Opus medium"   "$(last_dispatch "$STATE/events.jsonl" 'd["expected"]["model"], d["expected"]["effort"]')" "('claude-opus-5-5', 'medium')"
+expect_eq "the normal retry still expects Opus medium"   "$(last_dispatch "$STATE/events.jsonl" 'd["expected"]["model"], d["expected"]["effort"]')" "('claude-opus-5-6', 'medium')"
 ev '{"kind":"agent.end","ts":2,"rotationId":"r-cur","dispatch":{"id":"tw-opus"}}'
 review s1 2 fail || exit 1
 expect_has "Sonnet is also held by redesign" "$(reason "$(pre ts-hold rotation:worker-sonnet 's1#3 after two fails')")" 'back to design'
@@ -266,7 +266,7 @@ henv bash "$KBIN/event.sh" review.result review.sha=HEAD review.step=s1 review.t
   review.verdict=fail review.points=int:1 review.reviewer=sonnet-review review.dispatch=ts-review >/dev/null || exit 1
 expect_eq "an unconfirmed review failure does not block Sonnet" "$(pre ts-pending rotation:worker-sonnet 's1#1 implement')" ""
 transcript="$TMP/agent-sonnet-review.jsonl"
-printf '%s\n' '{"type":"assistant","effort":"medium","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"fixture"}]}}' > "$transcript"
+printf '%s\n' '{"type":"assistant","effort":"medium","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"fixture"}]}}' > "$transcript"
 printf '%s\n' '{"toolUseId":"ts-review"}' > "${transcript%.jsonl}.meta.json"
 printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"sonnet-review","agent_type":"rotation:reviewer","agent_transcript_path":"%s","background_tasks":[]}\n' \
   "$transcript" | henv bash "$KBIN/subagent_stop_hook.sh" || exit 1
