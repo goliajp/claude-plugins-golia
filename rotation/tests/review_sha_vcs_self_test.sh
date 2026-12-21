@@ -23,6 +23,16 @@ mkdir -p "$TMP/pathbin"
 printf '#!/bin/sh\necho "$*" >> "%s/direct.log"\nexec "%s" "$@"\n' "$TMP" "$REALGIT" > "$TMP/pathbin/git"
 chmod +x "$TMP/pathbin/git"
 
+# done_sha <state dir> <step id>: the step.sha its step.done recorded, "missing" with no step.done
+done_sha() {
+  python3 - "$1/events.jsonl" "$2" <<'PY'
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+row = next((r for r in rows if r.get("kind") == "step.done" and r["step"]["id"] == sys.argv[2]), None)
+print("missing" if row is None else row["step"].get("sha", ""))
+PY
+}
+
 # review_case <label> <repo> <vcs command>: a Codex reviewer's pass on the repo's HEAD, given by its short sha
 review_case() {
   local label=$1 repo=$2 vcs=$3 state="$TMP/state-$1" full short out rc recorded
@@ -44,6 +54,9 @@ review_case() {
   run bash "$BIN/event.sh" review.result review.sha=-q review.step=s1 review.try=int:1 review.reviewer=rv \
     review.dispatch=d1 review.verdict=pass review.points=int:0 review.subject=fixture >/dev/null 2>&1
   eq "$label: a review.sha that reads as an option is refused" "$?" 2
+  run bash "$BIN/event.sh" review.result "review.sha=^$short" review.step=s1 review.try=int:1 review.reviewer=rv \
+    review.dispatch=d1 review.verdict=pass review.points=int:0 review.subject=fixture >/dev/null 2>&1
+  eq "$label: a negated review.sha is refused" "$?" 2
   : > "$TMP/direct.log"
   out=$(run bash "$BIN/event.sh" review.result "review.sha=$short" review.step=s1 review.try=int:1 review.reviewer=rv \
     review.dispatch=d1 review.verdict=pass review.points=int:0 review.subject=fixture 2>&1); rc=$?
@@ -56,6 +69,21 @@ print(next((r["review"]["sha"] for r in rows if r.get("kind") == "review.result"
 PY
 )
   eq "$label: review.sha is stored as the full commit id" "$recorded" "$full"
+
+  # step.sh resolves a done step's first word with the same command; one read as an option is no commit
+  (cd "$repo" && run bash "$BIN/step.sh" add d1 first >/dev/null 2>&1 && run bash "$BIN/step.sh" add d2 second >/dev/null 2>&1)
+  (cd "$repo" && run bash "$BIN/step.sh" done d1 -h >/dev/null 2>&1)
+  (cd "$repo" && run bash "$BIN/step.sh" done d2 "$short" >/dev/null 2>&1)
+  eq "$label: step done with -h records no step.sha" "$(done_sha "$state" d1)" ""
+  eq "$label: step done with the commit records its full id" "$(done_sha "$state" d2)" "$full"
+  (cd "$repo" && run bash "$BIN/step.sh" add d3 third >/dev/null 2>&1)
+  (cd "$repo" && run bash "$BIN/step.sh" start d3 --branch -h >/dev/null 2>&1)
+  eq "$label: step start with a branch read as an option is refused" "$?" 2
+
+  printf '# p\nbase: %s\ngoal: g\nexpect: e\nbudget: b\n## step x\ndo x\n' "$short" > "$TMP/plan-$label.md"
+  out=$(cd "$repo" && run python3 "$BIN/plan_check.py" "$TMP/plan-$label.md" --base -h 2>&1)
+  case "$out" in *"plan base '-h' is not a commit"*) out=refused ;; esac
+  eq "$label: plan base -h is not a commit" "$out" refused
 }
 
 GR="$TMP/git-repo"

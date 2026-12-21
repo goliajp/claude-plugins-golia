@@ -81,6 +81,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 TEXT="${WORDS[*]+"${WORDS[*]}"}"
+case "$BRANCH" in -*) echo "step.sh: branch '$BRANCH' is not a branch name" >&2; exit 2 ;; esac
 IFS=$'\037' read -r STATE TRY ATTEMPT CUR_TIER PLANVER PLANFILE STEPCLASS _BASE <<EOF
 $(view info "$ID")
 EOF
@@ -232,7 +233,8 @@ case "$CMD" in
     [ -n "$TEXT" ] || { echo "step.sh: done needs the evidence (a sha, a log, a reading)" >&2; exit 2; }
     need planned started
     first=${TEXT%% *}; sha=
-    if [[ ! "$first" =~ ^[Rr][Ee][Aa][Dd][Ii][Nn][Gg]([:=]|$) ]]; then
+    # a word that reads as an option is never a commit: alt has no --end-of-options and answers -h with its help
+    if [[ "$first" != -* && ! "$first" =~ ^[Rr][Ee][Aa][Dd][Ii][Nn][Gg]([:=]|$) ]]; then
       sha=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --verify -q "$first^{commit}" 2>/dev/null)
     fi
     KV=(); [ -z "$sha" ] || KV+=("step.sha=$sha")

@@ -215,7 +215,8 @@ if kind in ("review.result", "design.review"):
         vcs = [os.environ.get("ROTATION_VCS_BIN") or "git", "-C", os.environ.get("ROTATION_PROJECT_DIR") or os.getcwd()]
         sha = subprocess.run([*vcs, "rev-parse", "--verify", verdict["sha"] + "^{commit}"],
                              text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        if sha.returncode:
+        # git resolves ^HEAD to "^<sha>": only a bare commit id counts
+        if sha.returncode or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha.stdout.strip()):
             fail("review.sha does not resolve to a commit")
         verdict["sha"] = sha.stdout.strip()
         if verdict.get("verdict") == "pass":

@@ -174,7 +174,7 @@ def check(text, repo, base=None, bundle_v2=False):
     head, steps = parse(text)
     out = []
     base = base or head.get('base', '').strip('`')
-    if not base or subprocess.run([VCS_BIN, '-C', repo, 'cat-file', '-e', f'{base}^{{commit}}'], capture_output=True).returncode:
+    if not base or base.startswith('-') or subprocess.run([VCS_BIN, '-C', repo, 'cat-file', '-e', f'{base}^{{commit}}'], capture_output=True).returncode:
         return [f"FAIL plan base '{base}' is not a commit"]
     for k in ('goal', 'expect', 'budget'):
         if not head.get(k):
