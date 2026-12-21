@@ -209,8 +209,11 @@ if kind in ("review.result", "design.review"):
     if key == "review":
         if not isinstance(verdict.get("sha"), str) or not verdict["sha"]:
             fail("review.result needs review.sha=<reviewed commit>")
-        sha = subprocess.run(["git", "-C", os.environ.get("ROTATION_PROJECT_DIR") or os.getcwd(),
-                              "rev-parse", "--verify", "--end-of-options", verdict["sha"] + "^{commit}"],
+        # alt has no --end-of-options, so a value that would parse as an option is refused here
+        if verdict["sha"].startswith("-"):
+            fail("review.sha does not resolve to a commit")
+        vcs = [os.environ.get("ROTATION_VCS_BIN") or "git", "-C", os.environ.get("ROTATION_PROJECT_DIR") or os.getcwd()]
+        sha = subprocess.run([*vcs, "rev-parse", "--verify", verdict["sha"] + "^{commit}"],
                              text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         if sha.returncode:
             fail("review.sha does not resolve to a commit")
@@ -225,10 +228,8 @@ if kind in ("review.result", "design.review"):
                 clearance = ledger.events[state.released]
                 head = clearance.get("head")
                 if head:
-                    ago = subprocess.run(
-                        ["git", "-C", os.environ.get("ROTATION_PROJECT_DIR") or os.getcwd(),
-                         "merge-base", "--is-ancestor", head, verdict["sha"]],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    ago = subprocess.run([*vcs, "merge-base", "--is-ancestor", head, verdict["sha"]],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     if ago.returncode == 0 and not verdict["sha"].startswith(head):
                         doc["reviewBasis"] = state.release_event
     elif "sha" in verdict:

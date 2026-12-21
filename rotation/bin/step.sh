@@ -135,20 +135,20 @@ PYREL
 where_kv() {
   local top gd cd base
   if [ -z "$BRANCH" ]; then
-    gd=$(git rev-parse --absolute-git-dir 2>/dev/null); cd=$(cd "$(git rev-parse --git-common-dir 2>/dev/null || echo .)" 2>/dev/null && pwd)
-    top=$(git rev-parse --show-toplevel 2>/dev/null)
+    gd=$("$ROTATION_VCS_BIN" rev-parse --absolute-git-dir 2>/dev/null); cd=$(cd "$("$ROTATION_VCS_BIN" rev-parse --git-common-dir 2>/dev/null || echo .)" 2>/dev/null && pwd)
+    top=$("$ROTATION_VCS_BIN" rev-parse --show-toplevel 2>/dev/null)
     # a worker's linked worktree; a lane's own tree (ROTATION_LANE) is the lane, not a step's branch
     if [ -z "${ROTATION_LANE:-}" ] && [ -n "$gd" ] && [ -n "$cd" ] && [ "$gd" != "$cd" ] && [ "$top" != "$PROJECT_DIR" ]; then
-      BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+      BRANCH=$("$ROTATION_VCS_BIN" rev-parse --abbrev-ref HEAD 2>/dev/null)
       [ -n "$WORKTREE" ] || WORKTREE=$top
     fi
   fi
   base=""
-  [ -z "$BRANCH" ] || base=$(git -C "$PROJECT_DIR" rev-parse --verify -q "$BRANCH^{commit}" 2>/dev/null)
+  [ -z "$BRANCH" ] || base=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --verify -q "$BRANCH^{commit}" 2>/dev/null)
   # no branch of its own: the lane's head (its base branch in a lane), not the main tree's
   if [ -z "$base" ]; then
     base=$(autorun_git_head)
-    [ "$base" = unknown ] && base="" || base=$(git -C "$PROJECT_DIR" rev-parse --verify -q "$base^{commit}" 2>/dev/null)
+    [ "$base" = unknown ] && base="" || base=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --verify -q "$base^{commit}" 2>/dev/null)
   fi
   [ -z "$base" ] || echo "step.base=$base"
   [ -z "$BRANCH" ] || echo "step.branch=$BRANCH"
@@ -233,7 +233,7 @@ case "$CMD" in
     need planned started
     first=${TEXT%% *}; sha=
     if [[ ! "$first" =~ ^[Rr][Ee][Aa][Dd][Ii][Nn][Gg]([:=]|$) ]]; then
-      sha=$(git -C "$PROJECT_DIR" rev-parse --verify -q "$first^{commit}" 2>/dev/null)
+      sha=$("$ROTATION_VCS_BIN" -C "$PROJECT_DIR" rev-parse --verify -q "$first^{commit}" 2>/dev/null)
     fi
     KV=(); [ -z "$sha" ] || KV+=("step.sha=$sha")
     [ "${TRY:-0}" -gt 0 ] && KV+=("step.try=int:$TRY")

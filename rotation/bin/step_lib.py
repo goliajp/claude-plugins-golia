@@ -68,7 +68,7 @@ def bound(row, col):
 
 def git(repo, *args):
     try:
-        p = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=30)
+        p = subprocess.run([os.environ.get('ROTATION_VCS_BIN') or 'git', '-C', repo, *args], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return p.stdout.strip() if p.returncode == 0 else None

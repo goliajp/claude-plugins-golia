@@ -876,12 +876,12 @@ try:
             pass
 except OSError:
     pass
-import subprocess
+import os, subprocess
 trees = {}
 def tree(sha):
     sha = str(sha or "")
     if sha not in trees:
-        r = subprocess.run(["git", "-C", sys.argv[4], "rev-parse", "--verify", "--quiet", sha + "^{tree}"], capture_output=True, text=True)
+        r = subprocess.run([os.environ.get("ROTATION_VCS_BIN") or "git", "-C", sys.argv[4], "rev-parse", "--verify", "--quiet", sha + "^{tree}"], capture_output=True, text=True)
         trees[sha] = r.stdout.strip() if r.returncode == 0 else ""
     return trees[sha]
 def same(a, b):

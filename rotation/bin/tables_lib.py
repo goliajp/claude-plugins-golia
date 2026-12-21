@@ -79,7 +79,7 @@ def read(directory, name, required):
 def project_name():
     top = os.environ.get("ROTATION_PROJECT_DIR")
     if not top:
-        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
+        top = subprocess.run([os.environ.get("ROTATION_VCS_BIN") or "git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
     return os.path.basename(os.path.realpath(top)) if top else ""
 
 
