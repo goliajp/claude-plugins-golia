@@ -31,6 +31,7 @@ mkdir -p "$HOME"
 printf '[user]\n\tname = t\n\temail = t@t\n' > "$HOME/.gitconfig"  # the installed alt commits under it
 cleanup() { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
+export ALT_NO_DAEMON=1  # an altd started for a fixture would outlive its deleted repository
 . "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 pass=0
 fail=0

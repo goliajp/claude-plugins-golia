@@ -68,7 +68,7 @@ def bound(row, col):
 
 def git(repo, *args):
     try:
-        p = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=30)
+        p = subprocess.run([os.environ.get('ROTATION_VCS_BIN') or 'git', '-C', repo, *args], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return p.stdout.strip() if p.returncode == 0 else None
@@ -285,7 +285,9 @@ def claims_of(st, events):
 
 
 def crates(repo, sha, files):
-    tree = git(repo, 'ls-tree', '-r', '--name-only', sha) or ''
+    tree = git(repo, 'ls-tree', '-r', '--name-only', sha)
+    if tree is None:
+        return None
     roots = {os.path.dirname(p) for p in tree.split('\n') if os.path.basename(p) in ('Cargo.toml', 'package.json')}
     found = set()
     for f in files:
@@ -319,7 +321,7 @@ def usage_of(events, sid, since):
 def observed_class(rows, feats):
     for c in CLASSES:
         r = rows.get(c)
-        if r and all(bound(r, col) is None or (feats.get(k) or 0) <= bound(r, col) for k, col in SIZE):
+        if r and all(bound(r, col) is None or feats.get(k) is None or feats[k] <= bound(r, col) for k, col in SIZE):
             return c
     return 'hard'
 

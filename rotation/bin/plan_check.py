@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 
+VCS_BIN = os.environ.get('ROTATION_VCS_BIN') or 'git'
 FIELDS = ('class', 'intent', 'change', 'affected', 'claim', 'how', 'accept', 'expect', 'baseline', 'deps', 'return')
 # return is optional; a mech step's change may list files only and its how may be one list or command
 REQUIRED = ('class', 'intent', 'change', 'how', 'accept', 'expect', 'baseline', 'deps')
@@ -65,7 +66,7 @@ def bounds(cls):
 
 def at_base(repo, base, path):
     """the file's text at the base sha, else None"""
-    r = subprocess.run(['git', '-C', repo, 'show', f'{base}:{path}'], capture_output=True)
+    r = subprocess.run([VCS_BIN, '-C', repo, 'show', f'{base}:{path}'], capture_output=True)
     return r.stdout.decode('utf-8', 'replace') if r.returncode == 0 else None
 
 
@@ -173,7 +174,7 @@ def check(text, repo, base=None, bundle_v2=False):
     head, steps = parse(text)
     out = []
     base = base or head.get('base', '').strip('`')
-    if not base or subprocess.run(['git', '-C', repo, 'cat-file', '-e', f'{base}^{{commit}}'], capture_output=True).returncode:
+    if not base or base.startswith('-') or subprocess.run([VCS_BIN, '-C', repo, 'cat-file', '-e', f'{base}^{{commit}}'], capture_output=True).returncode:
         return [f"FAIL plan base '{base}' is not a commit"]
     for k in ('goal', 'expect', 'budget'):
         if not head.get(k):

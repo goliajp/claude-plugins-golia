@@ -45,7 +45,7 @@ def entry(e, text, basis=None):
 def branch_head(branch):
     if not branch:
         return None
-    r = subprocess.run(['git', '-C', os.environ.get('ROTATION_REPO') or '.', 'rev-parse', '--short', branch],
+    r = subprocess.run([os.environ.get('ROTATION_VCS_BIN') or 'git', '-C', os.environ.get('ROTATION_REPO') or '.', 'rev-parse', '--short', branch],
                        capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 else None
 
