@@ -12,6 +12,7 @@ export HOME="$TMP/home"  # the kernel's own tables, not ones published on this m
 mkdir -p "$HOME"
 printf '[user]\n\tname = t\n\temail = t@t\n' > "$HOME/.gitconfig"  # the installed alt commits under it
 trap 'rm -rf "${TMP:?}"' EXIT
+export ALT_NO_DAEMON=1  # an altd started for the fixture would outlive its deleted repository
 . "$HERE/fixtures/worker_backend.sh"; worker_backend subagent
 REALGIT=$(command -v git)
 pass=0
