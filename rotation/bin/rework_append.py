@@ -10,6 +10,7 @@ from dispatch_audit import read_events
 from dispatch_lib import manager_session
 from review_accounting import Reviews
 from review_append import ancillary, current_round, round_end
+from review_files import unchanged_since
 from review_identity import fields
 from rework_lib import calculate
 from step_lib import steps
@@ -130,7 +131,12 @@ def checked_step(record, path, rid):
         if state.status != "clear":
             return reject(record, state, f"the step is held for {state.status}")
         if state.released >= 0 and step.get("sha") not in state.passes:
-            return reject(record, state, "completion requires a fresh code review pass on this commit after redesign")
+            reviewed = state.content_passes.get(step.get("sha"))
+            if not reviewed:
+                return reject(record, state,
+                              "completion requires a fresh code review pass on this commit after redesign")
+            if not any(unchanged_since(os.environ["AUTORUN_EVENT_PROJECT"], files) for files in reviewed):
+                return reject(record, state, "the reviewed files changed after their code review pass")
     if kind in ("step.drop", "step.replan") and state.status in ("manager-hold", "closed"):
         return reject(record, state, "the step requires a manager ruling")
     return [record], 0

@@ -15,6 +15,7 @@ KERNEL_ENDS = ("SubagentStop", "HelperStop")
 class Reviews:
     def __init__(self, events, rid):
         self.events = [e for e in events if isinstance(e, dict) and rid and e.get("rotationId") == rid]
+        self.log = events
         self.rid = rid
         self.past_generations = {fields(fields(e.get("agent")).get("review")).get("dispatch")
                                  for e in events if isinstance(e, dict) and e.get("kind") == "agent.start"

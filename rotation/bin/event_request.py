@@ -219,6 +219,13 @@ if kind in ("review.result", "design.review"):
         if sha.returncode or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha.stdout.strip()):
             fail("review.sha does not resolve to a commit")
         verdict["sha"] = sha.stdout.strip()
+        if "contentBasis" in verdict:
+            fail("review.contentBasis is assigned by the kernel")
+        if "files" in verdict:
+            from review_files import read_files
+            verdict["files"], problem = read_files(os.environ["AUTORUN_EVENT_PROJECT"], verdict["files"], vcs[0], verdict["sha"])
+            if problem:
+                fail(problem)
         if verdict.get("verdict") == "pass":
             from dispatch_audit import read_events
             from review_accounting import Reviews
@@ -231,7 +238,7 @@ if kind in ("review.result", "design.review"):
                 if head:
                     ago = subprocess.run([*vcs, "merge-base", "--is-ancestor", head, verdict["sha"]],
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    if ago.returncode == 0 and not verdict["sha"].startswith(head):
+                    if ago.returncode == 0 and ("files" in verdict or not verdict["sha"].startswith(head)):
                         doc["reviewBasis"] = state.release_event
     elif "sha" in verdict:
         fail("design.review uses design.planVersion")

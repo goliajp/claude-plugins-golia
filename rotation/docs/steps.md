@@ -69,6 +69,16 @@ design.dispatch=<dispatch id>`. The canonical reviewer type is `reviewer` for im
 for design. The kernel derives the implementation try from the dispatch and numbers outcomes for each step and
 review type. The reviewed commit is recorded as a full object id. A change's implementer cannot review that change.
 
+When the reviewed files are in no commit (ignored, or kept outside version control), the commit id does not change
+with them. Add `review.files=list:<path>,<path>` to every implementation review of such a step, a fail included, and
+record the result before anything edits the files. Paths are relative to the project directory; a directory stands for
+every file under it, so name none that also collects logs or other output. The kernel reads the files and stores their
+sha256 in place of the list, and refuses a path that is missing or is in the reviewed commit. After a design clearance a
+pass must show something new: a commit after the clearance that no earlier review names, or, on an old commit (the one
+at the clearance included), files whose content differs from every earlier review that recorded them. That pass is
+refused when the last review before the clearance recorded no `review.files`, or when a file an earlier review recorded
+still exists and is left out. `step.sh done` on that commit is then refused if the files changed after the pass.
+
 For Claude, copy the allowed Agent dispatch id and the actual agent id returned by the call. To submit before the
 completion hook, the dispatcher registers the identity first with `event.sh agent.start agent.name= agent.id=
 agent.role=reviewer agent.review.family=claude agent.review.type=<reviewer or reviewer-plan>
