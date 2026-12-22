@@ -45,6 +45,9 @@
 #                             round has an agent.start and no agent.end (the executor waits on it in a
 #                             foreground call), not before ROTATION_OPEN_WORKER_STALE (default 7200 s) after
 #                             the oldest one's start; the line then reads `STALE <role> <name> open for …`
+#                             A lane with no executor is reported once by --all without --once: the report is
+#                             recorded (stale.reported), and the next --all watches the other lanes on without
+#                             repeating it until an event follows in that lane, or for ROTATION_IDLE_LANE_MAX seconds
 #   QUOTA          (exit 12)  the last quota.hit's reset time has passed and neither an executor event nor a
 #                             manager.resume followed it (the manager's own segments and other manager.*
 #                             events do not count, for WAKE either)
@@ -137,9 +140,8 @@ fi
 if [ "$ALL" -eq 1 ]; then
   . "$SCRIPT_DIR/lane_lib.sh"
   # one floor for every lane, taken now, handed to each one-pass child (ROTATION_WATCH_FLOOR)
-  ALL_FLOOR=$(date +%s)
-  [ "$ONCE" -eq 1 ] && ALL_FLOOR=0
-  export ROTATION_WATCH_FLOOR="$ALL_FLOOR"
+  AUTORUN_LANE_VARS=()
+  [ "$ONCE" -eq 1 ] || AUTORUN_LANE_VARS=("ROTATION_WATCH_FLOOR=$(date +%s)" ROTATION_WATCH_ALL=1)
   while :; do
     out=$(autorun_run_all "$SCRIPT_DIR/watchdog.sh" --once \
       --stale "$STALE" --wake "$WAKE" --stopped "$STOPPED" --dirty "$DIRTY")
@@ -175,6 +177,15 @@ while :; do
   if [ "$rc" -eq 17 ]; then
     autorun_record_event deviation.reported "reported=raw:${line#*$'\n'}"
     line=${line%%$'\n'*}
+  fi
+  # a lane nobody works on is reported once to the manager that watches every lane: the next --all does not repeat it
+  if [ "$rc" -eq 11 ] && [[ $line == *$'\n'* ]]; then
+    if [ -n "${ROTATION_WATCH_ALL:-}" ]; then
+      autorun_record_event stale.reported "stale=raw:${line#*$'\n'}"
+      line="${line%%$'\n'*} · no executor: reported once, the next watchdog.sh --all is quiet about this lane until something is recorded in it"
+    else
+      line=${line%%$'\n'*}
+    fi
   fi
   # the close reported is reported: the next CLOSE-OVERDUE of this round waits another ROTATION_CLOSE_LIMIT_SEC
   if [ "$rc" -eq 18 ]; then

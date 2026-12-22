@@ -1,7 +1,7 @@
 # event kinds, kept with the kernel. event.sh checks a kind's required fields by this table; recover_lib.py and
 # watchdog.sh count an event as the executor's activity only when its row says activity=yes. A kind with no row
-# (exact, else the longest `<prefix>.*` row) is written all the same, with a line on stderr, and never counts as
-# activity. An event whose agent.role is manager is never activity, whatever its row says.
+# (exact, else the longest `<prefix>.*` row) is refused by event.sh unless rotation.conf names it in
+# ROTATION_EVENT_KINDS; in a log it never counts as activity. An event whose agent.role is manager is never activity, whatever its row says.
 # columns: kind (exact, or <prefix>.* for a family), writer (manager | executor | hook | job), activity (yes | no),
 #          required (space-separated dotted keys that must be present and non-empty; - none), note
 kind	writer	activity	required	note
@@ -41,6 +41,7 @@ preflight.end	job	yes	-	adapter_run.sh preflight
 close.plan	job	yes	-	close_plan.sh
 close.result	job	yes	-	close segments
 close.overdue	job	no	close.rid	watchdog.sh: a close past ROTATION_CLOSE_LIMIT_SEC, reported
+stale.reported	job	no	-	watchdog.sh --all: a lane without an executor, reported as STALE
 report.saved	executor	yes	-	report_save.sh
 stamp.carried	executor	yes	-	carry_stamp.sh
 stamp.written	job	yes	-	-

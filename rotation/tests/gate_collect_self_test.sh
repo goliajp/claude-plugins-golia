@@ -158,7 +158,7 @@ gate "$S" >/dev/null 2>&1; lost "$S"
 refused "a gate.end of an earlier run of the sha" 6 "$S"
 # an event appended between the snapshot and the append (the fetch command writes one)
 cat > "$TMP/fetch_hook.sh" <<'EOF'
-bash "$KBIN/event.sh" note.hook note.text=x >/dev/null 2>&1
+bash "$KBIN/event.sh" harness.note note.text=x >/dev/null 2>&1
 sh -c "cat $2" > "$3"
 EOF
 S=$(newc); lost "$S"; project_sh "export ROTATION_GATE_COLLECT_FETCH_CMD=$TMP/fetch_hook.sh"

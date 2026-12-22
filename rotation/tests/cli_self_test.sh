@@ -295,7 +295,7 @@ round.sh|next|round.sh next
 state.sh|bundle --json|state.sh bundle --json
 EOF
 ok "8 every shim has a case above" "$(cd "$S/.claude/rotation" && printf '%s\n' *.sh | grep -c .)" "30"
-(cd "$S/.claude" && bash "$S/.claude/rotation/event.sh" cli.note note.kind=shim >/dev/null 2>&1)
+(cd "$S/.claude" && bash "$S/.claude/rotation/event.sh" harness.note note.kind=shim >/dev/null 2>&1)
 ok "8 a real call through a hardev shim writes the project's event" "$(grep -c '"shim"' "$S/.claude/rotation-state/events.jsonl" 2>/dev/null)" "1"
 (cd "$S" && CLAUDE_PLUGIN_ROOT="$ROOT" bash "$BIN/init.sh" --lane plat --shims hardev >/dev/null 2>&1)
 out=$(cd "$S" && HARDEV_DRY_RUN=1 bash .claude/rotation-lanes/plat/onboard_check.sh)

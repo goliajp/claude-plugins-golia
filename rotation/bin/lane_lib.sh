@@ -71,6 +71,7 @@ autorun_lane_of_cwd() {
 # Each child starts from the environment this process was called with (lib.sh's _ROTATION_ENTRY_EXPORTS), not
 # from this process's: project.sh and rotation.conf export their values, and a lane's project.sh written as
 # `${ROTATION_STAMP_DIR:-…}` would keep the value the lane loaded here, not its own.
+# AUTORUN_LANE_VARS (an array of NAME=value) is what the caller hands each child on top of that.
 # The overrides a single-lane self-test may set are dropped for the children: each lane's own paths apply.
 autorun_run_all() {
   local script=$1 worst=0 rc val name
@@ -80,7 +81,8 @@ autorun_run_all() {
     env -i "$BASH" -c 'eval "$1"; shift; exec "$@"' autorun-lane "$_ROTATION_ENTRY_EXPORTS" \
       env -u ROTATION_STATE_DIR -u ROTATION_CONF -u ROTATION_PROJECT_SH -u ROTATION_EVENTS_LOG -u ROTATION_ROTATIONS_LOG \
       -u HARDEV_EVENTS_LOG -u HARDEV_ROTATIONS_LOG -u ROTATION_HANDOFF_FILE -u HARDEV_HANDOFF_FILE -u ROTATION_MANAGER_ACTIVE -u ROTATION_REPO \
-      ROTATION_LANE="$val" ROTATION_PROJECT_DIR="$PROJECT_DIR" bash "$script" "$@"
+      ROTATION_LANE="$val" ROTATION_PROJECT_DIR="$PROJECT_DIR" \
+      ${AUTORUN_LANE_VARS[@]+"${AUTORUN_LANE_VARS[@]}"} bash "$script" "$@"
     rc=$?
     [ "$rc" -le "$worst" ] || worst=$rc
   done 3< <(autorun_lanes)

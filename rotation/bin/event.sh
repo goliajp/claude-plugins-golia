@@ -11,9 +11,14 @@
 #   remote.start      remote.kind= remote.log=  [remote.sha= remote.marker=<regexp of the terminal line> remote.host=]
 #                     [remote.platforms=list:<p>,<p>  — a multi-platform gate's summary row: the platforms it expects]
 #                     [remote.pid=int: remote.pidStart= remote.launcher=int:]  — remote_run.sh adds these three
-#   remote.end        remote.log= (or remote.kind= + remote.sha=)  [remote.status=ok|fail|abandoned|timeout remote.rc=int:]
+#                     when an earlier run of the same local log has ended, the kernel adds remote.logFrom, where
+#                     this run begins in it: recovery looks for the marker from there on. Record it before the job
+#                     starts to write. A log on another host has none: give each run its own log there
+#   remote.end        remote.log= (or remote.kind= + remote.sha=)  [remote.status=ok|fail|abandoned|timeout|no-result remote.rc=int:]
 #                     remote.rc 75 or 124 (a wait that ran out, `timeout`'s code) with remote.status=ok is not
-#                     recorded as ok: the status is written as timeout and a line on stderr says so
+#                     recorded as ok: the status is written as timeout and a line on stderr says so.
+#                     remote.rc 3 with remote.status=fail of a close or bench job (no runner taken, or the runner
+#                     lost) is written as no-result the same way: nothing was found to be wrong
 #   remote.lost       remote.kind= remote.log= remote.reason=ssh-255|no-marker  [remote.sha= remote.marker= remote.host=
 #                     remote.pid=int: remote.platform= remote.rc=int:]  — adapter_run.sh gate: the job's end was not
 #                     obtained; it is not an end, and `adapter_run.sh gate --collect <sha>` records the end
@@ -23,6 +28,8 @@
 #   executor.waiting  remote.log= remote.marker= [remote.host=]   or   workers=list:<name>,<name>
 #                     and/or waiting.window=<name>: held while that window is open (window.sh); refused when no
 #                     lane's events log has a window.open of that name
+#                     and/or waiting.process=int:<pid>: held while that registered shell (process.start) runs, for a
+#                     local queue or build such as `studio-build …`; refused when it is not registered or not running
 #   window.open / window.extend   window.name= window.until=int:<epoch> window.untilAt=<ISO> [window.host= window.reason=]
 #   window.close      window.name= [window.reason=]          — window.sh writes these three; call it, not this
 #   quota.hit         quota.resets=<epoch | ISO time | HH:MM local>  [quota.agent=<name or id>]
@@ -61,7 +68,10 @@
 # .claude/lanes/<lane>/, or a worktree on a lane's branch): there the first lane's log is what the links resolve
 # to, and the event would land in the wrong lane's chain. The lane's shim sets ROTATION_LANE.
 #
-# exit: 0 recorded · 2 usage, a required key missing, or a lane's tree without ROTATION_LANE
+# A kind is one of kinds.tsv (its own row, or a `<prefix>.*` row), or one the project names in ROTATION_EVENT_KINDS
+# (rotation.conf); any other is refused.
+#
+# exit: 0 recorded · 2 usage, an unknown kind, a required key missing, or a lane's tree without ROTATION_LANE
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
