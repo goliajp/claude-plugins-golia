@@ -9,6 +9,7 @@ from pathlib import Path
 from dispatch_audit import CHECK_KINDS, read_events
 from dispatch_step import tries
 from review_accounting import Reviews
+from review_files import ReviewedFiles, content_problem
 from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_problem
 from review_lifecycle import originating_round
 from review_results import result_problem
@@ -58,6 +59,29 @@ def ancillary(record, kind, key, value, reuse_id=False):
     return row
 
 
+def stale_problem(ledger, state, verdict, row, release_proof):
+    """why a pass may belong to the design before the clearance: its commit, or the content of review.files when the
+    commit is an old one, must be new, and so must its dispatch"""
+    if not state.release_event or release_proof != state.release_event:
+        return ("review.sha must identify a commit after the recorded design clearance "
+                "(for files that are in no commit, name them in review.files)")
+    release = ledger.events[state.released]
+    old_commit = verdict["sha"] in state.earlier_shas or verdict["sha"].startswith(release["head"])
+    if old_commit and "files" not in verdict:
+        return ("the reviewed commit was already recorded before design clearance "
+                "(for files that are in no commit, name them in review.files)")
+    if "files" in verdict:
+        reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git",
+                               verdict["sha"])
+        if problem := content_problem(reader, ledger, release, verdict, old_commit):
+            return problem
+    if old_commit:
+        verdict["contentBasis"] = state.release_event
+    if not any(event.get("id") == row["evidence"] for event in ledger.events[state.released + 1:]):
+        return "dispatch predates the latest design clearance"
+    return None
+
+
 def check_submission(kind, doc, ledger, release_proof):
     if kind == "agent.start":
         return None, ledger.registration_problem(fields(doc.get("agent")))
@@ -91,13 +115,8 @@ def check_submission(kind, doc, ledger, release_proof):
         if state.status != "clear":
             problem = "redesign-open", f"step {verdict['step']} is held for {state.status}"
         elif state.released >= 0:
-            post_release = ledger.events[state.released + 1:]
-            if not state.release_event or release_proof != state.release_event:
-                problem = "stale-design", "review.sha must identify a commit after the recorded design clearance"
-            elif verdict.get("sha") in state.earlier_shas:
-                problem = "stale-design", "the reviewed commit was already recorded before design clearance"
-            elif not any(event.get("id") == row["evidence"] for event in post_release):
-                problem = "stale-design", "dispatch predates the latest design clearance"
+            stale = stale_problem(ledger, state, verdict, row, release_proof)
+            problem = ("stale-design", stale) if stale else None
     if problem is None:
         return None, None
     label, reason = problem

@@ -39,6 +39,11 @@
 #                     permit.effort= permit.step=<the step of the dispatch it allows> [permit.attempt=int: permit.tier=]
 #                     — one escalated dispatch of that type and step, in the round it is issued in (the event's
 #                     rotationId). Anyone who can run this script can issue one: who may is not checked yet
+#   review.result     review.step= review.sha=<commit> review.verdict=pass|fail review.points=int: review.reviewer=
+#                     review.dispatch= [review.files=list:<path>,<path>]
+#                     review.files names reviewed files that are in no commit (paths from the project directory); the
+#                     kernel stores their sha256. After a design clearance a pass on an old commit counts only when
+#                     these files changed since the reviews before it
 #   design.review     design.step= design.try=int: design.verdict=pass|fail design.reviewer= design.dispatch=
 #                     a qualifying pass clears the first redesign. Two effective code failures record step.redesign;
 #                     a repeated redesign needs a manager ruling.
@@ -81,7 +86,7 @@ case "$KIND" in review.rejected|review.unlinked|step.redesign|step.rejected|step
 case "$KIND" in
   review.result|design.review|agent.start|agent.end|step.done|step.drop|step.replan|step.ruling|step.add) export ROTATION_REVIEW_ROUND="$(autorun_current_rotation_id)" ;;
 esac
-pairs=$(python3 "$SCRIPT_DIR/event_request.py" "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@") || exit 2
+pairs=$(AUTORUN_EVENT_PROJECT="$PROJECT_DIR" python3 "$SCRIPT_DIR/event_request.py" "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@") || exit 2
 args=()
 while IFS= read -r line; do
   [ -n "$line" ] && args+=("$line")

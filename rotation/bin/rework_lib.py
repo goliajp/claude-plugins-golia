@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from dispatch_audit import CHECK_KINDS
 from review_accounting import Reviews
+from review_files import recorded
 from review_identity import fields
 from step_lib import steps
 
@@ -21,6 +22,7 @@ class Rework:
     failures: list = field(default_factory=list)
     accepted_failures: set = field(default_factory=set)
     passes: set = field(default_factory=set)
+    content_passes: dict = field(default_factory=dict)  # commit id: {event id: pass that names review.files}
     earlier_shas: set = field(default_factory=set)
     pass_events: set = field(default_factory=set)
     transitions: list = field(default_factory=list)
@@ -31,8 +33,12 @@ class Rework:
         self.status = "clear"
         self.released = at
         self.failures.clear()
-        self.passes.clear()
+        self.clear_passes()
         self.pass_events.clear()
+
+    def clear_passes(self):
+        self.passes.clear()
+        self.content_passes.clear()
 
 
 def design_review_limit():
@@ -111,7 +117,7 @@ def calculate(ledger, step, ordered=None):
         elif kind == "step.ruling":
             state.entered = at
             state.status = "design-required" if body["action"] == "change-plan" else "closed"
-            state.passes.clear()
+            state.clear_passes()
         elif kind == "design.review":
             if (body.get("verdict") == "pass" and state.status in ("redesign", "design-required")
                     and launch > state.entered
@@ -125,8 +131,12 @@ def calculate(ledger, step, ordered=None):
                 state.earlier_shas.add(event.get("head"))
         elif state.status == "clear" and min(submitted, launch) > state.released:
             if body.get("verdict") == "pass":
-                if body.get("dispatch") and body.get("sha") and body["sha"] not in state.earlier_shas:
-                    state.passes.add(body["sha"])
+                fresh = body.get("dispatch") and body.get("sha") and body["sha"] not in state.earlier_shas
+                if fresh or (body.get("contentBasis") and body["contentBasis"] == state.release_event):
+                    if recorded(body):
+                        state.content_passes.setdefault(body["sha"], {})[event.get("id")] = body
+                    else:
+                        state.passes.add(body["sha"])
                     state.pass_events.add(event.get("id"))
             elif body.get("verdict") == "fail":
                 state.failures.append(event.get("id") or f"line-{submitted + 1}")
@@ -135,7 +145,7 @@ def calculate(ledger, step, ordered=None):
                     state.count += 1
                     state.entered = at
                     state.status = "redesign" if state.count == 1 else "manager-hold"
-                    state.passes.clear()
+                    state.clear_passes()
                     state.transitions.append({"id": step, "schema": 2, "ordinal": state.count,
                                               "fails": 2, "reviews": list(state.failures),
                                               "hold": "design" if state.count == 1 else "manager"})

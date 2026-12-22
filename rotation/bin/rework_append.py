@@ -107,6 +107,7 @@ def checked_step(record, path, rid):
     ledger = Reviews(events, rid)
     kind = record["kind"]
     step = record["step"]
+    on_disk = record.pop("reviewedFiles", {})
     state = calculate(ledger, step["id"])
     active = current_round()
     closed = round_end(events, rid) if rid else {}
@@ -129,8 +130,15 @@ def checked_step(record, path, rid):
     if kind == "step.done":
         if state.status != "clear":
             return reject(record, state, f"the step is held for {state.status}")
-        if state.released >= 0 and step.get("sha") not in state.passes:
-            return reject(record, state, "completion requires a fresh code review pass on this commit after redesign")
+        if state.released >= 0:
+            reviewed = state.content_passes.get(step.get("sha"), {})
+            if not reviewed and step.get("sha") not in state.passes:
+                return reject(record, state,
+                              "completion requires a fresh code review pass on this commit after redesign")
+            problems = [on_disk.get(ident, "a code review pass was recorded meanwhile; run step done again")
+                        for ident in reviewed]
+            if problems and all(problems):
+                return reject(record, state, problems[-1])
     if kind in ("step.drop", "step.replan") and state.status in ("manager-hold", "closed"):
         return reject(record, state, "the step requires a manager ruling")
     return [record], 0
