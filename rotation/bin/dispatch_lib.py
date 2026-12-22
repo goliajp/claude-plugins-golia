@@ -45,7 +45,7 @@ from review_lifecycle import late_stop, lifecycle, originating_round  # noqa: E4
 from manager_auth import manager_session  # noqa: E402,F401
 from permit_lib import claim, free_permits, model_matches, permit_fits  # noqa: E402
 from tables_lib import Tables  # noqa: E402
-from transcript_lib import actual, first_prompt, own_running_tasks, tool_use_id  # noqa: E402
+from transcript_lib import actual, first_prompt, own_running_tasks, started_by, tool_use_id  # noqa: E402
 
 # a dispatch's description starts with `<step>#<attempt>` (`s3#2 fix the parser`): the step it runs and the how-many-th try
 STEP_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)#([0-9]+)(?:\s|$)")
@@ -213,7 +213,7 @@ def stop(payload, log, kdir):
     # an agent checked at an earlier stop (an executor stops once per reply) keeps the dispatch it was matched to
     linked = next((e["check"] for e in reversed(events) if e.get("kind") in CHECK_KINDS
                    and isinstance(e.get("check"), dict) and e["check"].get("agentId") == agent_id), None)
-    tid = tool_use_id(path)
+    tid = tool_use_id(path) or started_by(agent_id)
     if late := late_stop(events, os.environ.get("ROTATION_CURRENT_ID"), agent_id, tid, linked, start):
         return [late]
     dispatch = None

@@ -22,10 +22,27 @@ def config_dirs():
     return [d for d in dirs if d] + sorted(glob.glob(os.path.join(home, '.claude-*')))
 
 
-def find_transcript(aid, session):
+def project_dirs():
+    """<config>/projects of every config directory, one per real directory: accounts side by side may share it"""
+    real = {}
+    for d in config_dirs():
+        path = os.path.join(d, 'projects')
+        real.setdefault(os.path.realpath(path), path)
+    return list(real.values())
+
+
+def agent_files(aid, suffix):
+    """agent-<aid><suffix> under every session of every project: one per session the agent wrote in, as /clear, /branch
+    and /resume take a process with its running agents to another session. Claude Code never reuses the id"""
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', aid or ''):
+        return []
+    return [p for d in project_dirs() for p in glob.glob(os.path.join(d, '*', '*', 'subagents', f'agent-{aid}{suffix}'))]
+
+
+def find_transcript(aid, session, anywhere=True):
     """the newest <config>/projects/*/<session>/subagents/agent-<aid>.jsonl under any config directory, else the
     newest agent-<aid>.jsonl under any session, else None. without a session on record (a worker's agent.start never
-    carries one), by the id alone"""
+    carries one), by the id alone. anywhere=False: under that session only, which spares the search of every session"""
     if not aid:
         return None
     if session and session.startswith('codex:'):
@@ -39,15 +56,13 @@ def find_transcript(aid, session):
                  for path in glob.glob(os.path.join(root, 'sessions', '*', '*', '*', f'rollout-*-{aid}.jsonl'))]
         return max(paths, key=os.path.getmtime, default=None)
     found = {}
-    for d in config_dirs() if session else ():
-        for path in glob.glob(os.path.join(d, 'projects', '*', session, 'subagents', f'agent-{aid}.jsonl')):
+    for d in project_dirs() if session else ():
+        for path in glob.glob(os.path.join(d, '*', session, 'subagents', f'agent-{aid}.jsonl')):
             found[os.path.realpath(path)] = path
     # not under that session: an agent started from another session (a background start, a manager restarted under
-    # another account) is still found by its id, which Claude Code never reuses
-    if not found and re.fullmatch(r'[A-Za-z0-9_-]+', aid):
-        for d in config_dirs():
-            for path in glob.glob(os.path.join(d, 'projects', '*', '*', 'subagents', f'agent-{aid}.jsonl')):
-                found[os.path.realpath(path)] = path
+    # another account) is still found by its id
+    if not found and anywhere:
+        found = {os.path.realpath(path): path for path in agent_files(aid, '.jsonl')}
     return found[max(found, key=os.path.getmtime)] if found else None
 
 
@@ -127,7 +142,7 @@ def last_turn(path):
 
 def final_text(path):
     """the text of the transcript's last user / assistant entry when it is a finished reply (an assistant entry with
-    no tool call), else None; read like last_turn"""
+    no tool call, nor text ahead of one: that carries stop_reason tool_use), else None; read like last_turn"""
     try:
         with open(path, 'rb') as f:
             f.seek(0, os.SEEK_END)
@@ -154,13 +169,35 @@ def final_text(path):
             return None
         if kind != 'assistant':
             continue
-        content = (entry.get('message') or {}).get('content') or []
+        message = entry.get('message') or {}
+        content = message.get('content') or []
+        if message.get('stop_reason') == 'tool_use':
+            return None
         if isinstance(content, str):
             return content
         if any(isinstance(c, dict) and c.get('type') == 'tool_use' for c in content):
             return None
         return '\n'.join(c.get('text') or '' for c in content if isinstance(c, dict) and c.get('type') == 'text')
     return None
+
+
+def interrupted(path):
+    """whether the agent of this transcript was stopped by hand: its last user / assistant entry is the note Claude
+    Code leaves then"""
+    with open(path, 'rb') as f:
+        f.seek(0, os.SEEK_END)
+        f.seek(max(0, f.tell() - 262144))
+        tail = f.read().decode('utf-8', 'replace').splitlines()
+    for line in reversed(tail):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get('type') in ('user', 'assistant'):
+            content = (entry.get('message') or {}).get('content') or []
+            texts = [content] if isinstance(content, str) else [c.get('text') or '' for c in content if isinstance(c, dict)]
+            return entry['type'] == 'user' and any(t.startswith('[Request interrupted by user') for t in texts)
+    return False
 
 
 def first_prompt(path):
@@ -223,23 +260,27 @@ def actual(path):
 
 def own_running_tasks(path, bg):
     """the shells and monitors the payload's background_tasks lists as running that this agent started itself (their
-    id is in one of its transcript's tool results): an agent that ends its reply while one of them runs has paused to
-    wait for it, and the task's notification starts it again. The list also holds the spawning session's own tasks and
-    the subagents (the agent itself among them, always `running` at its stop), which say nothing about this agent"""
+    id is in a tool result of its transcript, or of the one it wrote before its process changed session): an agent that
+    ends its reply while one of them runs has paused to wait for it, and the task's notification starts it again. The
+    list also holds the spawning session's own tasks and the subagents (the agent itself among them, always `running` at
+    its stop), which say nothing about this agent"""
     ids = [t.get("id") for t in bg if isinstance(t, dict) and t.get("status") == "running" and t.get("type") != "subagent"
            and isinstance(t.get("id"), str) and t.get("id")] if isinstance(bg, list) else []
     if not ids or not path or not os.path.isfile(path):
         return []
+    aid = os.path.splitext(os.path.basename(path))[0].removeprefix("agent-")
     found = set()
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for raw in f:
-            if '"tool_result"' not in raw:
-                continue
-            found.update(i for i in ids if i in raw)
+    for p in {os.path.realpath(p) for p in (path, *agent_files(aid, ".jsonl"))}:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                if '"tool_result"' not in raw:
+                    continue
+                found.update(i for i in ids if i in raw)
     return [i for i in ids if i in found]
 
 
 def tool_use_id(path):
+    """the id of the Agent call that started the agent of this transcript, from the .meta.json beside it"""
     if not path:
         return None
     meta = path[:-len(".jsonl")] + ".meta.json" if path.endswith(".jsonl") else None
@@ -247,3 +288,10 @@ def tool_use_id(path):
         return json.load(open(meta)).get("toolUseId") if meta else None
     except (OSError, ValueError):
         return None
+
+
+def started_by(aid):
+    """the same id, from any session the agent has files under: after /resume its transcript goes on in the later session
+    with no .meta.json beside it, or one without the id. None when they name different calls: which one cannot be told"""
+    ids = {tool_use_id(p.removesuffix(".meta.json") + ".jsonl") for p in agent_files(aid, ".meta.json")} - {None}
+    return ids.pop() if len(ids) == 1 else None
