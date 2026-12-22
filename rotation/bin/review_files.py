@@ -23,7 +23,7 @@ class Unreadable(Exception):
 def digest(path):
     """sha256 of a file, or of the target text of a link that leads nowhere"""
     total = hashlib.sha256()
-    if path.is_symlink() and not path.exists():
+    if path.is_symlink() and not os.path.exists(path):
         total.update(b"link\0" + os.fsencode(os.readlink(path)))
         return total.hexdigest()
     with path.open("rb") as source:
@@ -69,7 +69,7 @@ def as_on_disk(path):
             names = os.listdir(exact)
         except OSError:
             names = [name]
-        if name not in names and (exact / name).exists():
+        if name not in names and os.path.exists(exact / name):
             name = next((other for other in names if plain(other) == plain(name)), name)
         exact /= name
     return exact
@@ -109,7 +109,7 @@ class ReviewedFiles:
             full = as_on_disk(Path(os.path.realpath(full.parent)) / full.name)
             if self.root.is_relative_to(full) or self.root.is_relative_to(os.path.realpath(full)):
                 raise Unreadable(f"{name} holds the whole project; name the reviewed files")
-            if not full.exists():
+            if not os.path.exists(full):
                 raise Unreadable(f"no file or directory {name}")
             if self.committed(full):
                 raise Unreadable(f"{name} is in the reviewed commit; name only files that are in no commit")
@@ -127,7 +127,7 @@ class ReviewedFiles:
                     raise Unreadable(f"cannot read {path}: {error.strerror}") from error
         if not files:
             raise Unreadable("the named directories hold no file")
-        if sum(len(os.fsencode(path)) + 72 for path in files) > LIST_BYTES:
+        if sum(len(os.fsencode(path)) + 72 for path in [*files, *roots]) > LIST_BYTES:
             raise Unreadable("too many files to record; name the reviewed files")
         return files, sorted(roots)
 

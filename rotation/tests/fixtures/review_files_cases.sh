@@ -204,6 +204,9 @@ unreadable_cases() {
   denied "$BACKEND: a directory with no file is refused" 'hold no file' code odd odd-empty fail job/empty
   (cd "$REPO/job/many" && seq -f 'file-%05.0f' 1 1500 | xargs touch)
   denied "$BACKEND: more files than an event can hold are refused" 'too many files' code odd odd-many fail job/many
+  new_step listed
+  recorded "$BACKEND: a list near the limit is recorded" code listed listed-many fail \
+    "$(cd "$REPO" && seq -f 'job/many/file-%05.0f' 1 540 | paste -sd, -)"
   if [ "$(id -u)" -eq 0 ]; then skip=$((skip + 1)); echo "SKIP $BACKEND: root reads every file"; return; fi
   chmod 0 "$REPO/job/odd/sub"
   denied "$BACKEND: an unreadable directory is refused by name" 'cannot read' code odd odd-dir fail job/odd
