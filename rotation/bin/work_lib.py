@@ -49,6 +49,11 @@ def dispatches(events, work):
             and e["dispatch"].get("decision") == "allow" and e["dispatch"].get("work") == work]
 
 
+def top_rev(events, work):
+    """the rev of a launch that names none: the work's highest so far, so a new try of a revised step needs no count"""
+    return max((d.get("rev") or 1 for d in dispatches(events, work)), default=1)
+
+
 def judge(events, work, rev, attempt, sha):
     """what a launch of this work, rev, try and content does: (go | exists | conflict | refuse | stale, detail)"""
     known = dispatches(events, work)

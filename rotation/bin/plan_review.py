@@ -29,7 +29,7 @@ def submitted(a):
     """(the plan a launch with --plan submits, None), or (None, why it cannot)"""
     if a.type != "reviewer-plan":
         return None, "--plan goes with reviewer-plan"
-    if a.step is not None or a.work is not None or a.rev != 1:
+    if a.step is not None or a.work is not None or a.rev is not None:
         return None, "--plan takes no --step, --try, --work or --rev: the plan file and its content are the work"
     try:
         sha = sha_of(a.plan)

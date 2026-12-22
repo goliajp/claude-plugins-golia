@@ -45,9 +45,9 @@ def arguments(argv):
     p.add_argument("--family", choices=FAMILIES)
     p.add_argument("--worktree")
     p.add_argument("--work")
-    p.add_argument("--rev", type=int, default=1)
+    p.add_argument("--rev", type=int)
     a = p.parse_args(argv)
-    if a.work is not None and not work_lib.WORK.fullmatch(a.work) or a.rev < 1:
+    if a.work is not None and not work_lib.WORK.fullmatch(a.work) or a.rev is not None and a.rev < 1:
         die("--work is a work id ([A-Za-z0-9._-]), --rev a positive number")
     if (a.step is None) != (a.attempt is None):
         die("--step and --try go together")
@@ -188,6 +188,7 @@ def enroll(a, role, row, ident, round_id, title, started):
 def judged(a, log, work, sha):
     """the work_lib verdict on this launch; prints EXISTS and exits 0 when the work runs already"""
     events = read_events(log)
+    a.rev = a.rev or work_lib.top_rev(events, work)
     verdict, found = work_lib.judge(plan_review.not_cancelled(events, a.since) if a.plan else events, work, a.rev, a.attempt, sha)
     if verdict == "exists":
         print(f"EXISTS dispatch={found['id']} work={work} rev={a.rev}")
@@ -226,12 +227,13 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
            "projectType": False, "mismatch": [], "held": held, "tables": tables.shas,
            **dispatch_step.tries(read_events(log), round_id, a.type, a.step, a.attempt)}
     work, compared = work_lib.work_of(a, round_id, ident)
-    doc.update(work=work, rev=a.rev, contentSha=a.plan["sha256"] if a.plan else work_lib.sha_of(a.task_file))
+    doc.update(work=work, rev=a.rev or 1, contentSha=a.plan["sha256"] if a.plan else work_lib.sha_of(a.task_file))
     if a.plan:
         doc["plan"] = a.plan
     with work_lib.locked(state_dir) if compared else contextlib.nullcontext():
         if compared and not refused:
             claim(a, log, state_dir, work, doc["contentSha"])
+            doc["rev"] = a.rev
         if record("agent.dispatch", round_id, dispatch=doc) != 0:
             die("the dispatch could not be recorded; nothing was started", 1)
     if refused:

@@ -119,6 +119,22 @@ eq "$M: rev 1's pass clears the redesign" "$(py hold)" clear
 started reviewer-plan --step s1 --try 2 --rev 2 --task-file "$TASK2"
 eq "$M: once rev 2 is dispatched, the pass collected for rev 1 no longer counts" "$rc $(py hold)" '0 redesign'
 
+# without --rev a launch takes the work's highest rev
+fresh "$M"
+redesign
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+started reviewer-plan --step s1 --try 2 --rev 2 --task-file "$TASK2"
+started reviewer-plan --step s1 --try 3 --task-file "$TASK"
+eq "$M: a new try without --rev starts under the highest rev of the work" "$rc $(launched) $(py 'last("agent.dispatch")["dispatch"]["rev"]')" '0 3 2'
+finish 1703
+collected
+eq "$M: …and its pass counts" "$(py hold)" clear
+out=$(launch reviewer-plan --step s1 --try 4 --rev 1 --task-file "$TASK" 2>&1); rc=$?
+eq "$M: …a lower rev named is still refused" "$rc $(launched)" '2 3'
+cancel "$RP" >/dev/null 2>&1
+out=$(launch reviewer-plan --step s1 --try 3 --task-file "$TASK2" 2>&1); rc=$?
+eq "$M: …the same try with other content is no silent second start" "$rc $(launched)" '2 3'
+
 # ── cancel ──────────────────────────────────────────────────────────────
 fresh "$M"
 redesign
