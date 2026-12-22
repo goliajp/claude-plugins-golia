@@ -5,10 +5,11 @@ import os
 import sys
 
 import kinds_lib
-from proc_lib import same_process
+from proc_lib import process_started, same_process, session_process
 from helper_lib import MarspotError, listed
 from manager_auth import current_manager
 from review_identity import fields
+from session_lib import process_gone
 from transcript_lib import find_transcript, open_tool_call
 
 
@@ -168,6 +169,41 @@ def transcript_state(agent, session, now, stale):
     return {'state': 'dead?' if age >= stale else 'alive', 'why': None, 'path': path, 'mtime': mtime, 'age': age,
             'session': session, 'openTool': call['name'] if call else None,
             'openCommand': cmd if isinstance(cmd, str) else None}
+
+
+def paused_on(agent, events):
+    """the agent's last agent.stop since its start when it names background tasks it paused on: {ts, tasks}, else None"""
+    last = None
+    for e in events:
+        a = e.get('agent') if isinstance(e.get('agent'), dict) else {}
+        if a.get('name') != agent['name'] or (e.get('ts') or 0) < (agent.get('startedTs') or 0):
+            continue
+        if e.get('kind') == 'agent.stop':
+            last = {'ts': e.get('ts'), 'tasks': a.get('paused')} if a.get('paused') else None
+    return last
+
+
+def restarted_since(state, session):
+    """the start of this session's process when the agent ran under this session, last wrote its transcript before it
+    and no earlier process can still hold it, else None: a session's agents run in its process, so a restart ends
+    them without a SubagentStop. One continued since then has written again"""
+    path = state.get('path')
+    if not path or not session or os.path.basename(os.path.dirname(os.path.dirname(path))) != session:
+        return None
+    own = session_process()
+    started = process_started(own) if own else None
+    return started if started and state['mtime'] < started and process_gone(path, state['mtime']) else None
+
+
+def restart_reading(state, session, resumes, now, stale):
+    """what a restart since the agent's last write (`restarted`) makes of its transcript state, else None. The
+    manager.resume every restart asks for relays it for `stale` seconds only: it may precede the first look at the
+    worker, and its end may still be missing after it"""
+    restarted = restarted_since(state, session)
+    if not restarted:
+        return None
+    return {'state': 'dead?', 'restarted': restarted, 'quiet': f'for {stale // 60} min after it',
+            'relayedTs': max((r for r in resumes if r >= restarted and now - r < stale), default=None)}
 
 
 def print_helpers(scene, now):

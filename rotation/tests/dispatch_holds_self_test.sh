@@ -7,7 +7,13 @@
 #             fourth is refused in enforce mode under the default ROTATION_MAX_COMMITTERS=3, naming the three; a
 #             reviewer is not counted; one whose end is recorded frees a place, a paused one does not; a running
 #             worker of an earlier round is not counted; the conf raises the cap and 0 turns it off; observe mode
-#             records the hold and allows the call
+#             records the hold and allows the call; a worker recorded as abandoned by its agent id alone frees its
+#             place once its process is gone, its reply finished (also later, or in another project, once the stop
+#             hook has seen it, which finds its dispatch after /resume), it was stopped by hand or with TaskStop, or its dispatch was ended as fail, which the
+#             refusal names; it keeps it while it may still run: inside one long call or reply of a process still up
+#             (this session's, an earlier one of the same session, another session's, or one that has changed session
+#             since, by /resume without a trace of the worker there), still writing its transcript, paused on its own
+#             task, registered again, or where the registry of running sessions cannot tell
 #   redesign  a step whose review fails twice in the round goes back to design: event.sh records step.redesign once;
 #             worker dispatches for the step are refused until a design.review pass of it (a fail does not clear it),
 #             other steps and a reviewer-plan dispatch for it are not; fails of an earlier round do not count
@@ -27,6 +33,9 @@ cleanup() {
 }
 trap cleanup EXIT
 . "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
+. "$SCRIPT_DIR/fixtures/timestamps.sh"
+. "$SCRIPT_DIR/fixtures/sessions.sh"
+unset CLAUDE_CONFIG_DIR CLAUDE_PID  # the registry of the session that happens to run this test
 TMP=$(cd "$TMP" && pwd -P)
 pass=0
 fail=0
@@ -72,7 +81,7 @@ role = st.removeprefix("rotation:").replace("worker-sonnet", "worker")
 prompt = f"Read {kdir}/roles/{role}.md first. p {tid}"
 print(json.dumps({"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": tid,
                   "tool_input": {"subagent_type": st, "description": desc, "prompt": prompt}, "cwd": cwd}))' \
-    "$1" "$2" "$3" "${HENV_CWD:-$REPO}" "${4:-s1}" "$(cd "$KBIN/.." && pwd)" | henv bash "$KBIN/dispatch_hook.sh"
+    "$1" "$2" "$3" "${HENV_CWD:-$REPO}" "${4:-s1}" "$(cd "$KBIN/.." && pwd)" | henv ${CALLER:-} bash "$KBIN/dispatch_hook.sh"
 }
 reason() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["permissionDecisionReason"] if t.strip() else "")'; }
 
@@ -110,6 +119,9 @@ expect_eq "0 turns the cap off" "$(last_dispatch "$STATE/events.jsonl" 'd["decis
 printf 'ROTATION_DISPATCH_MODE=observe\n' > "$CONF"
 expect_eq "observe: over the cap is allowed" "$(pre tu9 rotation:worker 's7#1 more')" ""
 expect_eq "observe: the hold is recorded" "$(last_dispatch "$STATE/events.jsonl" 'd["decision"], [h["hold"] for h in d["held"]]')" "('allow', ['committers'])"
+
+# ── cap: a worker given up after a session restart ───────────────────────
+. "$SCRIPT_DIR/fixtures/abandoned_worker_cases.sh"
 
 # ── redesign ────────────────────────────────────────────────────────────
 printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=0\n' > "$CONF"

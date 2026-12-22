@@ -12,6 +12,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 . "$SCRIPT_DIR/fixtures/timestamps.sh"
+. "$SCRIPT_DIR/fixtures/sessions.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
@@ -877,6 +878,86 @@ out=$(run "$BIN/recover.sh" --no-probe)
 expect_has "a transcript written a minute ago is alive" "$out" "transcript=alive (1 min since written)"
 expect_not "alive: no dead? line" "$out" "dead? w9"
 watch >/dev/null; expect_eq "watchdog: an alive worker is no WAKE" "$?" "0"
+# the session process (this test) started after the worker's last write: the worker went with the earlier one, however
+# fresh its transcript
+export CLAUDE_PID=$$
+expect_has "session process not registered: only the age counts" "$(run "$BIN/recover.sh" --no-probe)" "transcript=alive"
+register_session "$TMP/cfg-a" $$ sess-A
+out=$(run "$BIN/recover.sh" --no-probe)
+expect_has "restarted session: a transcript written before the restart is dead?, not alive" "$out" "transcript=dead? ("
+expect_has "restarted session: the page says why" "$out" "and this session restarted at "
+expect_has "restarted session: the page says what to do" "$out" "which ended it while it is still registered as running. Tell the executor: "
+out=$(watch); rc=$?
+expect_eq "restarted session: the worker is a WAKE at once" "$rc" "10"
+expect_has "restarted session: the WAKE names it" "$out" "WAKE dead? worker(s) w9(ag-w9,"
+ev 0 manager.resume '"managerSession":"sess-A","manager":{"agent":{"id":"ag-ex"},"reason":"restart"}'
+watch >/dev/null; expect_eq "restarted session: relayed by the manager.resume, no WAKE" "$?" "0"
+expect_has "restarted session: the page says how long that holds" "$(run "$BIN/recover.sh" --no-probe)" "no WAKE for 20 min after it"
+out=$(ROTATION_NOW=$((NOW + 1390)) watch); rc=$?
+expect_eq "restarted session: no end recorded 1390 s after the manager.resume: a WAKE" "$rc" "10"
+expect_has "that WAKE names the worker" "$out" "w9(ag-w9,"
+SESSION=sess-B
+expect_has "another session restarted: the worker is alive" "$(run "$BIN/recover.sh" --no-probe)" "transcript=alive"
+SESSION=sess-A
+tr_file "$TMP/cfg-b" sess-A ag-w9 -5
+expect_has "written after the restart (continued): alive" "$(run "$BIN/recover.sh" --no-probe)" "transcript=alive"
+# the session opened again in a second process while the worker's own is still up
+reset
+ev 3500 rotation.end '"trigger":"self"'
+ev 3400 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+ev 3350 agent.start "$(agent w9 worker '"id":"ag-w9"')"
+f="$TMP/cfg-b/projects/-x-repo/sess-A/subagents/agent-ag-w9.jsonl"
+sleep 300 & host=$!
+host_up=$(date +%s)
+sleep 1.1
+touch "$f"
+sleep 1.1
+session_caller "$TMP/caller.sh" "$TMP/cfg-a" sess-A
+register_session "$TMP/cfg-a" $$ sess-test
+register_session "$TMP/cfg-b" $host sess-A
+second() { run bash "$TMP/caller.sh" "$@"; }
+expect_has "session opened in a second process, the worker's still up: alive" "$(second "$BIN/recover.sh" --no-probe)" "transcript=alive"
+second "$BIN/watchdog.sh" --once >/dev/null; expect_eq "session opened in a second process: no WAKE" "$?" "0"
+register_session "$TMP/cfg-b" $host sess-B "$host_up" here "\"sessionSince\":$(date +%s)000"
+expect_has "session opened again after the worker's process went to another (/resume): alive" "$(second "$BIN/recover.sh" --no-probe)" "transcript=alive"
+second "$BIN/watchdog.sh" --once >/dev/null; expect_eq "session opened again after /resume: no WAKE" "$?" "0"
+kill $host; wait $host 2>/dev/null
+expect_has "the worker's process gone: dead?" "$(second "$BIN/recover.sh" --no-probe)" "transcript=dead? ("
+# which process is the session's: a bash named like the CLI stands in for it; the worker writes once it is up
+mkdir "$TMP/cli"; ln -s /bin/bash "$TMP/cli/claude"
+unset CLAUDE_PID
+{ echo ". '$SCRIPT_DIR/fixtures/sessions.sh'; register_session '$TMP/cfg-a' \$\$ sess-A"
+  echo "touch '$f'; sleep 1.1"
+  # shellcheck disable=SC2016
+  echo '"$@"; exit $?'; } > "$TMP/in_session.sh"
+printf '#!/bin/bash\n"$@"\nexit $?\n' > "$TMP/my-claude-wrap.sh"; cp "$TMP/my-claude-wrap.sh" "$TMP/claude"
+chmod +x "$TMP/my-claude-wrap.sh" "$TMP/claude"
+# own <script line>: whether the pid that line's session process prints is the one found below it. The search runs as a
+# plain child: a command substitution would put a fork of the same name in between
+cat > "$TMP/own.sh" <<EOF
+python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import proc_lib; print(proc_lib.session_process())' "$BIN"
+exit \$?
+EOF
+own() { "$TMP/cli/claude" -c "echo \$\$; $1; exit \$?" | awk 'NR == 1 {p = $1} NR == 2 {print ($1 == p)}'; }
+expect_eq "session process: found by its name through a script with claude in its name" \
+  "$(own "'$TMP/my-claude-wrap.sh' bash '$TMP/own.sh'")" "1"
+expect_eq "session process: CLAUDE_PID names it through a script called claude" \
+  "$(own "export CLAUDE_PID=\$\$; '$TMP/claude' bash '$TMP/own.sh'")" "1"
+sleep 300 & other=$!
+expect_eq "session process: a CLAUDE_PID not above this one is not used" "$(CLAUDE_PID=$other own "bash '$TMP/own.sh'")" "1"
+kill $other; wait $other 2>/dev/null
+expect_has "found by its name, the worker written since its start: alive" "$(run "$TMP/cli/claude" "$TMP/in_session.sh" "$BIN/recover.sh" --no-probe)" "transcript=alive"
+export CLAUDE_PID=$$; register_session "$TMP/cfg-a" $$ sess-A
+tr_file "$TMP/cfg-b" sess-A ag-w9 60
+ROTATION_AGENT_STATUS=abandoned run "$BIN/agent_log.sh" end w9 >/dev/null
+out=$(run "$BIN/recover.sh" --no-probe)
+expect_has "ended as abandoned: the page shows it so" "$out" "w9 role=worker status=abandoned"
+expect_not "ended as abandoned: no longer alive or dead?" "$out" "transcript="
+unset CLAUDE_PID; rm -rf "$TMP/cfg-a/sessions" "$TMP/cfg-b/sessions"
+reset
+ev 3500 rotation.end '"trigger":"self"'
+ev 3400 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+ev 3350 agent.start "$(agent w9 worker '"id":"ag-w9"')"
 # the threshold is the conf's
 tr_file "$TMP/cfg-b" sess-A ag-w9 1500
 printf 'ROTATION_CONF_KERNEL=1\nROTATION_WORKER_STALE=2000\n' > "$TMP/stale.conf"
