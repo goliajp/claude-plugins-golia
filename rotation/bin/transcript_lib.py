@@ -136,7 +136,7 @@ def last_turn(path):
 
 def final_text(path):
     """the text of the transcript's last user / assistant entry when it is a finished reply (an assistant entry with
-    no tool call), else None; read like last_turn"""
+    no tool call, nor text ahead of one: that carries stop_reason tool_use), else None; read like last_turn"""
     try:
         with open(path, 'rb') as f:
             f.seek(0, os.SEEK_END)
@@ -163,7 +163,10 @@ def final_text(path):
             return None
         if kind != 'assistant':
             continue
-        content = (entry.get('message') or {}).get('content') or []
+        message = entry.get('message') or {}
+        content = message.get('content') or []
+        if message.get('stop_reason') == 'tool_use':
+            return None
         if isinstance(content, str):
             return content
         if any(isinstance(c, dict) and c.get('type') == 'tool_use' for c in content):

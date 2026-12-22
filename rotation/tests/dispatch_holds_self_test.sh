@@ -8,7 +8,8 @@
 #             reviewer is not counted; one whose end is recorded frees a place, a paused one does not; a running
 #             worker of an earlier round is not counted; the conf raises the cap and 0 turns it off; observe mode
 #             records the hold and allows the call; a worker recorded as abandoned by its agent id alone frees its
-#             place, unless it still writes its transcript or was registered again
+#             place once its session restarted or its reply finished; it keeps it while it may still run: inside one
+#             long call or reply, still writing its transcript, or registered again
 #   redesign  a step whose review fails twice in the round goes back to design: event.sh records step.redesign once;
 #             worker dispatches for the step are refused until a design.review pass of it (a fail does not clear it),
 #             other steps and a reviewer-plan dispatch for it are not; fails of an earlier round do not count
@@ -118,19 +119,26 @@ expect_eq "observe: the hold is recorded" "$(last_dispatch "$STATE/events.jsonl"
 # executor recorded them abandoned by agent id, and only the agent's .meta.json ties that id to its dispatch
 printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=2\n' > "$CONF"
 fresh abandoned
-AB_DIR="$HOME/.claude/projects/-x-repo/d108ee76-cd40-401e-b505-a4c8f4d34a6b/subagents"
+AB_DIR="$HOME/.claude/projects/-x-repo/s1/subagents"
 mkdir -p "$AB_DIR"
 AB_ID1=a652846ba5e01c7d2; AB_ID2=a81af175994efd372
 AB_END=1797892785   # both ends in the log
-ab_agent() {  # ab_agent <agent id> <tool use id> <epoch its transcript was last written>
-  echo '{}' > "$AB_DIR/agent-$1.jsonl"
+AB_RESTART=1797891930  # the session's process started between the last write and its manager.start at 1797891934
+# how both transcripts end: the shutdown cut the call off
+AB_CUT='{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Exit code 137\n\nThis command was cut off: it was killed while Claude Code was shutting down"}]}}'
+AB_CALL='{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"bench-lock heavy cargo test"}}]}}'
+AB_TEXT='{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"text","text":"Now the file."}]}}'
+AB_DONE='{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Report: done."}]}}'
+ab_agent() {  # ab_agent <agent id> <tool use id> <epoch its transcript was last written> [last entry]
+  printf '%s\n' "${4:-$AB_CUT}" > "$AB_DIR/agent-$1.jsonl"
   printf '{"toolUseId":"%s"}\n' "$2" > "$AB_DIR/agent-$1.meta.json"
   set_fixture_mtime "$AB_DIR/agent-$1.jsonl" "$3"
 }
 ab_agent $AB_ID1 toolu_01QZG4UGsefgtSvDM7bMuwMo 1797891908
 ab_agent $AB_ID2 toolu_01T43L464z4MzLzj9B9oPnvb 1797891908
 AB_LOG="$SCRIPT_DIR/fixtures/abandoned-worker/events.jsonl"
-ab_log() { sed 's/r-1797870954-4f7a/r-cur/g' "$AB_LOG"; }
+ab_log() { sed -e 's/r-1797870954-4f7a/r-cur/g' -e 's/d108ee76-cd40-401e-b505-a4c8f4d34a6b/s1/g' "$AB_LOG"; }
+export ROTATION_SESSION_STARTED=$AB_RESTART
 ab_log | grep -v '"agent.end"' >> "$STATE/events.jsonl"
 r=$(reason "$(pre ta1 rotation:worker 's1#5 retry')")
 expect_has "restart: workers with no end on record keep their slots" "$r" "toolu_01QZG4UGsefgtSvDM7bMuwMo.*toolu_01T43L464z4MzLzj9B9oPnvb"
@@ -151,6 +159,38 @@ expect_has "abandoned but still writing its transcript: it keeps its slot" "$(re
 set_fixture_mtime "$AB_DIR/agent-$AB_ID1.jsonl" 1797891908
 ev '{"kind":"agent.start","rotationId":"r-cur","agent":{"name":"r89-split","id":"'$AB_ID1'","role":"worker"}}'
 expect_has "registered again after the end: it keeps its slot" "$(reason "$(pre ta7 rotation:worker 's4#1 two')")" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
+
+# no restart: a silent transcript may be one long call or reply, and only a finished reply ends the worker
+ab_case() {  # ab_case <name>: both real workers recorded abandoned, the first one's slot is the one asked about
+  fresh "$1"; ab_log >> "$STATE/events.jsonl"
+  ev '{"kind":"agent.end","rotationId":"r-cur","dispatch":{"id":"toolu_01T43L464z4MzLzj9B9oPnvb"}}'
+}
+ab_first() { ab_agent $AB_ID1 toolu_01QZG4UGsefgtSvDM7bMuwMo "${2:-1797891908}" "$1"; }
+printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=1\n' > "$CONF"
+ab_case running
+ROTATION_SESSION_STARTED=$((1797891908 - 3600))
+for c in CALL TEXT CUT; do
+  v="AB_$c"; ab_first "${!v}"
+  expect_has "no restart, abandoned, transcript ends inside a turn ($c): it keeps its slot" "$(reason "$(pre "tr$c" rotation:worker 's1#5 retry')")" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
+done
+ROTATION_SESSION_STARTED=0; ab_first "$AB_CALL"
+expect_has "session start not known, inside a call: it keeps its slot" "$(reason "$(pre tr4 rotation:worker 's1#5 retry')")" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
+ROTATION_SESSION_STARTED=$AB_RESTART
+expect_eq "restarted since that call: its slot is free" "$(pre tr5 rotation:worker 's1#5 retry')" ""
+ab_case finished
+ROTATION_SESSION_STARTED=$((1797891908 - 3600)); ab_first "$AB_DONE"
+expect_eq "no restart, but its reply is finished: its slot is free" "$(pre tf1 rotation:worker 's1#5 retry')" ""
+# a worker of another session: this process's start says nothing about it, 3 × ROTATION_WORKER_STALE of silence does
+ab_case other
+sed 's/"session":"s1"/"session":"s0"/' "$STATE/events.jsonl" > "$STATE/ev.tmp" && mv "$STATE/ev.tmp" "$STATE/events.jsonl"
+mkdir -p "$HOME/.claude/projects/-x-repo/s0"; mv "$AB_DIR" "$HOME/.claude/projects/-x-repo/s0/"
+AB_DIR="$HOME/.claude/projects/-x-repo/s0/subagents"
+sed 's/"ts":1797892785/"ts":'"$(date +%s)"'/' "$STATE/events.jsonl" > "$STATE/ev.tmp" && mv "$STATE/ev.tmp" "$STATE/events.jsonl"
+ROTATION_SESSION_STARTED=$(date +%s); ab_first "$AB_CALL" $(($(date +%s) - 1500))
+expect_has "another session's worker inside a call for 1500 s: it keeps its slot" "$(reason "$(pre to1 rotation:worker 's1#5 retry')")" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
+ab_first "$AB_CALL" $(($(date +%s) - 3700))
+expect_eq "another session's worker silent for 3700 s: its slot is free" "$(pre to2 rotation:worker 's1#5 retry')" ""
+unset ROTATION_SESSION_STARTED
 
 # ── redesign ────────────────────────────────────────────────────────────
 printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=0\n' > "$CONF"

@@ -888,6 +888,7 @@ expect_eq "restarted session: the worker is a WAKE at once" "$rc" "10"
 expect_has "restarted session: the WAKE names it" "$out" "WAKE dead? worker(s) w9(ag-w9,60s)"
 ev 20 manager.resume '"managerSession":"sess-A","manager":{"agent":{"id":"ag-ex"},"reason":"restart"}'
 watch >/dev/null; expect_eq "restarted session: relayed by the manager.resume, no WAKE" "$?" "0"
+expect_has "restarted session: the page says how long that holds" "$(run "$BIN/recover.sh" --no-probe)" "no WAKE for 20 min after it"
 SESSION=sess-B
 expect_has "another session restarted: the worker is alive" "$(run "$BIN/recover.sh" --no-probe)" "transcript=alive"
 SESSION=sess-A
@@ -895,19 +896,48 @@ tr_file "$TMP/cfg-b" sess-A ag-w9 10
 expect_has "written after the restart (continued): alive" "$(run "$BIN/recover.sh" --no-probe)" "transcript=alive"
 tr_file "$TMP/cfg-b" sess-A ag-w9 60
 # the start is read from the process tree: a bash named like the CLI stands in for it, started just now
-ln -s /bin/bash "$TMP/claude-sim"
+mkdir "$TMP/cli"; ln -s /bin/bash "$TMP/cli/claude"
 printf '"$@"\nexit $?\n' > "$TMP/in_session.sh"
-unset ROTATION_SESSION_STARTED
-sim() { run "$TMP/claude-sim" "$TMP/in_session.sh" "$BIN/recover.sh" --no-probe; }
+unset ROTATION_SESSION_STARTED CLAUDE_PID
+sim() { run "$TMP/cli/claude" "$TMP/in_session.sh" "$@" "$BIN/recover.sh" --no-probe; }
 expect_has "session process found: the worker written before its start is dead?" "$(sim)" "transcript=dead? (1 min since written)"
 set_fixture_mtime "$TMP/cfg-b/projects/-x-repo/sess-A/subagents/agent-ag-w9.jsonl" "$((NOW + 86400))"
 expect_has "session process found: the worker written after its start is alive" "$(sim)" "transcript=alive"
+# the worker writes under a session process that is already up; what then runs recover.sh started after the write
+printf 'touch "%s"\nsleep 2\n"$@"\nexit $?\n' "$TMP/cfg-b/projects/-x-repo/sess-A/subagents/agent-ag-w9.jsonl" > "$TMP/in_session.sh"
+printf '#!/bin/bash\n"$@"\nexit $?\n' > "$TMP/my-claude-wrap.sh"; cp "$TMP/my-claude-wrap.sh" "$TMP/claude"
+chmod +x "$TMP/my-claude-wrap.sh" "$TMP/claude"
+expect_has "one session process, through a script with claude in its name: alive" "$(sim "$TMP/my-claude-wrap.sh")" "transcript=alive"
+printf 'export CLAUDE_PID=$$\n' | cat - "$TMP/in_session.sh" > "$TMP/in_named.sh"
+expect_has "CLAUDE_PID names the session process: alive through a script called claude" \
+  "$(run "$TMP/cli/claude" "$TMP/in_named.sh" "$TMP/claude" "$BIN/recover.sh" --no-probe)" "transcript=alive"
+sleep 300 & other=$!
+printf '"$@"\nexit $?\n' > "$TMP/in_session.sh"; tr_file "$TMP/cfg-b" sess-A ag-w9 60
+expect_has "CLAUDE_PID of a process not above this one is not used" "$(CLAUDE_PID=$other sim)" "transcript=dead? (1 min since written)"
+kill $other; wait $other 2>/dev/null
 export ROTATION_SESSION_STARTED=$((NOW - 30))
 tr_file "$TMP/cfg-b" sess-A ag-w9 60
 ROTATION_AGENT_STATUS=abandoned run "$BIN/agent_log.sh" end w9 >/dev/null
 out=$(run "$BIN/recover.sh" --no-probe)
 expect_has "ended as abandoned: the page shows it so" "$out" "w9 role=worker status=abandoned"
 expect_not "ended as abandoned: no longer alive or dead?" "$out" "transcript="
+ROTATION_SESSION_STARTED=0
+reset
+ev 3500 rotation.end '"trigger":"self"'
+ev 3400 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+ev 3350 agent.start "$(agent w9 worker '"id":"ag-w9"')"
+# the manager.resume of the restart itself, before anyone looked at the worker, relays it for the threshold only
+tr_file "$TMP/cfg-b" sess-A ag-w9 1500
+ROTATION_SESSION_STARTED=$((NOW - 1400))
+ev 1390 manager.resume '"managerSession":"sess-A","manager":{"agent":{"id":"ag-ex"},"reason":"restart"}'
+out=$(watch); rc=$?
+expect_eq "restarted session: no end recorded 1390 s after the manager.resume: a WAKE" "$rc" "10"
+expect_has "that WAKE names the worker" "$out" "w9(ag-w9,"
+# the shutdown left its last call open: the page asks to check for an earlier process of the session
+f="$TMP/cfg-b/projects/-x-repo/sess-A/subagents/agent-ag-w9.jsonl"
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{}}]}}' > "$f"
+set_fixture_mtime "$f" "$((NOW - 1500))"
+expect_has "restarted session, open call: dead?, with the check to make first" "$(run "$BIN/recover.sh" --no-probe)" "which ended it unless the session is still open in an earlier process (its last Bash call has no result yet: check that first)"
 ROTATION_SESSION_STARTED=0
 reset
 ev 3500 rotation.end '"trigger":"self"'

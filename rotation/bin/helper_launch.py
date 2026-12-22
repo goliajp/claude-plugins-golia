@@ -292,7 +292,7 @@ def main(argv):
             die(f"unknown role type '{a.type}'")
         if not tables.runs_as_helper(a.type):
             die(f"{a.type} does not run as a helper: dispatch it as a subagent (hardev agent brief {a.type})")
-        held = holds(events, round_id, a.type, a.step)
+        held = holds(events, round_id, a.type, a.step, caller["session"])
         refusals = []
         for fam in (family, *(f for f in FAMILIES if f != family)):
             if fam == "claude" and (dotted := dotted_cwd(a)):

@@ -90,7 +90,7 @@ import kinds_lib  # noqa: E402
 from collect_lib import collect_commands, gate_collect_line, gate_collectable  # noqa: E402
 from helper_lib import uncollected  # noqa: E402
 from manager_auth import caller_session  # noqa: E402
-from watch_lib import idle_lane, launcher_state, live_processes, manager_change, paused_on, pending_round_marker, print_helpers, print_scene_header, restarted_since, transcript_state, worker_remote  # noqa: E402,F401
+from watch_lib import idle_lane, launcher_state, live_processes, manager_change, paused_on, pending_round_marker, print_helpers, print_scene_header, restart_reading, restart_text, transcript_state, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -598,7 +598,7 @@ def worker_states(agents, now, events, round_ts):
     the executor is waiting on. each gets its transcript state; a dead? one also gets relayedTs, the last
     manager.resume of the round recorded once it was already dead? (transcript mtime + ROTATION_WORKER_STALE or
     later), else None. a write after that resume moves the mtime past it, which clears it. one last written before
-    this session's process started is dead? at once (`restarted`: that start), its open call and tasks gone with it"""
+    this session's process started is dead? at once (restart_reading)"""
     resumes = [e.get('ts') or 0 for e in events if e.get('kind') == 'manager.resume' and (e.get('ts') or 0) >= round_ts]
     ex = executor_of(agents)
     rounds = [a for a in agents if a['role'] == 'rotation' and a['inRound'] and a.get('managerSession')]
@@ -616,8 +616,8 @@ def worker_states(agents, now, events, round_ts):
             continue
         t = a['transcript'] = transcript_state(a, a.get('managerSession') or fallback, now, WORKER_STALE)
         out.append(a)
-        if restarted := restarted_since(t, CURRENT_SESSION):
-            t.update(state='dead?', restarted=restarted, relayedTs=max((r for r in resumes if r >= restarted), default=None))
+        if restart := restart_reading(t, CURRENT_SESSION, resumes, now, WORKER_STALE):
+            t.update(restart)
             continue
         pause = paused_on(a, events)
         # it ended its reply to wait on a shell or monitor it started (the hook's agent.stop paused=…) and has not
@@ -954,7 +954,7 @@ def print_scene(s):
               + f": {a.get('task') or '—'}" + (f" · worktree {a['worktree']}" if a.get('worktree') else ''))
             continue
         p(f"  dead? {a['name']}: its transcript {t['path']} has not been written for {t['age'] // 60} min "
-          + (f"and this session restarted at {iso(t['restarted'])}, which ended it" if t.get('restarted') else
+          + (restart_text(t, iso(t['restarted'])) if t.get('restarted') else
              f"(ROTATION_WORKER_STALE={s['workerStale']} s)") + " while it is still registered as running. Tell the executor: "
           + (f"record its end (ROTATION_AGENT_STATUS=abandoned agent_log.sh end {a['name']} {a['role']} {a.get('model') or '-'}) "
              f"and dispatch a fresh isolated worker that first cherry-picks the commits of branch {os.path.basename(a['worktree'])} "
@@ -964,7 +964,7 @@ def print_scene(s):
              f"(ROTATION_AGENT_STATUS=abandoned agent_log.sh end {a['name']} {a['role']} {a.get('model') or '-'}) and dispatch "
              f"its task again")
           + f": {a.get('task') or '—'}" + (f" · worktree {a['worktree']}" if a.get('worktree') else '')
-          + (f" · relayed {iso(t['relayedTs'])} (manager.resume; no WAKE until it is written again and stops again)"
+          + (f" · relayed {iso(t['relayedTs'])} (manager.resume; no WAKE {t.get('quiet') or 'until it is written again and stops again'})"
              if t['relayedTs'] else ''))
     ex_names = ', '.join(f"{a['name']}({a.get('id') or 'no-id'})" for a in s['executors'])
     p(f"running rotation executors: {len(s['executors'])}" + (f" — {ex_names}" if ex_names else '')

@@ -193,6 +193,28 @@ def restarted_since(state, session):
     return started if started and state['mtime'] < started else None
 
 
+def restart_reading(state, session, resumes, now, stale):
+    """what a restart since the agent's last write (`restarted`) makes of its transcript state, else None. The
+    manager.resume every restart asks for relays it for `stale` seconds only: it may precede the first look at the
+    worker, and its end may still be missing after it"""
+    restarted = restarted_since(state, session)
+    if not restarted:
+        return None
+    call = open_tool_call(state['path'])
+    return {'state': 'dead?', 'restarted': restarted, 'openTool': call['name'] if call else None,
+            'quiet': f'for {stale // 60} min after it',
+            'relayedTs': max((r for r in resumes if r >= restarted and now - r < stale), default=None)}
+
+
+def restart_text(state, at):
+    """an answered or cut-off call was closed by the shutdown; an open one may also be a second process of the same
+    session looking at a worker the first still runs"""
+    if not state['openTool']:
+        return f'and this session restarted at {at}, which ended it'
+    return (f"and this session restarted at {at}, which ended it unless the session is still open in an earlier process "
+            f"(its last {state['openTool']} call has no result yet: check that first)")
+
+
 def print_helpers(scene, now):
     """the helper dispatches with no end on record, and the command that collects each"""
     helpers = scene.get('helpers') or []

@@ -137,7 +137,7 @@ def pre(payload, log, kdir):
     step, attempt, stepless = dispatch_step.described(*((m.group(1), int(m.group(2))) if m else (None, None)), ty)
     expected, permit = None, None
     rid = os.environ.get("ROTATION_CURRENT_ID") or ""
-    held = holds(events, rid, ty, step) + ([dispatch_step.HOLD] if stepless and mode == "enforce" else [])
+    held = holds(events, rid, ty, step, payload.get("session_id")) + ([dispatch_step.HOLD] if stepless and mode == "enforce" else [])
     if ty == SONNET_WORKER:
         held.extend(sonnet_hold(events, rid, step, attempt, mode, st))
     held.extend(helper_hold(tables, ty))
