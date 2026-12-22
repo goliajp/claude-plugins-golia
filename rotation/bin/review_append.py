@@ -9,7 +9,7 @@ from pathlib import Path
 from dispatch_audit import CHECK_KINDS, read_events
 from dispatch_step import tries
 from review_accounting import Reviews
-from review_files import content_problem, earlier_reviews
+from review_files import ReviewedFiles, content_problem
 from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_problem
 from review_lifecycle import originating_round
 from review_results import result_problem
@@ -66,13 +66,16 @@ def stale_problem(ledger, state, verdict, row, release_proof):
         return ("review.sha must identify a commit after the recorded design clearance "
                 "(for files that are in no commit, name them in review.files)")
     release = ledger.events[state.released]
-    if verdict["sha"] in state.earlier_shas or verdict["sha"].startswith(release["head"]):
-        if "files" not in verdict:
-            return ("the reviewed commit was already recorded before design clearance "
-                    "(for files that are in no commit, name them in review.files)")
-        if problem := content_problem(os.environ["AUTORUN_EVENT_PROJECT"], verdict["files"],
-                                      earlier_reviews(ledger, verdict["step"], release)):
+    old_commit = verdict["sha"] in state.earlier_shas or verdict["sha"].startswith(release["head"])
+    if old_commit and "files" not in verdict:
+        return ("the reviewed commit was already recorded before design clearance "
+                "(for files that are in no commit, name them in review.files)")
+    if "files" in verdict:
+        reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git",
+                               verdict["sha"])
+        if problem := content_problem(reader, ledger, release, verdict, old_commit):
             return problem
+    if old_commit:
         verdict["contentBasis"] = state.release_event
     if not any(event.get("id") == row["evidence"] for event in ledger.events[state.released + 1:]):
         return "dispatch predates the latest design clearance"

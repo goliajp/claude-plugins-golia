@@ -10,7 +10,6 @@ from dispatch_audit import read_events
 from dispatch_lib import manager_session
 from review_accounting import Reviews
 from review_append import ancillary, current_round, round_end
-from review_files import unchanged_since
 from review_identity import fields
 from rework_lib import calculate
 from step_lib import steps
@@ -108,6 +107,7 @@ def checked_step(record, path, rid):
     ledger = Reviews(events, rid)
     kind = record["kind"]
     step = record["step"]
+    on_disk = record.pop("reviewedFiles", {})
     state = calculate(ledger, step["id"])
     active = current_round()
     closed = round_end(events, rid) if rid else {}
@@ -135,8 +135,10 @@ def checked_step(record, path, rid):
             if not reviewed:
                 return reject(record, state,
                               "completion requires a fresh code review pass on this commit after redesign")
-            if not any(unchanged_since(os.environ["AUTORUN_EVENT_PROJECT"], files) for files in reviewed):
-                return reject(record, state, "the reviewed files changed after their code review pass")
+            problems = [on_disk.get(ident, "a code review pass was recorded meanwhile; run step done again")
+                        for ident in reviewed]
+            if all(problems):
+                return reject(record, state, problems[-1])
     if kind in ("step.drop", "step.replan") and state.status in ("manager-hold", "closed"):
         return reject(record, state, "the step requires a manager ruling")
     return [record], 0

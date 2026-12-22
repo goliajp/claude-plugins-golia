@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from dispatch_audit import CHECK_KINDS
 from review_accounting import Reviews
+from review_files import recorded
 from review_identity import fields
 from step_lib import steps
 
@@ -21,7 +22,7 @@ class Rework:
     failures: list = field(default_factory=list)
     accepted_failures: set = field(default_factory=set)
     passes: set = field(default_factory=set)
-    content_passes: dict = field(default_factory=dict)  # commit id: the review.files of each pass that rests on them
+    content_passes: dict = field(default_factory=dict)  # commit id: {event id: pass that names review.files}
     earlier_shas: set = field(default_factory=set)
     pass_events: set = field(default_factory=set)
     transitions: list = field(default_factory=list)
@@ -130,11 +131,12 @@ def calculate(ledger, step, ordered=None):
                 state.earlier_shas.add(event.get("head"))
         elif state.status == "clear" and min(submitted, launch) > state.released:
             if body.get("verdict") == "pass":
-                if body.get("contentBasis") and body["contentBasis"] == state.release_event:
-                    state.content_passes.setdefault(body["sha"], []).append(body["files"])
-                    state.pass_events.add(event.get("id"))
-                elif body.get("dispatch") and body.get("sha") and body["sha"] not in state.earlier_shas:
-                    state.passes.add(body["sha"])
+                fresh = body.get("dispatch") and body.get("sha") and body["sha"] not in state.earlier_shas
+                if fresh or (body.get("contentBasis") and body["contentBasis"] == state.release_event):
+                    if recorded(body):
+                        state.content_passes.setdefault(body["sha"], {})[event.get("id")] = body
+                    else:
+                        state.passes.add(body["sha"])
                     state.pass_events.add(event.get("id"))
             elif body.get("verdict") == "fail":
                 state.failures.append(event.get("id") or f"line-{submitted + 1}")

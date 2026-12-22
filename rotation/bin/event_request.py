@@ -31,7 +31,7 @@ for arg in args:
             fail(f"{key}: not valid JSON")
     node = doc
     parts = key.split('.')
-    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound', 'reviewBasis', 'splitCarry', 'managerProof', 'managerProofProblem', 'managerStart', '_managerInitial', 'planReview', 'planSha256') or not all(parts):
+    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound', 'reviewBasis', 'reviewedFiles', 'splitCarry', 'managerProof', 'managerProofProblem', 'managerStart', '_managerInitial', 'planReview', 'planSha256') or not all(parts):
         fail(f"key '{key}' is reserved or empty")
     for p in parts[:-1]:
         node = node.setdefault(p, {})
@@ -219,13 +219,15 @@ if kind in ("review.result", "design.review"):
         if sha.returncode or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha.stdout.strip()):
             fail("review.sha does not resolve to a commit")
         verdict["sha"] = sha.stdout.strip()
-        if "contentBasis" in verdict:
-            fail("review.contentBasis is assigned by the kernel")
+        if {"contentBasis", "fileRoots"} & verdict.keys():
+            fail("review.contentBasis and review.fileRoots are assigned by the kernel")
         if "files" in verdict:
-            from review_files import read_files
-            verdict["files"], problem = read_files(os.environ["AUTORUN_EVENT_PROJECT"], verdict["files"], vcs[0], verdict["sha"])
-            if problem:
-                fail(problem)
+            from review_files import ReviewedFiles, Unreadable
+            try:
+                verdict["files"], verdict["fileRoots"] = ReviewedFiles(
+                    os.environ["AUTORUN_EVENT_PROJECT"], vcs[0], verdict["sha"]).read(verdict["files"])
+            except Unreadable as problem:
+                fail(f"review.files: {problem}")
         if verdict.get("verdict") == "pass":
             from dispatch_audit import read_events
             from review_accounting import Reviews
@@ -242,6 +244,17 @@ if kind in ("review.result", "design.review"):
                         doc["reviewBasis"] = state.release_event
     elif "sha" in verdict:
         fail("design.review uses design.planVersion")
+if kind == "step.done" and os.environ.get("ROTATION_REVIEW_ROUND"):
+    # read before the log is locked: other events would wait for large files
+    from dispatch_audit import read_events
+    from review_accounting import Reviews
+    from review_files import ReviewedFiles
+    from rework_lib import calculate
+    done = doc["step"]
+    state = calculate(Reviews(read_events(events_log), os.environ["ROTATION_REVIEW_ROUND"]), done["id"])
+    if passed := state.content_passes.get(done.get("sha")):
+        reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git", done["sha"])
+        doc["reviewedFiles"] = {ident: reader.pass_problem(review) for ident, review in passed.items()}
 if kind == "step.ruling":
     if "managerSession" in doc or "managerAgent" in doc:
         fail("manager identity is taken from the calling session")

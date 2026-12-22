@@ -72,12 +72,20 @@ review type. The reviewed commit is recorded as a full object id. A change's imp
 When the reviewed files are in no commit (ignored, or kept outside version control), the commit id does not change
 with them. Add `review.files=list:<path>,<path>` to every implementation review of such a step, a fail included, and
 record the result before anything edits the files. Paths are relative to the project directory; a directory stands for
-every file under it, so name none that also collects logs or other output. The kernel reads the files and stores their
-sha256 in place of the list, and refuses a path that is missing or is in the reviewed commit. After a design clearance a
-pass must show something new: a commit after the clearance that no earlier review names, or, on an old commit (the one
-at the clearance included), files whose content differs from every earlier review that recorded them. That pass is
-refused when the last review before the clearance recorded no `review.files`, or when a file an earlier review recorded
-still exists and is left out. `step.sh done` on that commit is then refused if the files changed after the pass.
+every file under it, links followed, so name none that also collects logs or other output. The kernel reads the files
+and stores the sha256 of each one in place of the list. It refuses a path that is missing, unreadable, neither a file
+nor a directory, or in the reviewed commit (also through a link), and a list too long for one event (100,000 bytes,
+about 700 files).
+
+After a design clearance a pass must show something new: a commit after the clearance that no earlier review names, or,
+on an old commit (the one at the clearance included), files whose content differs from every review before the clearance
+that recorded them. A file that only moved or was renamed is not a change, and neither is one more file in the list; a
+file edited, removed, or added under a directory named before is. On an old commit the pass is also refused when the
+last review before the clearance recorded no `review.files`.
+
+A pass after a clearance that names `review.files` answers for every path the step's reviews named, on a new commit too:
+it is refused when it leaves out a file that exists under one of them and is in no commit, and `step.sh done` is refused
+when a file it lists changed or another one appeared under those paths.
 
 For Claude, copy the allowed Agent dispatch id and the actual agent id returned by the call. To submit before the
 completion hook, the dispatcher registers the identity first with `event.sh agent.start agent.name= agent.id=

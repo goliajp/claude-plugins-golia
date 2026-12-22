@@ -3,6 +3,7 @@
 # clearance the kernel tells a new review from an old one by the content of review.files. One run on a git
 # repository and one on a native alt repository.
 #
+# usage: review_files_self_test.sh [git|alt]   one of the two only, so that they can run side by side
 # exit: 0 every case passed (an absent alt is a skip) · 1 otherwise
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -48,12 +49,17 @@ denied() {
 new_step() { step_cmd add "$1" --class general work >/dev/null && step_cmd start "$1" >/dev/null || eq "$BACKEND: step $1" fail ok; }
 . "$HERE/fixtures/review_files_cases.sh"
 
-BACKEND=git REPO="$TMP/git-repo" STATE="$TMP/state-git" VCS=git
-git init -q -b develop "$REPO"
-review_files_cases
+ONLY=${1:-}
+if [ "$ONLY" != alt ]; then
+  BACKEND=git REPO="$TMP/git-repo" STATE="$TMP/state-git" VCS=git
+  git init -q -b develop "$REPO"
+  review_files_cases
+fi
 
 ALT=$(command -v alt || true)
-if [ -z "$ALT" ]; then
+if [ "$ONLY" = git ]; then
+  :
+elif [ -z "$ALT" ]; then
   skip=$((skip + 1)); echo "SKIP native alt: no alt on PATH"
 else
   BACKEND=alt REPO="$TMP/alt-repo" STATE="$TMP/state-alt" VCS=$ALT

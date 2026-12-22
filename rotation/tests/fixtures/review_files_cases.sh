@@ -27,6 +27,11 @@ review_files_cases() {
   same_commit_cases
   recorded_commit_cases
   listing_cases
+  put_back_cases
+  directory_cases
+  link_cases
+  unreadable_cases
+  later_commit_cases
   missing_baseline_cases
   lineage_cases
 }
@@ -106,6 +111,129 @@ listing_cases() {
   denied "$BACKEND: an unchanged directory is refused" "$same" code dir dir-same pass ./job/dir
   echo y > "$REPO/job/dir/y"
   recorded "$BACKEND: a file added to the directory is a change" code dir dir-new pass job/dir
+}
+
+put_back_cases() {
+  new_step back
+  echo ok > "$REPO/job/back-a"
+  echo bad > "$REPO/job/back-b"
+  recorded "$BACKEND: back: first failed review" code back k-f1 fail job/back-a,job/back-b
+  recorded "$BACKEND: back: second failed review" code back k-f2 fail job/back-a,job/back-b
+  recorded "$BACKEND: back: design clearance" verdict design back k-d pass
+  mv "$REPO/job/back-b" "$TMP/back-b"
+  recorded "$BACKEND: a removed file is a change" code back k-new pass job/back-a
+  mv "$TMP/back-b" "$REPO/job/back-b"
+  denied "$BACKEND: a failed file put back after the pass cannot complete the step" 'job/back-b is not in the pass' step_cmd done back HEAD
+  rm "$REPO/job/back-b"
+  recorded "$BACKEND: without it the step completes" quiet step_cmd done back HEAD
+}
+
+# failed_twice <step> <path,path>: two failed reviews of the files as they are, then a design clearance
+failed_twice() {
+  new_step "$1"
+  recorded "$BACKEND: $1: first failed review" code "$1" "$1-f1" fail "$2"
+  recorded "$BACKEND: $1: second failed review" code "$1" "$1-f2" fail "$2"
+  recorded "$BACKEND: $1: design clearance" verdict design "$1" "$1-d" pass
+}
+
+directory_cases() {
+  echo in > "$REPO/job/into.sh"
+  failed_twice into job/into.sh
+  mkdir "$REPO/job/nd"
+  mv "$REPO/job/into.sh" "$REPO/job/nd/into.sh"
+  denied "$BACKEND: a file moved into a named directory is no change" "$same" code into into-dir pass job/nd
+
+  mkdir "$REPO/job/tree"
+  echo p > "$REPO/job/tree/p"
+  echo q > "$REPO/job/tree/q"
+  failed_twice tree job/tree
+  mv "$REPO/job/tree/p" "$REPO/job/tree/r"
+  denied "$BACKEND: a file renamed in a named directory is no change" "$same" code tree tree-ren pass job/tree
+  mv "$REPO/job/tree/q" "$REPO/job/tree/p"
+  mv "$REPO/job/tree/r" "$REPO/job/tree/q"
+  denied "$BACKEND: two files that swap names are no change" "$same" code tree tree-swap pass job/tree
+  mv "$REPO/job/tree" "$REPO/job/tree2"
+  denied "$BACKEND: a renamed directory whose files are named is no change" "$same" code tree tree-files pass job/tree2/p,job/tree2/q
+  mv "$REPO/job/tree2" "$REPO/job/tree"
+  echo p2 > "$REPO/job/tree/p"
+  echo new > "$REPO/job/tree/new"
+  denied "$BACKEND: a new file of a directory reviewed before cannot be left out" 'leaves out job/tree/new' code tree tree-out pass job/tree/p,job/tree/q
+  recorded "$BACKEND: a file changed in the directory is a change" code tree tree-new pass job/tree
+  echo late > "$REPO/job/tree/late"
+  denied "$BACKEND: a file added to the directory after the pass blocks completion" 'job/tree/late is not in the pass' step_cmd done tree HEAD
+  rm "$REPO/job/tree/late"
+  recorded "$BACKEND: the reviewed directory completes the step" quiet step_cmd done tree HEAD
+}
+
+link_cases() {
+  mkdir -p "$REPO/job/real" "$REPO/job/linked"
+  echo one > "$REPO/job/real/x"
+  ln -s ../real "$REPO/job/linked/lib"
+  failed_twice linked job/linked
+  echo two > "$REPO/job/real/x"
+  recorded "$BACKEND: a change behind a linked directory is a change" code linked linked-new pass job/linked
+  echo three > "$REPO/job/real/x"
+  denied "$BACKEND: a change behind it after the pass blocks completion" 'changed after their code review pass: job/linked/lib/x' step_cmd done linked HEAD
+  echo two > "$REPO/job/real/x"
+  recorded "$BACKEND: the reviewed content behind it completes the step" quiet step_cmd done linked HEAD
+  new_step links
+  ln -s .. "$REPO/job/linked/loop"
+  denied "$BACKEND: a link back to its directory is refused" 'links back to a directory' code links links-loop fail job/linked
+  rm "$REPO/job/linked/loop"
+  ln -s ../a "$REPO/job/to-a"
+  denied "$BACKEND: a link to a file of the commit is refused" 'is in the reviewed commit' code links links-a fail job/to-a
+  mv "$REPO/job/to-a" "$REPO/job/linked/to-a"
+  ln -sf ../../a "$REPO/job/linked/to-a"
+  denied "$BACKEND: so is one in a named directory" 'leads to a file of the reviewed commit' code links links-b fail job/linked
+  rm "$REPO/job/linked/to-a"
+  ln -s nowhere "$REPO/job/linked/broken"
+  recorded "$BACKEND: a link that leads nowhere is recorded" code links links-broken fail job/linked
+  if [ -e "$REPO/A" ]; then
+    denied "$BACKEND: another spelling of a file of the commit is refused" 'is in the reviewed commit' code links links-case fail A
+  fi
+}
+
+unreadable_cases() {
+  new_step odd
+  mkdir -p "$REPO/job/odd/sub"
+  echo x > "$REPO/job/odd/sub/x"
+  mkfifo "$REPO/job/odd/pipe"
+  denied "$BACKEND: a pipe in a named directory is refused" 'neither a file nor a directory' code odd odd-pipe fail job/odd
+  rm "$REPO/job/odd/pipe"
+  mkdir "$REPO/job/empty" "$REPO/job/many"
+  denied "$BACKEND: a directory with no file is refused" 'hold no file' code odd odd-empty fail job/empty
+  (cd "$REPO/job/many" && seq -f 'file-%05.0f' 1 1500 | xargs touch)
+  denied "$BACKEND: more files than an event can hold are refused" 'too many files' code odd odd-many fail job/many
+  if [ "$(id -u)" -eq 0 ]; then skip=$((skip + 1)); echo "SKIP $BACKEND: root reads every file"; return; fi
+  chmod 0 "$REPO/job/odd/sub"
+  denied "$BACKEND: an unreadable directory is refused by name" 'cannot read' code odd odd-dir fail job/odd
+  chmod 755 "$REPO/job/odd/sub"
+  chmod 0 "$REPO/job/odd/sub/x"
+  denied "$BACKEND: an unreadable file is refused by name" 'cannot read' code odd odd-file fail job/odd
+  chmod 644 "$REPO/job/odd/sub/x"
+}
+
+commit_file() { (cd "$REPO" && "$VCS" add -f "$1" && "$VCS" commit -m "chore: $1") >/dev/null 2>&1 || eq "$BACKEND: commit $1" fail ok; }
+
+later_commit_cases() {
+  new_step mixed
+  echo f > "$REPO/job/mixed-f"
+  echo bad > "$REPO/job/mixed-g"
+  recorded "$BACKEND: mixed: first failed review" code mixed m-f1 fail job/mixed-f,job/mixed-g
+  commit_file job/mixed-f
+  recorded "$BACKEND: mixed: second failed review, one file now committed" code mixed m-f2 fail job/mixed-g
+  recorded "$BACKEND: mixed: design clearance" verdict design mixed m-d pass
+  denied "$BACKEND: the uncommitted file unchanged is refused" "$same" code mixed m-same pass job/mixed-g
+  echo good > "$REPO/job/mixed-g"
+  recorded "$BACKEND: a file committed since its review need not be named" code mixed m-new pass job/mixed-g
+  recorded "$BACKEND: mixed: the step completes" quiet step_cmd done mixed HEAD
+
+  cleared after job/after
+  echo c > "$REPO/c"
+  commit_file c
+  recorded "$BACKEND: a commit after the clearance counts with unchanged files" code after after-new pass job/after
+  echo worse > "$REPO/job/after"
+  denied "$BACKEND: files named in that pass still may not change after it" 'changed after their code review' step_cmd done after HEAD
 }
 
 missing_baseline_cases() {
