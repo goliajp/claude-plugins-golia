@@ -22,10 +22,19 @@ def config_dirs():
     return [d for d in dirs if d] + sorted(glob.glob(os.path.join(home, '.claude-*')))
 
 
-def find_transcript(aid, session):
+def project_dirs():
+    """<config>/projects of every config directory, one per real directory: accounts side by side may share it"""
+    real = {}
+    for d in config_dirs():
+        path = os.path.join(d, 'projects')
+        real.setdefault(os.path.realpath(path), path)
+    return list(real.values())
+
+
+def find_transcript(aid, session, anywhere=True):
     """the newest <config>/projects/*/<session>/subagents/agent-<aid>.jsonl under any config directory, else the
     newest agent-<aid>.jsonl under any session, else None. without a session on record (a worker's agent.start never
-    carries one), by the id alone"""
+    carries one), by the id alone. anywhere=False: under that session only, which spares the search of every session"""
     if not aid:
         return None
     if session and session.startswith('codex:'):
@@ -39,14 +48,14 @@ def find_transcript(aid, session):
                  for path in glob.glob(os.path.join(root, 'sessions', '*', '*', '*', f'rollout-*-{aid}.jsonl'))]
         return max(paths, key=os.path.getmtime, default=None)
     found = {}
-    for d in config_dirs() if session else ():
-        for path in glob.glob(os.path.join(d, 'projects', '*', session, 'subagents', f'agent-{aid}.jsonl')):
+    for d in project_dirs() if session else ():
+        for path in glob.glob(os.path.join(d, '*', session, 'subagents', f'agent-{aid}.jsonl')):
             found[os.path.realpath(path)] = path
     # not under that session: an agent started from another session (a background start, a manager restarted under
     # another account) is still found by its id, which Claude Code never reuses
-    if not found and re.fullmatch(r'[A-Za-z0-9_-]+', aid):
-        for d in config_dirs():
-            for path in glob.glob(os.path.join(d, 'projects', '*', '*', 'subagents', f'agent-{aid}.jsonl')):
+    if not found and anywhere and re.fullmatch(r'[A-Za-z0-9_-]+', aid):
+        for d in project_dirs():
+            for path in glob.glob(os.path.join(d, '*', '*', 'subagents', f'agent-{aid}.jsonl')):
                 found[os.path.realpath(path)] = path
     return found[max(found, key=os.path.getmtime)] if found else None
 

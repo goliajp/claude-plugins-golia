@@ -28,28 +28,33 @@ def max_committers():
     return int(v) if v.isdigit() else 3
 
 
-def abandoned_agents(events):
-    """agent id → the time of its abandoned end that names no dispatch, for the agents not registered again since"""
-    ids, gone = {}, {}  # agent name → the id it was last started with
+def abandoned_agents(events, rid):
+    """agent id → (start, end) times of the round's agents whose abandoned end names no dispatch, unless registered
+    again since"""
+    ids, starts, gone = {}, {}, {}  # ids: agent name → the id it was last started with
     for e in events:
+        if e.get("rotationId") != rid:
+            continue
         k, a = e.get("kind"), e.get("agent") if isinstance(e.get("agent"), dict) else {}
         aid = a.get("id") or ids.get(a.get("name"))
         if k == "agent.start":
             ids[a.get("name")] = a.get("id")
+            starts[a.get("id")] = e.get("ts") or 0
             gone.pop(a.get("id"), None)
         elif k == "agent.end" and aid and a.get("status") == "abandoned" and not e.get("dispatch"):
-            gone[aid] = e.get("ts") or 0
+            gone[aid] = (starts.get(aid, e.get("ts") or 0), e.get("ts") or 0)
     return gone
 
 
-def given_up(dispatch, gone):
-    """whether the agent that answered the dispatch is one of `gone` and wrote nothing after that end. Only the
-    agent's .meta.json ties its id to the call; without it the dispatch counts as running"""
+def given_up(dispatch, at, gone):
+    """whether the agent that answered the dispatch, made at `at`, is one of `gone` and wrote nothing after that end.
+    Only the agent's .meta.json ties its id to the call; without it the dispatch counts as running"""
     session = (dispatch.get("caller") or {}).get("session")
-    for aid, ts in gone.items():
-        path = find_transcript(aid, session)
+    for aid, (started, ended) in gone.items() if session else ():
+        # registration follows the call; the hook runs before every dispatch, so only possible matches are looked up
+        path = find_transcript(aid, session, anywhere=False) if started >= at else None
         if path and tool_use_id(path) == dispatch["id"]:
-            return os.path.getmtime(path) <= ts + 5
+            return os.path.getmtime(path) <= ended + 5
     return False
 
 
@@ -69,14 +74,14 @@ def running_committers(events, rid):
         elif k in CHECK_KINDS and isinstance(e.get("check"), dict) and e["check"].get("dispatch"):
             checked.setdefault(e["check"]["dispatch"], e["check"].get("agentId"))
 
-    gone = abandoned_agents(events)
+    gone = abandoned_agents(events, rid)
 
-    def done(d):
+    def done(d, called):
         did = d["id"]
         if did in ended:
             return True
         if did not in checked:
-            return given_up(d, gone)
+            return given_up(d, called, gone)
         aid = checked[did]
         if aid not in started:
             return True
@@ -84,10 +89,10 @@ def running_committers(events, rid):
         return any(i > at and (eid == aid or ename == name) for i, eid, ename in ends)
 
     return [{"id": d["id"], "description": d.get("description"), "step": d.get("step")}
-            for d in (e.get("dispatch") for e in events
-                      if e.get("kind") == "agent.dispatch" and rid and e.get("rotationId") == rid)
+            for d, at in ((e.get("dispatch"), e.get("ts") or 0) for e in events
+                          if e.get("kind") == "agent.dispatch" and rid and e.get("rotationId") == rid)
             if isinstance(d, dict) and d.get("decision") == "allow" and d.get("type") in COMMITTING and d.get("id")
-            and not done(d)]
+            and not done(d, at)]
 
 
 def holds(events, rid, ty, step=None):
