@@ -92,7 +92,7 @@ def dispatch(ident, role="reviewer"):
 def stop(ident, aid):
     transcript = scratch / f"{ident}-{aid}.jsonl"
     transcript.write_text(json.dumps({"type": "assistant", "effort": "medium",
-                                       "message": {"model": "claude-opus-5-5"}}) + "\n")
+                                       "message": {"model": "claude-opus-5-6"}}) + "\n")
     transcript.with_suffix(".meta.json").write_text(json.dumps({"toolUseId": ident}))
     return {"session_id": "s1", "hook_event_name": "SubagentStop", "agent_id": aid,
             "agent_type": "rotation:reviewer", "agent_transcript_path": str(transcript)}

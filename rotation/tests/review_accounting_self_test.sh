@@ -35,7 +35,7 @@ send_stop() {
 '     "$1" "$2" "$TMP/agent-$1.jsonl" "${3:-[]}" | run bash "$BIN/subagent_stop_hook.sh" || exit 1
 }
 claude_stop() {
-  local transcript="$TMP/agent-$2.jsonl" model=claude-opus-5-5
+  local transcript="$TMP/agent-$2.jsonl" model=claude-opus-5-6
   [ "$3" != plan-local ] || model=claude-fable-5-2
   printf '{"type":"assistant","effort":"medium","message":{"role":"assistant","model":"%s","content":[{"type":"text","text":"fixture"}]}}
 '     "${5:-$model}" > "$transcript"
