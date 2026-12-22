@@ -1,4 +1,4 @@
-"""Whether an agent's Claude Code process is gone.
+"""Whether an agent's Claude Code process is gone, or the agent was stopped inside it.
 
 A session's agents run inside its process. Claude Code registers each running session in <config>/sessions/<pid>.json
 (pid, sessionId, startedAt in ms). One session may be open in several processes. /clear, /branch and /resume change
@@ -8,6 +8,7 @@ that session may belong to another project.
 
 Only evidence that an agent has stopped counts: what cannot be told is read as still running.
 """
+import datetime
 import glob
 import json
 import os
@@ -51,6 +52,34 @@ def process_gone(path, written):
         if started is not None and started <= written:
             return False
     return True
+
+
+def task_stopped(path, written):
+    """whether TaskStop stopped the agent of this transcript after its last write, at `written`. Stopping one that
+    paused on its own task leaves nothing in its transcript and runs no stop hook; only the result of the call says so,
+    in the transcript of the session or of the agent of it that made the call"""
+    aid = os.path.splitext(os.path.basename(path))[0].removeprefix('agent-')
+    agents = os.path.dirname(path)
+    for p in [os.path.dirname(agents) + '.jsonl', *glob.glob(os.path.join(agents, 'agent-*.jsonl'))]:
+        if p == path or not os.path.isfile(p) or os.path.getmtime(p) < written:
+            continue
+        with open(p, encoding='utf-8', errors='replace') as f:
+            if any(_stopped_at(line, aid) >= written for line in f if aid in line and 'Successfully stopped' in line):
+                return True
+    return False
+
+
+def _stopped_at(line, aid):
+    """the epoch time of the transcript entry when it is the result of a TaskStop that stopped agent `aid`, else 0"""
+    try:
+        e = json.loads(line)
+    except ValueError:  # the entry being written
+        return 0
+    result = e.get('toolUseResult')
+    if not isinstance(result, dict) or result.get('task_id') != aid \
+            or not str(result.get('message')).startswith('Successfully stopped'):
+        return 0
+    return datetime.datetime.fromisoformat(e['timestamp'].replace('Z', '+00:00')).timestamp()
 
 
 def _may_have_changed(entry, written):

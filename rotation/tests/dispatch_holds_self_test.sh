@@ -8,11 +8,12 @@
 #             reviewer is not counted; one whose end is recorded frees a place, a paused one does not; a running
 #             worker of an earlier round is not counted; the conf raises the cap and 0 turns it off; observe mode
 #             records the hold and allows the call; a worker recorded as abandoned by its agent id alone frees its
-#             place once its process is gone, its reply finished or it was stopped by hand; it keeps it while it may
-#             still run: inside one long call or reply of a process still up (this session's, an earlier one of the same
-#             session, another session's, or one that has changed session since, by /resume without a trace of the
-#             worker there), still writing its transcript, paused on its own task, registered again, or where the
-#             registry of running sessions cannot tell
+#             place once its process is gone, its reply finished (also later, or in another project, once the stop
+#             hook has seen it), it was stopped by hand or with TaskStop, or its dispatch was ended as fail, which the
+#             refusal names; it keeps it while it may still run: inside one long call or reply of a process still up
+#             (this session's, an earlier one of the same session, another session's, or one that has changed session
+#             since, by /resume without a trace of the worker there), still writing its transcript, paused on its own
+#             task, registered again, or where the registry of running sessions cannot tell
 #   redesign  a step whose review fails twice in the round goes back to design: event.sh records step.redesign once;
 #             worker dispatches for the step are refused until a design.review pass of it (a fail does not clear it),
 #             other steps and a reviewer-plan dispatch for it are not; fails of an earlier round do not count
@@ -251,7 +252,23 @@ ab_first "$AB_DONE"; ab_frees "a worker checked at its finished reply"
 ab_stop() { ev '{"kind":"agent.stop","rotationId":"r-cur","agent":{"name":"r89-split","id":"'$AB_ID1'","role":"worker"'"$1"'},"dispatch":{"id":"'$AB_FIRST'"}}'; }
 ab_stop ',"paused":["b1"]'
 ab_keeps "a worker paused on its own task, which will wake it"
-ab_first "$AB_STOP"; ab_frees "a worker stopped by hand after a pause"
+# TaskStop on a paused worker writes nothing to its transcript and runs no stop hook: the result is in the caller's
+ab_taskstop() {  # ab_taskstop <transcript of the caller> <agent id> <epoch>
+  python3 -c '
+import datetime, json, sys
+aid, ts = sys.argv[1], datetime.datetime.fromtimestamp(int(sys.argv[2]), datetime.timezone.utc)
+done = {"message": f"Successfully stopped task: {aid} (w)", "task_id": aid, "task_type": "local_agent", "command": "w"}
+print(json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t9",
+      "content": json.dumps(done)}]}, "timestamp": ts.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "toolUseResult": done}))' "$2" "$3" > "$1"
+}
+AB_CALLER="${AB_DIR%/subagents}.jsonl"
+ab_taskstop "$AB_CALLER" a0000000000000000 $(($(date +%s) + 2)); ab_keeps "paused, and TaskStop stopped another agent"
+ab_taskstop "$AB_CALLER" $AB_ID1 $(($(date +%s) - 60)); ab_keeps "paused, stopped with TaskStop before it wrote last"
+ab_taskstop "$AB_CALLER" $AB_ID1 $(($(date +%s) + 2)); ab_frees "a paused worker its session stopped with TaskStop"
+rm "$AB_CALLER"
+ab_taskstop "$AB_DIR/agent-a0000000000000001.jsonl" $AB_ID1 $(($(date +%s) + 2)); ab_frees "a paused worker the executor stopped with TaskStop"
+rm "$AB_DIR/agent-a0000000000000001.jsonl"
+ab_keeps "fixture: paused again without the result of a TaskStop"
 ab_first "$AB_DONE"; ab_stop ''; ab_frees "a worker that stopped for good after a pause"
 ab_stop ',"paused":["b1"]'; sleep 1.1
 kill $host; wait $host 2>/dev/null
@@ -259,6 +276,48 @@ ab_frees "a paused worker, its process gone"
 ab_case othergone s0; ab_first "$AB_CALL"
 sleep 1.1
 ab_frees "a worker of another session whose process is gone, its entry left behind"
+# recorded abandoned while it ran, it went on and finished: the stop hook ends no abandoned worker, it records the check
+sleep 300 & host=$!
+host_up=$(date +%s)
+sleep 1.1
+ab_check() {  # ab_check <transcript> [background tasks]
+  ev '{"kind":"agent.verified","ts":'$(($(date +%s) + 20))',"rotationId":"r-cur","check":{"dispatch":"'$AB_FIRST'","agentId":"'$AB_ID1'","transcript":"'"$1"'"},"backgroundTasks":'"${2:-[]}"'}'
+}
+ab_later() { echo "$1" > "$2"; set_fixture_mtime "$2" $(($(date +%s) + 20)); }  # written well after the end
+ab_case later; ab_first "$AB_CALL"
+register_session "$HOME/.claude" $host s1 "$host_up"
+ab_later "$AB_DONE" "$AB_DIR/agent-$AB_ID1.jsonl"
+ab_keeps "it wrote a reply after its end, which no stop hook has seen"
+ab_check "$AB_DIR/agent-$AB_ID1.jsonl"
+ab_frees "it finished after its end, seen by the stop hook"
+ab_case elsewhere; ab_first "$AB_CALL"
+AB_OTHER="$HOME/.claude/projects/-x-other/s2/subagents"; mkdir -p "$AB_OTHER"
+register_session "$HOME/.claude" $host s2 "$host_up" here "\"sessionSince\":$(($(date +%s) + 5))000"
+ab_check "$AB_OTHER/none.jsonl"
+ab_keeps "a check whose transcript is not there"
+AB_BG="$AB_OTHER/agent-$AB_ID1.jsonl"
+ab_later '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"running in background with ID: b1"}]}}
+'"$AB_DONE" "$AB_BG"
+ab_check "$AB_BG" '[{"id":"b1","type":"shell","status":"running"}]'
+ab_keeps "it paused on its own task in a session of another project"
+# the hook checks an agent once; the log is rewritten with a check that saw no task
+grep -v '"agent.verified"' "$STATE/events.jsonl" > "$TMP/no-check" && cp "$TMP/no-check" "$STATE/events.jsonl"
+ab_check "$AB_BG"
+ab_frees "it finished in a session of another project (/resume)"
+ab_later "$AB_CALL" "$AB_BG"
+ab_keeps "it was sent on there and is inside a call"
+
+# what cannot be told keeps the slot: whoever knows that the worker has stopped ends its dispatch
+ab_end() { henv bash "$KBIN/event.sh" agent.end "dispatch.id=$AB_FIRST" agent.name=r89-split agent.status=fail >/dev/null; }
+r=$(reason "$(pre trel1 rotation:worker 's1#5 retry')")
+expect_has "the refusal names what holds the slot" "$r" "1 committing workers.*\[$AB_FIRST\]"
+expect_has "the refusal says how to free it" "$r" 'event\.sh agent\.end dispatch\.id=.* agent\.name=.* agent\.status=fail'
+ab_end; ab_frees "a checked worker whose dispatch was ended as fail"
+ab_case unchecked; ab_first "$AB_CALL"
+register_session "$HOME/.claude" $host s1 "$host_up"
+ab_keeps "fixture: an unchecked worker inside a call"
+ab_end; ab_frees "an unchecked worker whose dispatch was ended as fail"
+kill $host; wait $host 2>/dev/null
 CALLER=
 unset CLAUDE_PID
 # the hour a clock change repeats, and the one before: a ps that prints either in the zone it is asked for

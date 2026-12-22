@@ -7,7 +7,8 @@
               is not registered or has an agent.end after its registration (a worker paused on its own task runs on),
               or its worker was recorded as abandoned (an end with the agent's id or name only: no stop hook ran for a
               worker its session took down). An abandoned end frees the slot only on evidence that the worker has
-              stopped (silent_since); a worker that cannot be told to have stopped keeps it.
+              stopped (silent_since); a worker that cannot be told to have stopped keeps it, until whoever knows that
+              it has records the end of its dispatch (RELEASE).
   redesign    two effective review failures return a step to design. Only a pass that releases a hold starts a
               new failure batch. The second redesign needs a manager ruling.
 
@@ -17,12 +18,13 @@ import os
 
 from review_accounting import Reviews
 from rework_lib import calculate
-from session_lib import newest_copy, process_gone
-from transcript_lib import final_text, find_transcript, interrupted, tool_use_id
+from session_lib import newest_copy, process_gone, task_stopped
+from transcript_lib import final_text, find_transcript, interrupted, own_running_tasks, tool_use_id
 
 SONNET_WORKER = "worker-sonnet"
 COMMITTING = ("worker", "worker-mech", SONNET_WORKER)
 CHECK_KINDS = ("agent.verified", "agent.deviation", "agent.unverified")
+RELEASE = "event.sh agent.end dispatch.id=<the id in brackets> agent.name=<its name> agent.status=fail"
 
 
 def max_committers():
@@ -31,9 +33,10 @@ def max_committers():
 
 
 def abandoned_agents(events, rid):
-    """agent id → (start time, end time, whether its last stop was a pause) of the round's agents whose abandoned end
-    names no dispatch, unless registered again since"""
-    ids, starts, paused, gone = {}, {}, {}, {}  # ids: agent name → the id it was last started with
+    """agent id → (start time, end time, whether its last stop was a pause, the transcript its check names) of the
+    round's agents whose abandoned end names no dispatch, unless registered again since. A check after that end is the
+    stop hook seeing the agent finish a reply later, maybe in a session of another project: it is the end then"""
+    ids, starts, paused, gone, seen = {}, {}, {}, {}, {}  # ids: agent name → the id it was last started with
     for e in events:
         if e.get("rotationId") != rid:
             continue
@@ -42,37 +45,43 @@ def abandoned_agents(events, rid):
         if k == "agent.start":
             ids[a.get("name")] = a.get("id")
             starts[a.get("id")] = e.get("ts") or 0
-            gone.pop(a.get("id"), None)
-            paused.pop(a.get("id"), None)
+            for known in (gone, paused, seen):
+                known.pop(a.get("id"), None)
         elif k == "agent.stop":
             paused[aid] = bool(a.get("paused"))
         elif k == "agent.end" and aid and a.get("status") == "abandoned" and not e.get("dispatch"):
             gone[aid] = (starts.get(aid, e.get("ts") or 0), e.get("ts") or 0)
-    return {aid: (*times, paused.get(aid, False)) for aid, times in gone.items()}
+        elif k in CHECK_KINDS and isinstance(e.get("check"), dict) and e["check"].get("agentId") in gone:
+            aid, path = e["check"]["agentId"], e["check"].get("transcript")
+            if path and os.path.isfile(path):
+                gone[aid] = (gone[aid][0], max(gone[aid][1], e.get("ts") or 0))
+                paused[aid], seen[aid] = bool(own_running_tasks(path, e.get("backgroundTasks"))), path
+    return {aid: (*times, paused.get(aid, False), seen.get(aid)) for aid, times in gone.items()}
 
 
-def silent_since(path, ended, paused):
+def silent_since(path, ended, paused, seen):
     """whether the agent of this transcript wrote nothing after its abandoned end and has stopped: its reply is
     finished, it was stopped by hand, or its process is gone. An agent inside a long call or a long reply writes
     nothing either, so silence alone, however long, says nothing; nor does the finished reply of one that paused on
-    its own task, which wakes it"""
-    path = newest_copy(path)
+    its own task, which wakes it unless TaskStop stopped the agent meanwhile. seen: a transcript of it in what may be
+    another project"""
+    path = max((newest_copy(p) for p in (path, seen) if p), key=os.path.getmtime)
     written = os.path.getmtime(path)
     if written > ended + 5:
         return False
     replied = not paused and bool((final_text(path) or "").strip())
-    return replied or interrupted(path) or process_gone(path, written)
+    return replied or interrupted(path) or (paused and task_stopped(path, written)) or process_gone(path, written)
 
 
 def given_up(dispatch, at, gone):
     """whether the agent that answered the dispatch, made at `at`, is one of `gone` and has stopped. Only the agent's
     .meta.json ties its id to the call; without it the dispatch counts as running"""
     session = (dispatch.get("caller") or {}).get("session")
-    for aid, (started, ended, paused) in gone.items() if session else ():
+    for aid, (started, *end) in gone.items() if session else ():
         # registration follows the call; the hook runs before every dispatch, so only possible matches are looked up
         path = find_transcript(aid, session, anywhere=False) if started >= at else None
         if path and tool_use_id(path) == dispatch["id"]:
-            return silent_since(path, ended, paused)
+            return silent_since(path, *end)
     return False
 
 
@@ -132,7 +141,8 @@ def holds(events, rid, ty, step=None):
             names = ", ".join(f"{(r['description'] or '(no description)')[:60]} [{r['id']}]" for r in run)
             out.append({"hold": "committers", "running": run,
                         "why": f"{len(run)} committing workers of this round are running (ROTATION_MAX_COMMITTERS={cap}): "
-                               f"{names}; dispatch this one when one of them has ended"})
+                               f"{names}; dispatch this one when one of them has ended. One you know has stopped, but that still "
+                               f"counts here, frees its slot once its dispatch is ended: `{RELEASE}`"})
     if ty in COMMITTING and step:
         state = calculate(Reviews(events, rid), step)
         fails = state.failures
