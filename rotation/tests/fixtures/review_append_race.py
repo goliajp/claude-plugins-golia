@@ -162,7 +162,7 @@ if scenario == "hook":
     assert dispatch.returncode == 0 and not dispatch.stdout, dispatch
     transcript = scratch / f"agent-{actor}.jsonl"
     transcript.write_text(json.dumps({"type": "assistant", "effort": "medium",
-                                       "message": {"model": "claude-opus-5-5"}}) + "\n")
+                                       "message": {"model": "claude-opus-5-6"}}) + "\n")
     transcript.with_suffix(".meta.json").write_text(json.dumps({"toolUseId": generation}))
     hook = {"session_id": "s1", "hook_event_name": "SubagentStop", "agent_id": actor,
             "agent_type": "rotation:reviewer", "agent_transcript_path": str(transcript)}

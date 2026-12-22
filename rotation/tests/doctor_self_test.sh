@@ -294,7 +294,7 @@ python3 - "$K2/tiers.tsv" <<'PY'
 import sys
 p = sys.argv[1]
 lines = open(p).read().split("\n")
-i = next(n for n, l in enumerate(lines) if l.startswith("t3\t"))
+i = next(n for n, l in enumerate(lines) if l.startswith("t12\t"))
 lines[i] = lines[i].replace("\tmedium\t", "\thigh\t", 1)
 open(p, "w").write("\n".join(lines))
 PY

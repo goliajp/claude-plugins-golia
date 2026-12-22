@@ -118,7 +118,7 @@ expect_eq "observe normal: allowed (no output)" "$out" ""
 expect_eq "observe normal: agent.dispatch" "$(kinds "$EV")" "manager.start agent.dispatch"
 expect_eq "normal dispatch: type, expected tier values, no mismatch" \
   "$(field "$EV" agent.dispatch 'e["dispatch"]["subagentType"], e["dispatch"]["type"], e["dispatch"]["role"], e["dispatch"]["expected"]["model"], e["dispatch"]["expected"]["effort"], e["dispatch"]["expected"]["tier"], e["dispatch"]["mismatch"], e["dispatch"]["decision"], e["dispatch"]["mode"]')" \
-  "('rotation:worker', 'worker', 'worker', 'claude-opus-5-5', 'medium', 'main', [], 'allow', 'observe')"
+  "('rotation:worker', 'worker', 'worker', 'claude-opus-5-6', 'medium', 'main', [], 'allow', 'observe')"
 expect_eq "step and attempt from the description" "$(field "$EV" agent.dispatch 'e["dispatch"]["step"], e["dispatch"]["attempt"]')" "('s3', 2)"
 expect_has "dispatch carries both table versions" "$(field "$EV" agent.dispatch 'e["dispatch"]["tables"]')" "'roles': '[0-9a-f]{12}', 'tiers': '[0-9a-f]{12}'"
 out=$(pre tu2 "$(role worker "prompt two")" rotation:worker sonnet low)
@@ -130,21 +130,21 @@ expect_eq "observe general-purpose: allowed" "$out" ""
 expect_eq "general-purpose dispatch: no type, no expectation" "$(field "$EV" agent.dispatch 'e["dispatch"]["subagentType"], e["dispatch"]["type"], e["dispatch"]["expected"]')" "('general-purpose', None, None)"
 expect_eq "observe: three agent.dispatch" "$(kinds "$EV")" "manager.start agent.dispatch agent.dispatch agent.dispatch"
 
-transcript a1 tu1 "prompt one" claude-opus-5-5 medium
+transcript a1 tu1 "prompt one" claude-opus-5-6 medium
 transcript a2 tu2 "prompt two" claude-sonnet-5-5 low
 transcript a3 tu3 "prompt three" claude-opus-5-5 medium
 stop a1
 expect_eq "normal stop: agent.verified" "$(kinds "$EV" | awk '{print $NF}')" "agent.verified"
 expect_eq "verified: dispatch matched by the tool call id, actual = expected" \
   "$(field "$EV" agent.verified 'e["check"]["agentId"], e["check"]["actual"]["model"], e["check"]["actual"]["effort"], e["check"]["diff"], e["backgroundTasks"][0]["id"]')" \
-  "('a1', 'claude-opus-5-5', 'medium', [], 'b1')"
+  "('a1', 'claude-opus-5-6', 'medium', [], 'b1')"
 expect_eq "verified carries the dispatch's tool call id, step, attempt; calls and max context" \
   "$(field "$EV" agent.verified 'e["check"]["toolUseId"], e["check"]["step"], e["check"]["attempt"], e["check"]["actual"]["calls"], e["check"]["actual"]["maxContext"]')" \
   "('tu1', 's3', 2, 2, 3015)"
 stop a2
 expect_eq "mismatch stop: agent.deviation" "$(kinds "$EV" | awk '{print $NF}')" "agent.deviation"
 expect_eq "deviation names model and effort" "$(field "$EV" agent.deviation 'e["check"]["diff"], e["check"]["actual"]["model"], e["check"]["expected"]["model"]')" \
-  "(['model', 'effort'], 'claude-sonnet-5-5', 'claude-opus-5-5')"
+  "(['model', 'effort'], 'claude-sonnet-5-5', 'claude-opus-5-6')"
 out=$(henv bash "$KBIN/watchdog.sh" --once); rc=$?
 [ "$rc" -ne 17 ] && ok "observe: a deviation is not a watchdog DEVIATION (exit $rc)" || bad "observe: DEVIATION reported" "$out"
 expect_eq "observe: the watchdog line does not mention it" "$(printf '%s' "$out" | grep -c DEVIATION)" "0"
@@ -176,7 +176,7 @@ stop a6
 expect_eq "meta left, transcript gone: unverified, transcript not found" "$(field "$EV" agent.unverified 'e["check"]["agentId"], e["check"]["reason"]')" "('a6', 'transcript not found')"
 # matched by the prompt when there is no .meta.json
 pre tu7 "prompt seven" rotation:research >/dev/null
-transcript a7 - "prompt seven" claude-sonnet-5-5 low
+transcript a7 - "prompt seven" claude-sonnet-5-6 low
 stop a7
 expect_eq "no .meta.json: matched by the prompt" "$(field "$EV" agent.verified 'e["check"]["agentId"]')" "a7"
 expect_eq "checks so far: 2 verified, 2 deviation, 2 unverified" \
@@ -184,19 +184,19 @@ expect_eq "checks so far: 2 verified, 2 deviation, 2 unverified" \
   "agent.deviation=2 agent.unverified=2 agent.verified=2 "
 
 # ── a registered agent: its agent.end carries the actual values ───────
-ROTATION_AGENT_ID=a8 henv bash "$KBIN/agent_log.sh" start w8 worker claude-opus-5-5 "task" >/dev/null
-transcript a8 - "unrelated" claude-opus-5-5 medium
+ROTATION_AGENT_ID=a8 henv bash "$KBIN/agent_log.sh" start w8 worker claude-opus-5-6 "task" >/dev/null
+transcript a8 - "unrelated" claude-opus-5-6 medium
 stop a8
 expect_eq "registered worker: agent.end with actual and background tasks" \
   "$(field "$EV" agent.end 'e["agent"]["name"], e["actual"]["model"], e["actual"]["effort"], e["backgroundTasks"][0]["status"]')" \
-  "('w8', 'claude-opus-5-5', 'medium', 'running')"
+  "('w8', 'claude-opus-5-6', 'medium', 'running')"
 stop a8 "$TMP/missing.jsonl" >/dev/null
 expect_eq "…recorded once" "$(kinds "$EV" | tr ' ' '\n' | grep -c '^agent.end$')" "1"
 
 # a dispatched and registered executor: every agent.stop names its dispatch, the first one also checks it
 pre tx9 "exec prompt" rotation:executor >/dev/null
-ROTATION_AGENT_ID=a9 henv bash "$KBIN/agent_log.sh" start rot-9 rotation claude-opus-5-5 "round" >/dev/null
-transcript a9 tx9 "exec prompt" claude-opus-5-5 medium
+ROTATION_AGENT_ID=a9 henv bash "$KBIN/agent_log.sh" start rot-9 rotation claude-opus-5-6 "round" >/dev/null
+transcript a9 tx9 "exec prompt" claude-opus-5-6 medium
 stop a9
 expect_eq "executor stop 1: agent.stop then agent.verified" "$(kinds "$EV" | awk '{print $(NF-1), $NF}')" "agent.stop agent.verified"
 expect_eq "agent.stop: dispatch id and tool call id, calls, max context" \
@@ -269,7 +269,7 @@ out=$(pre te2 "$(role worker "e two")" rotation:worker opus medium)
 expect_eq "enforce, the tier's own values passed: allowed" "$out" ""
 out=$(pre te3 "e three" rotation:worker sonnet low)
 expect_eq "enforce mismatch: refused" "$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["permissionDecision"])')" "deny"
-expect_has "the refusal names the field and lists the types" "$out" "model 'sonnet' is not the 'claude-opus-5-5'.*rotation:collector \(lean: claude-sonnet-5-5 low\)"
+expect_has "the refusal names the field and lists the types" "$out" "model 'sonnet' is not the 'claude-opus-5-6'.*rotation:collector \(lean: claude-sonnet-5-6 low\)"
 out=$(pre te4 "e four" general-purpose)
 expect_has "enforce general-purpose: refused, types listed" "$out" '"permissionDecision": "deny".*general-purpose is not a rotation agent type.*rotation:executor \(main'
 expect_eq "enforce: all four recorded, decisions" \
@@ -296,7 +296,7 @@ transcript ae7 te7 "e seven" claude-sonnet-5-5 low
 stop ae7
 out=$(henv bash "$KBIN/watchdog.sh" --once); rc=$?
 expect_eq "enforce: watchdog after a deviation: DEVIATION (17)" "$rc" 17
-expect_has "the DEVIATION line" "$out" '^DEVIATION n=[0-9]+ last=ae7 type=rotation:worker diff=model,effort expected=claude-opus-5-5/medium actual=claude-sonnet-5-5/low '
+expect_has "the DEVIATION line" "$out" '^DEVIATION n=[0-9]+ last=ae7 type=rotation:worker diff=model,effort expected=claude-opus-5-6/medium actual=claude-sonnet-5-5/low '
 
 # ── off ─────────────────────────────────────────────────────────────────
 mode off

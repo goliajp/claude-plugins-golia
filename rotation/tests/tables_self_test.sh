@@ -41,13 +41,13 @@ compare_roles 'kernel tables' <<'ROWS'
 designer design claude-fable-5-2 medium gpt-6.3-astra medium
 reviewer-plan plan-review claude-fable-5-2 medium gpt-6.3-astra medium
 debug debug claude-fable-5-2 medium gpt-6.3-astra medium
-reviewer code-review claude-opus-5-5 medium gpt-6.2-sol medium
-worker implement claude-opus-5-5 medium gpt-6.2-sol medium
-worker-sonnet implement-first claude-sonnet-5-5 medium gpt-6.2-sol medium
-worker-mech mechanical claude-opus-5-5 medium gpt-6.2-sol medium
-research research claude-sonnet-5-5 low gpt-6.2-sol low
-collector collect claude-sonnet-5-5 low gpt-6.2-sol low
-executor manage claude-opus-5-5 medium gpt-6.2-sol medium
+reviewer code-review claude-opus-5-6 medium gpt-6.2-sol medium
+worker implement claude-opus-5-6 medium gpt-6.2-sol medium
+worker-sonnet implement-first claude-sonnet-5-6 medium gpt-6.2-sol medium
+worker-mech mechanical claude-opus-5-6 medium gpt-6.2-sol medium
+research research claude-sonnet-5-6 low gpt-6.2-sol low
+collector collect claude-sonnet-5-6 low gpt-6.2-sol low
+executor manage claude-opus-5-6 medium gpt-6.2-sol medium
 ROWS
 PUB="$HOME/.config/rotation"
 mkdir -p "$PUB"
@@ -64,13 +64,13 @@ compare_roles 'published tables' <<'ROWS'
 designer design claude-next-6 high gpt-6.3-astra medium
 reviewer-plan plan-review claude-next-6 high gpt-6.3-astra medium
 debug debug claude-next-6 high gpt-6.3-astra medium
-reviewer code-review claude-opus-5-5 medium gpt-6.2-sol medium
-worker implement claude-opus-5-5 medium gpt-6.2-sol medium
-worker-sonnet implement-first claude-sonnet-5-5 medium gpt-6.2-sol medium
-worker-mech mechanical claude-opus-5-5 medium gpt-6.2-sol medium
-research research claude-sonnet-5-5 low gpt-next low
-collector collect claude-sonnet-5-5 low gpt-next low
-executor manage claude-opus-5-5 medium gpt-6.2-sol medium
+reviewer code-review claude-opus-5-6 medium gpt-6.2-sol medium
+worker implement claude-opus-5-6 medium gpt-6.2-sol medium
+worker-sonnet implement-first claude-sonnet-5-6 medium gpt-6.2-sol medium
+worker-mech mechanical claude-opus-5-6 medium gpt-6.2-sol medium
+research research claude-sonnet-5-6 low gpt-next low
+collector collect claude-sonnet-5-6 low gpt-next low
+executor manage claude-opus-5-6 medium gpt-6.2-sol medium
 ROWS
 eq 'codex-model reads the published table' "$(cd "$REPO" && bash "$BIN/codex_model.sh" research)" '{"model":"gpt-next","reasoning_effort":"low"}'
 eq 'the shipped definitions do not follow it' "$(bash "$BIN/gen_agents.sh" --check; echo $?)" 0

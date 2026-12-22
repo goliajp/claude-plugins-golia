@@ -93,7 +93,7 @@ reviewed() {
 # an executor registers. GOT: opened | refused, warned | silent, and the review the round is opened on
 opens() {
   local said=silent
-  out=$(ROTATION_AGENT_ID="id-$1" kernel agent start "$1" rotation claude-opus-5-5 2>&1); rc=$?
+  out=$(ROTATION_AGENT_ID="id-$1" kernel agent start "$1" rotation claude-opus-5-6 2>&1); rc=$?
   ! grep -qiE 'plan[ ._-]?review' <<<"$out" || said=warned
   GOT=$(py "(lambda a, r: ('opened' if a == 1 and len(r) == 1 and $rc == 0 else 'refused' if not a and not r and $rc else
     f'exit $rc, {a} agent.start, {len(r)} rotation.start') + ' $said ' + str(r[0].get('planReview') if r else None))(

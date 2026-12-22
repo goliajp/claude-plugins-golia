@@ -122,9 +122,9 @@ assert start["kind"] == "agent.start"
 '
 }
 register research-best research claude-fable-5-2
-untyped_deviation research-best claude-sonnet-5-5 claude-fable-5-2
+untyped_deviation research-best claude-sonnet-5-6 claude-fable-5-2
 hinted research-best
-register research-lean research claude-sonnet-5-5
+register research-lean research claude-sonnet-5-6
 only_start
 hinted research-lean
 register research-alias research sonnet
@@ -149,7 +149,7 @@ register manager-part manager claude-fable-5-2
 only_start
 if hinted manager-part; then echo "procedure_self_test: manager-part got the type hint" >&2; exit 1; fi
 before=$(wc -l < "$events")
-CLAUDE_CODE_SESSION_ID=manager ROTATION_AGENT_TYPE=research ROTATION_AGENT_ID=typed-lean-id bash "$BIN/agent_log.sh" start typed-lean research claude-sonnet-5-5 \
+CLAUDE_CODE_SESSION_ID=manager ROTATION_AGENT_TYPE=research ROTATION_AGENT_ID=typed-lean-id bash "$BIN/agent_log.sh" start typed-lean research claude-sonnet-5-6 \
   >/dev/null 2>typed-lean.err
 only_start
 if hinted typed-lean; then echo "procedure_self_test: typed-lean got the type hint" >&2; exit 1; fi
@@ -161,15 +161,15 @@ import json, sys
 start, deviation = map(json.loads, sys.stdin.read().splitlines())
 c = deviation["check"]
 assert start["agent"]["type"] == "research" and "inferred" not in c and c["type"] == "research"
-assert c["expected"] == {"model": "claude-sonnet-5-5"}
+assert c["expected"] == {"model": "claude-sonnet-5-6"}
 '
 if hinted typed-best; then echo "procedure_self_test: typed-best got the type hint" >&2; exit 1; fi
 # the allowed models of a kernel role whose types span several tiers are joined with |
 register worker-off worker haiku
-untyped_deviation worker-off 'claude-opus-5-5|claude-sonnet-5-5|claude-fable-5-2' haiku
+untyped_deviation worker-off 'claude-opus-5-6|claude-sonnet-5-6|claude-fable-5-2' haiku
 hinted worker-off
-register reviewer-off reviewer claude-sonnet-5-5
-untyped_deviation reviewer-off 'claude-opus-5-5|claude-fable-5-2' claude-sonnet-5-5
+register reviewer-off reviewer claude-sonnet-5-6
+untyped_deviation reviewer-off 'claude-opus-5-6|claude-fable-5-2' claude-sonnet-5-6
 register reviewer-best reviewer claude-fable-5-2
 only_start
 # a tier lookup that fails, from a table or from anything else, warns, logs a hook error and registers without a deviation
