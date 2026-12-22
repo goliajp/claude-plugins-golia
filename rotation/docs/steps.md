@@ -81,8 +81,7 @@ After a design clearance a pass must show something new: a commit after the clea
 on an old commit (the one at the clearance included), files whose content differs from every review before the clearance
 that recorded them. Files that only moved, were renamed or traded names are not a change, neither is one more file in
 the list, nor both together; a file edited, removed, copied over another one, or added under a directory named before
-is. On an old commit the pass is also refused when the
-last review before the clearance recorded no `review.files`.
+is. On an old commit the pass is also refused when the last review before the clearance recorded no `review.files`.
 
 A pass after a clearance that names `review.files` answers for every path the step's reviews named, on a new commit too:
 it is refused when it leaves out a file that exists under one of them and is in no commit, and `step.sh done` is refused

@@ -292,7 +292,7 @@ unreadable_cases() {
   recorded "$BACKEND: grown: design clearance" verdict design grown g-d pass
   echo two > "$REPO/job/grown/x"
   mv "$REPO/job/many" "$REPO/job/grown/logs"
-  denied "$BACKEND: a directory that filled up since says what to do" 'are not reviewed elsewhere' code grown g-1 pass job/grown/x
+  denied "$BACKEND: a directory that filled up since says what to do" 'take out logs' code grown g-1 pass job/grown/x
   mv "$REPO/job/grown/logs" "$REPO/job/many"
   recorded "$BACKEND: with the other files moved out it is recorded" code grown g-2 pass job/grown/x
   rm "$REPO/job/grown/x"

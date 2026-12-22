@@ -232,10 +232,10 @@ def content_problem(reader, ledger, release, verdict, old_commit):
     try:
         missing = reader.left_out(sorted(roots), verdict["files"])
     except Unreadable as problem:
-        return (f"review.files: {problem} (an earlier review of the step named it, so every file there is checked; "
-                "move the ones that are not reviewed elsewhere)")
+        return (f"review.files: {problem} (an earlier review of the step named it, so every file there is checked: "
+                "take out logs and other output)")
     if missing:
-        return f"review.files leaves out {missing}, which is among the paths a review of this step named; list it or move it elsewhere"
+        return f"review.files leaves out {missing}, which is among the paths a review of this step named"
     if old_commit:
         cleared = next(i for i, event in enumerate(ledger.log) if event is release)
         earlier = [review for i, review in reviews if i < cleared]
