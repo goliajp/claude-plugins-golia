@@ -1,10 +1,11 @@
 # shellcheck shell=bash
 
-# register_session <config dir> <pid> <session id> [<epoch seconds of startedAt> [<pid domain>]]
-# Claude Code's entry for a running session
+# register_session <config dir> <pid> <session id> [<epoch seconds of startedAt> [<pid domain> [<more fields>]]]
+# Claude Code's entry for a running session; SESSION_VERSION: the version it registers
 register_session() {
   mkdir -p "$1/sessions"
-  printf '{"pid":%s,"sessionId":"%s","startedAt":%s000,"pidDomain":"%s"}\n' "$2" "$3" "${4:-$(date +%s)}" "${5:-here}" \
+  printf '{"pid":%s,"sessionId":"%s","startedAt":%s000,"pidDomain":"%s","version":"%s"%s}\n' "$2" "$3" \
+    "${4:-$(date +%s)}" "${5:-here}" "${SESSION_VERSION:-2.1.355}" "${6:+,$6}" \
     > "$1/sessions/$2.json"
 }
 

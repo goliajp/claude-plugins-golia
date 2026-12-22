@@ -2,15 +2,21 @@
 
 A session's agents run inside its process. Claude Code registers each running session in <config>/sessions/<pid>.json
 (pid, sessionId, startedAt in ms). One session may be open in several processes. /clear, /branch and /resume change
-the session of a process while its agents run on; such an agent leaves files under the later session too
-(<project>/<session>/subagents/agent-<id>.*) and writes its transcript there from then on.
+the session of a process while its agents run on; such an agent writes its transcript under the later session from
+then on (<project>/<session>/subagents/agent-<id>.*). After /resume nothing of it is there before its next write, and
+that session may belong to another project.
+
+Only evidence that an agent has stopped counts: what cannot be told is read as still running.
 """
 import glob
 import json
 import os
+import re
 
 from proc_lib import process_started, session_process
 from transcript_lib import config_dirs
+
+SESSION_SINCE = (2, 1, 340)  # the first Claude Code that registers when a process last changed session
 
 
 def newest_copy(path):
@@ -20,8 +26,8 @@ def newest_copy(path):
 
 def process_gone(path, written):
     """True when no running process can still hold the agent of this transcript, last written at `written`: one that
-    can started before that and is in a session the agent has files under. False also when the registry cannot tell,
-    which is when it lacks the process this runs under or an entry cannot be read"""
+    can started before that, and is in a session the agent has files under or may have changed session since. False also
+    when the registry cannot tell, which is when it lacks the process this runs under or an entry cannot be read"""
     try:
         entries = _registered()
     except (OSError, ValueError):
@@ -33,15 +39,29 @@ def process_gone(path, written):
     files = glob.glob(os.path.join(_project(path), '*', 'subagents', os.path.splitext(os.path.basename(path))[0] + '.*'))
     sessions = {os.path.basename(os.path.dirname(os.path.dirname(f))) for f in files}
     for e in entries:
-        if e.get('sessionId') not in sessions:
+        inside = e.get('sessionId') in sessions
+        if not inside and not _may_have_changed(e, written):
             continue
         # registered from another pid namespace (a container on the same home): its pid says nothing here
         if e.get('pidDomain') != me.get('pidDomain'):
-            return False
+            if inside or e['startedAt'] / 1000 <= written:
+                return False
+            continue
         started = _started(e)
         if started is not None and started <= written:
             return False
     return True
+
+
+def _may_have_changed(entry, written):
+    """whether the registered process may have changed session after `written`: its sessionSince (ms) says when it last
+    did and is absent when it never did, or when its Claude Code is too old to say"""
+    if entry.get('marspotAgent') not in (None, 'claude'):  # another CLI, which marspot registers: it runs no such agent
+        return False
+    if entry.get('sessionSince') is not None:
+        return entry['sessionSince'] / 1000 >= written
+    version = re.match(r'(\d+)\.(\d+)\.(\d+)', str(entry.get('version')))
+    return version is None or tuple(map(int, version.groups())) < SESSION_SINCE
 
 
 def _project(path):
@@ -58,7 +78,8 @@ def _registered():
                 e = json.load(f)
         except FileNotFoundError:  # it ended since the listing
             continue
-        if not isinstance(e, dict) or not isinstance(e.get('pid'), int) or not isinstance(e.get('startedAt'), int):
+        if not isinstance(e, dict) or not isinstance(e.get('pid'), int) or not isinstance(e.get('startedAt'), int) \
+                or not isinstance(e.get('sessionSince', 0), int):
             raise ValueError(p)
         out.append(e)
     return out

@@ -6,7 +6,8 @@
               agent.dispatch until an agent.end names it, or a check event answers it and the agent of that check
               is not registered or has an agent.end after its registration (a worker paused on its own task runs on),
               or its worker was recorded as abandoned (an end with the agent's id or name only: no stop hook ran for a
-              worker its session took down). An abandoned end counts only once the worker has stopped (silent_since).
+              worker its session took down). An abandoned end frees the slot only on evidence that the worker has
+              stopped (silent_since); a worker that cannot be told to have stopped keeps it.
   redesign    two effective review failures return a step to design. Only a pass that releases a hold starts a
               new failure batch. The second redesign needs a manager ruling.
 
@@ -30,9 +31,9 @@ def max_committers():
 
 
 def abandoned_agents(events, rid):
-    """agent id → (start, end) times of the round's agents whose abandoned end names no dispatch, unless registered
-    again since"""
-    ids, starts, gone = {}, {}, {}  # ids: agent name → the id it was last started with
+    """agent id → (start time, end time, whether its last stop was a pause) of the round's agents whose abandoned end
+    names no dispatch, unless registered again since"""
+    ids, starts, paused, gone = {}, {}, {}, {}  # ids: agent name → the id it was last started with
     for e in events:
         if e.get("rotationId") != rid:
             continue
@@ -42,29 +43,36 @@ def abandoned_agents(events, rid):
             ids[a.get("name")] = a.get("id")
             starts[a.get("id")] = e.get("ts") or 0
             gone.pop(a.get("id"), None)
+            paused.pop(a.get("id"), None)
+        elif k == "agent.stop":
+            paused[aid] = bool(a.get("paused"))
         elif k == "agent.end" and aid and a.get("status") == "abandoned" and not e.get("dispatch"):
             gone[aid] = (starts.get(aid, e.get("ts") or 0), e.get("ts") or 0)
-    return gone
+    return {aid: (*times, paused.get(aid, False)) for aid, times in gone.items()}
 
 
-def silent_since(path, ended):
+def silent_since(path, ended, paused):
     """whether the agent of this transcript wrote nothing after its abandoned end and has stopped: its reply is
     finished, it was stopped by hand, or its process is gone. An agent inside a long call or a long reply writes
-    nothing either, so silence alone, however long, says nothing"""
+    nothing either, so silence alone, however long, says nothing; nor does the finished reply of one that paused on
+    its own task, which wakes it"""
     path = newest_copy(path)
     written = os.path.getmtime(path)
-    return written <= ended + 5 and (bool((final_text(path) or "").strip()) or interrupted(path) or process_gone(path, written))
+    if written > ended + 5:
+        return False
+    replied = not paused and bool((final_text(path) or "").strip())
+    return replied or interrupted(path) or process_gone(path, written)
 
 
 def given_up(dispatch, at, gone):
     """whether the agent that answered the dispatch, made at `at`, is one of `gone` and has stopped. Only the agent's
     .meta.json ties its id to the call; without it the dispatch counts as running"""
     session = (dispatch.get("caller") or {}).get("session")
-    for aid, (started, ended) in gone.items() if session else ():
+    for aid, (started, ended, paused) in gone.items() if session else ():
         # registration follows the call; the hook runs before every dispatch, so only possible matches are looked up
         path = find_transcript(aid, session, anywhere=False) if started >= at else None
         if path and tool_use_id(path) == dispatch["id"]:
-            return silent_since(path, ended)
+            return silent_since(path, ended, paused)
     return False
 
 
@@ -73,7 +81,7 @@ def woken(dispatch, aid, gone):
     and goes on when its task wakes it. Without a transcript that end stands"""
     session = (dispatch.get("caller") or {}).get("session") or ""
     path = find_transcript(aid, session, anywhere=False) if session and not session.startswith("codex:") else None
-    return bool(path) and not silent_since(path, gone[aid][1])
+    return bool(path) and not silent_since(path, *gone[aid][1:])
 
 
 def running_committers(events, rid):

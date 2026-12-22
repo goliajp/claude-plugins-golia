@@ -1,22 +1,23 @@
 """Whether a registered pid still names the process that registered it."""
 
+import calendar
 import os
 import subprocess
 import time
 
 
-def started_text(pid):
+def started_text(pid, **env):
     """`ps -o lstart=` of a local process with its blanks collapsed, or None when it is gone"""
     r = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True,
-                       env={**os.environ, 'LC_ALL': 'C'})
+                       env={**os.environ, 'LC_ALL': 'C', **env})
     text = ' '.join(r.stdout.split())
     return text if r.returncode == 0 and text else None
 
 
 def process_started(pid):
     """the epoch second a local process started, or None when it is gone or not ours to see"""
-    text = started_text(pid)
-    return None if text is None else int(time.mktime(time.strptime(text, '%a %b %d %H:%M:%S %Y')))
+    text = started_text(pid, TZ='UTC0')  # local time is ambiguous in the hour a clock change repeats
+    return None if text is None else int(calendar.timegm(time.strptime(text, '%a %b %d %H:%M:%S %Y')))
 
 
 def session_process():

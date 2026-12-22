@@ -908,6 +908,7 @@ ev 3400 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSessio
 ev 3350 agent.start "$(agent w9 worker '"id":"ag-w9"')"
 f="$TMP/cfg-b/projects/-x-repo/sess-A/subagents/agent-ag-w9.jsonl"
 sleep 300 & host=$!
+host_up=$(date +%s)
 sleep 1.1
 touch "$f"
 sleep 1.1
@@ -917,6 +918,9 @@ register_session "$TMP/cfg-b" $host sess-A
 second() { run bash "$TMP/caller.sh" "$@"; }
 expect_has "session opened in a second process, the worker's still up: alive" "$(second "$BIN/recover.sh" --no-probe)" "transcript=alive"
 second "$BIN/watchdog.sh" --once >/dev/null; expect_eq "session opened in a second process: no WAKE" "$?" "0"
+register_session "$TMP/cfg-b" $host sess-B "$host_up" here "\"sessionSince\":$(date +%s)000"
+expect_has "session opened again after the worker's process went to another (/resume): alive" "$(second "$BIN/recover.sh" --no-probe)" "transcript=alive"
+second "$BIN/watchdog.sh" --once >/dev/null; expect_eq "session opened again after /resume: no WAKE" "$?" "0"
 kill $host; wait $host 2>/dev/null
 expect_has "the worker's process gone: dead?" "$(second "$BIN/recover.sh" --no-probe)" "transcript=dead? ("
 # which process is the session's: a bash named like the CLI stands in for it; the worker writes once it is up

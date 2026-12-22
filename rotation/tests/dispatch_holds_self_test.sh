@@ -10,8 +10,9 @@
 #             records the hold and allows the call; a worker recorded as abandoned by its agent id alone frees its
 #             place once its process is gone, its reply finished or it was stopped by hand; it keeps it while it may
 #             still run: inside one long call or reply of a process still up (this session's, an earlier one of the same
-#             session, another session's, or one that has changed session since), still writing its transcript,
-#             registered again, or where the registry of running sessions cannot tell
+#             session, another session's, or one that has changed session since, by /resume without a trace of the
+#             worker there), still writing its transcript, paused on its own task, registered again, or where the
+#             registry of running sessions cannot tell
 #   redesign  a step whose review fails twice in the round goes back to design: event.sh records step.redesign once;
 #             worker dispatches for the step are refused until a design.review pass of it (a fail does not clear it),
 #             other steps and a reviewer-plan dispatch for it are not; fails of an earlier round do not count
@@ -191,16 +192,38 @@ ab_first "$AB_STOP"; ab_frees "session not restarted, but it was stopped by hand
 
 # the worker's process is another one than the caller's, which started after its last write
 sleep 300 & host=$!
+host_up=$(date +%s)
 sleep 1.1
 ab_case second; ab_first "$AB_CALL"
 sleep 1.1
+changed() { echo "\"sessionSince\":$(date +%s)000"; }  # the process changed session just now
 session_caller "$TMP/caller.sh" "$HOME/.claude" s1
 CALLER="bash $TMP/caller.sh"
 register_session "$HOME/.claude" $$ s-test
 register_session "$HOME/.claude" $host s1
 ab_keeps "the same session is still open in the worker's process"
-register_session "$HOME/.claude" $host s2
-ab_frees "the only earlier process is of a session the worker was never in"
+register_session "$HOME/.claude" $host s2 "$host_up" here "$(changed)"
+ab_keeps "the worker's process went to another session (/resume), the worker inside its call"
+register_session "$HOME/.claude" $host s2 "$host_up" elsewhere "$(changed)"
+ab_keeps "the same, registered from another pid namespace"
+mkdir -p "$HOME/.claude/projects/-x-other/s2/subagents"
+echo "$AB_CALL" > "$HOME/.claude/projects/-x-other/s2/subagents/agent-$AB_ID1.jsonl"
+register_session "$HOME/.claude" $host s2 "$host_up" here "$(changed)"
+ab_keeps "that session belongs to another project, the worker writes there"
+rm -r "$HOME/.claude/projects/-x-other"
+SESSION_VERSION=2.1.339 register_session "$HOME/.claude" $host s2 "$host_up"
+ab_keeps "an earlier process whose Claude Code is too old to register a change of session"
+register_session "$HOME/.claude" $host s2 "$host_up"
+ab_frees "the only earlier process is of another session and never changed it"
+register_session "$HOME/.claude" $host s2 "$host_up" here "\"sessionSince\":${host_up}000"
+ab_frees "the only earlier process is of another session since before the worker's last write"
+register_session "$HOME/.claude" $host s2 "$(date +%s)" elsewhere "$(changed)"
+ab_frees "a process of another pid namespace changed session, but started after the worker's last write"
+SESSION_VERSION=0.179.0 register_session "$HOME/.claude" $host s2 "$host_up" here '"marspotAgent":"codex"'
+ab_frees "the only earlier process is another CLI, which marspot registers"
+register_session "$HOME/.claude" $host s2 "$(($(date +%s) - 3600))" here "$(changed)"
+ab_frees "a process that changed session is gone, its pid handed on"
+register_session "$HOME/.claude" $host s2 "$host_up"
 mkdir -p "$HOME/.claude/projects/-x-repo/s2/subagents"
 cp "$AB_DIR/agent-$AB_ID1.meta.json" "$HOME/.claude/projects/-x-repo/s2/subagents/"
 ab_keeps "the worker's process changed session (/clear) with the worker in it"
@@ -224,13 +247,34 @@ ab_keeps "a worker of another session whose process is up"
 # checked at a pause, woken by its task since
 ev '{"kind":"agent.verified","rotationId":"r-cur","check":{"dispatch":"'$AB_FIRST'","agentId":"'$AB_ID1'"}}'
 ab_keeps "a worker that paused once and is inside a call again"
+ab_first "$AB_DONE"; ab_frees "a worker checked at its finished reply"
+ab_stop() { ev '{"kind":"agent.stop","rotationId":"r-cur","agent":{"name":"r89-split","id":"'$AB_ID1'","role":"worker"'"$1"'},"dispatch":{"id":"'$AB_FIRST'"}}'; }
+ab_stop ',"paused":["b1"]'
+ab_keeps "a worker paused on its own task, which will wake it"
+ab_first "$AB_STOP"; ab_frees "a worker stopped by hand after a pause"
+ab_first "$AB_DONE"; ab_stop ''; ab_frees "a worker that stopped for good after a pause"
+ab_stop ',"paused":["b1"]'; sleep 1.1
 kill $host; wait $host 2>/dev/null
-ab_frees "a worker that paused once, its process gone"
+ab_frees "a paused worker, its process gone"
 ab_case othergone s0; ab_first "$AB_CALL"
 sleep 1.1
 ab_frees "a worker of another session whose process is gone, its entry left behind"
 CALLER=
 unset CLAUDE_PID
+# the hour a clock change repeats, and the one before: a ps that prints either in the zone it is asked for
+mkdir "$TMP/ps-bin"
+cat > "$TMP/ps-bin/ps" <<'EOF'
+#!/bin/sh
+exec python3 -c 'import os, time; print(time.strftime("%a %b %d %H:%M:%S %Y", time.localtime(int(os.environ["PS_AT"]))))'
+EOF
+chmod +x "$TMP/ps-bin/ps"
+for at in 1792888200 1792891800; do
+  expect_eq "process start in the repeated hour ($at)" "$(PS_AT=$at TZ=Europe/Berlin PATH="$TMP/ps-bin:$PATH" python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import proc_lib
+print(proc_lib.process_started(1))' "$KBIN")" "$at"
+done
 
 # ── redesign ────────────────────────────────────────────────────────────
 printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=0\n' > "$CONF"
