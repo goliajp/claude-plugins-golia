@@ -181,5 +181,27 @@ expect_eq "63 bound lane worktree: the shared plan is admitted" "$rc" 0
 expect_has "64 bound lane worktree: plan uses the shared configuration path" \
   "$(tail -n 1 "$lane_state/events.jsonl")" '"plan":".claude/bundles/plan/alpha/r1.plan.md#p1"'
 
+# a call that asks for help, or carries an option the script does not know, records nothing
+printf '{"rotationId":"r-help","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"x"}\n' "$(date +%s)" >> "$ROT"
+: > "$EV"
+step add h1 a step >/dev/null 2>&1; step start h1 >/dev/null 2>&1
+before=$(wc -l < "$EV")
+n=65
+for call in "done h1 --help" "done h1 -h" "drop h1 --help" "note h1 --help" "add --help" "done --help" "--help" "list --help" "next -h"; do
+  # shellcheck disable=SC2086
+  out=$(step $call 2>&1); rc=$?
+  expect_eq "$n step.sh $call: help, exit 0, nothing recorded" "$rc $(wc -l < "$EV") $(printf '%s\n' "$out" | grep -c 'step.sh done <id> <evidence')" "0 $before 1"
+  n=$((n + 1))
+done
+out=$(step done h1 --evidence abc 2>&1); rc=$?
+expect_eq "74 an unknown option where the text begins is refused, nothing recorded" "$rc $(wc -l < "$EV")" "2 $before"
+expect_has "75 …named" "$out" "unknown option '--evidence'"
+step add -x text >/dev/null 2>&1; expect_eq "76 an id that begins with - is refused" "$?" 2
+step note h1 added --help to the tool >/dev/null 2>&1; expect_eq "77 --help inside the text is text" "$?" 0
+expect_has "78 …whole" "$(tail -1 "$EV")" "added --help to the tool"
+step note h1 -- --evidence is the new option >/dev/null 2>&1; expect_eq "79 text after -- may begin with one" "$?" 0
+expect_has "80 …whole" "$(tail -1 "$EV")" '"--evidence is the new option"'
+step done h1 "--release gate 5/0/0" >/dev/null 2>&1; expect_eq "81 a quoted text that begins with one is text" "$?" 0
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

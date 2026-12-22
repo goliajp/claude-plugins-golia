@@ -40,6 +40,9 @@
 #   step.sh next                      the first step that is neither done nor dropped (its last note with it);
 #                                     prints nothing and exits 1 when none is left
 #
+# `-h` or `--help` in place of the id or the text prints this and records nothing; another unknown option there is
+# refused. Text that begins with an option goes after `--`.
+#
 # done and fail run the arbiter (arbiter.sh) on the step; its line is advice and its failure never changes
 # this script's exit code. exit: 0 · 1 nothing left (next) · 2 usage or an id not planned / planned twice / closed twice
 
@@ -48,8 +51,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
 usage() { echo "usage: step.sh add|start|retry|note|done|fail|replan|drop|rule <id> [options] [text...] | list [--json|--all] | next" >&2; exit 2; }
+help() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SCRIPT_DIR/step.sh"; exit 0; }
 [ "$#" -ge 1 ] || usage
 CMD=$1; shift
+case "$CMD:${1:-}" in -h:*|--help:*|*:-h|*:--help) help ;; esac
 RID=$(autorun_current_rotation_id)
 view() { python3 "$SCRIPT_DIR/step_lib.py" view "$EVENTS_LOG" "$RID" "$@"; }
 
@@ -63,7 +68,7 @@ case "$CMD" in
 esac
 [ "$#" -ge 1 ] || usage
 ID=$1; shift
-case "$ID" in ''|*[!A-Za-z0-9._-]*) echo "step.sh: id '$ID' must be letters, digits, . _ -" >&2; exit 2 ;; esac
+case "$ID" in ''|-*|*[!A-Za-z0-9._-]*) echo "step.sh: id '$ID' must be letters, digits, . _ - and not begin with -" >&2; exit 2 ;; esac
 
 CLASS=""; PLAN=""; BY=""; AS=""; BRANCH=""; WORKTREE=""; TIER=""; FINAL=0; INTO=""; FROM=""; REASON=""; CLAIMS=(); WORDS=()
 while [ "$#" -gt 0 ]; do
@@ -77,6 +82,11 @@ while [ "$#" -gt 0 ]; do
       esac
       shift 2 ;;
     --final) FINAL=1; shift ;;
+    # an option before the text begins is a call that means something else, not evidence; `--` ends the options
+    --) shift; WORDS+=("$@"); break ;;
+    -h|--help) [ "${#WORDS[@]}" -gt 0 ] || help; WORDS+=("$1"); shift ;;
+    --[a-z]*) [ "${#WORDS[@]}" -gt 0 ] || case "$1" in *[!a-z0-9-]*) ;; *) echo "step.sh: unknown option '$1', nothing recorded (text that begins with one goes after --)" >&2; exit 2 ;; esac
+      WORDS+=("$1"); shift ;;
     *) WORDS+=("$1"); shift ;;
   esac
 done
