@@ -144,6 +144,7 @@ claude plugin uninstall rotation
 
 ## Changelog
 
+- **2.6.14** — 2.6.13 with the current Claude models: the kernel's own `tiers.tsv` and the generated agent definitions use `claude-opus-5-6` (executor, reviewer, worker, worker-mech) and `claude-sonnet-5-6` (collector, research), so a project that stays on this line expects what the installed plugin's agents run on. `research` moves from the main tier to the lean one, as in later releases (`claude-sonnet-5-6` at low effort instead of Opus at medium). Apart from the version number the scripts are those of 2.6.13, so a project can switch to it during a round. The best tier and the codex rows do not change.
 - **2.6.13** — Review results are linked to their dispatches and missing results appear in the close report. Measurement evidence distinguishes commit references from numeric readings, and time-sensitive self-tests use a fixed clock.
 - **2.6.12** — Rotation executors use a one-hour prompt cache. Handoff freshness checks and the self-tests support both GNU/Linux and macOS with the default toolchain.
 - **2.6.11** — `gate --collect` verifies a single-platform gate against its run token, launcher lock and wrapper-owned log. Projects opt in with `ROTATION_GATE_WRAP=1` and register a parser that reads only the verified output slice. See [the gate collect command](docs/configuration.md#the-gate-collect-command) for migration and exit codes.
