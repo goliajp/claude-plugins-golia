@@ -928,15 +928,19 @@ unset CLAUDE_PID
   echo '"$@"; exit $?'; } > "$TMP/in_session.sh"
 printf '#!/bin/bash\n"$@"\nexit $?\n' > "$TMP/my-claude-wrap.sh"; cp "$TMP/my-claude-wrap.sh" "$TMP/claude"
 chmod +x "$TMP/my-claude-wrap.sh" "$TMP/claude"
-own() { python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import proc_lib; print(proc_lib.session_process())' "$BIN"; }
-export -f own; export BIN
+# own <script line>: whether the pid that line's session process prints is the one found below it. The search runs as a
+# plain child: a command substitution would put a fork of the same name in between
+cat > "$TMP/own.sh" <<EOF
+python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import proc_lib; print(proc_lib.session_process())' "$BIN"
+exit \$?
+EOF
+own() { "$TMP/cli/claude" -c "echo \$\$; $1; exit \$?" | awk 'NR == 1 {p = $1} NR == 2 {print ($1 == p)}'; }
 expect_eq "session process: found by its name through a script with claude in its name" \
-  "$("$TMP/cli/claude" -c 'echo "$$ $("$0" bash -c own)"' "$TMP/my-claude-wrap.sh" | awk '{print ($1 == $2)}')" "1"
+  "$(own "'$TMP/my-claude-wrap.sh' bash '$TMP/own.sh'")" "1"
 expect_eq "session process: CLAUDE_PID names it through a script called claude" \
-  "$("$TMP/cli/claude" -c 'export CLAUDE_PID=$$; echo "$$ $("$0" bash -c own)"' "$TMP/claude" | awk '{print ($1 == $2)}')" "1"
+  "$(own "export CLAUDE_PID=\$\$; '$TMP/claude' bash '$TMP/own.sh'")" "1"
 sleep 300 & other=$!
-expect_eq "session process: a CLAUDE_PID not above this one is not used" \
-  "$(CLAUDE_PID=$other "$TMP/cli/claude" -c 'echo "$$ $(bash -c own)"' | awk '{print ($1 == $2)}')" "1"
+expect_eq "session process: a CLAUDE_PID not above this one is not used" "$(CLAUDE_PID=$other own "bash '$TMP/own.sh'")" "1"
 kill $other; wait $other 2>/dev/null
 expect_has "found by its name, the worker written since its start: alive" "$(run "$TMP/cli/claude" "$TMP/in_session.sh" "$BIN/recover.sh" --no-probe)" "transcript=alive"
 export CLAUDE_PID=$$; register_session "$TMP/cfg-a" $$ sess-A
