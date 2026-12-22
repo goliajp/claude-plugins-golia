@@ -360,7 +360,18 @@ missing_baseline_cases() {
 
 # a held step's earlier reviews are in the round it was carried from, a split child's are its parent's
 lineage_cases() {
-  local f=job/held
+  local f=job/held side main
+  main=$("$VCS" -C "$REPO" rev-parse --abbrev-ref HEAD)
+  (cd "$REPO" && "$VCS" checkout -b later && echo l > l && "$VCS" add l && "$VCS" commit -m 'chore: later') >/dev/null 2>&1
+  side=$("$VCS" -C "$REPO" rev-parse HEAD)
+  (cd "$REPO" && "$VCS" checkout "$main") >/dev/null 2>&1
+  eq "$BACKEND: the later commit is not the round's head" "$([ "$side" != "$("$VCS" -C "$REPO" rev-parse HEAD)" ] && echo yes)" yes
+  echo one > "$REPO/job/ahead"
+  new_step ahead
+  for n in 1 2 3 4; do
+    recorded "$BACKEND: ahead: failed review $n" verdict review ahead ah-f$n fail "review.sha=$side" review.files=list:job/ahead
+    [ $n != 2 ] || recorded "$BACKEND: ahead: design clearance" verdict design ahead ah-d1 pass
+  done
   for id in held parent; do
     cleared $id $f
     recorded "$BACKEND: $id: third failed review" code $id $id-f3 fail $f
@@ -371,6 +382,13 @@ lineage_cases() {
   recorded "$BACKEND: the carried step gets a new plan" quiet step_cmd rule held change-plan --plan "$TMP/plan.md" --reason redesign
   recorded "$BACKEND: held: design clearance" verdict design held h-d pass
   denied "$BACKEND: content reviewed in the round before is refused" "$same" code held h-same pass $f
+  recorded "$BACKEND: ahead gets a new plan" quiet step_cmd rule ahead change-plan --plan "$TMP/plan.md" --reason redesign
+  recorded "$BACKEND: ahead: second design clearance" verdict design ahead ah-d2 pass
+  denied "$BACKEND: a commit and content reviewed in the round before are refused" "$same" \
+    verdict review ahead ah-same pass "review.sha=$side" review.files=list:job/ahead
+  echo two > "$REPO/job/ahead"
+  recorded "$BACKEND: that commit with changed content is recorded" verdict review ahead ah-new pass "review.sha=$side" review.files=list:job/ahead
+  recorded "$BACKEND: and completes the carried step" quiet step_cmd done ahead "$side"
   recorded "$BACKEND: the carried parent is split" quiet step_cmd rule parent split --into child-a,child-b --reason narrower
   next_round "r-files-3"
   recorded "$BACKEND: a split child is added a round later" quiet step_cmd add child-a --class general --from parent work

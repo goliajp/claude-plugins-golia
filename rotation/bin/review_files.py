@@ -236,9 +236,10 @@ def content_problem(reader, ledger, release, verdict, old_commit):
                 "take out logs and other output)")
     if missing:
         return f"review.files leaves out {missing}, which is among the paths a review of this step named"
-    if old_commit:
-        cleared = next(i for i, event in enumerate(ledger.log) if event is release)
-        earlier = [review for i, review in reviews if i < cleared]
+    cleared = next(i for i, event in enumerate(ledger.log) if event is release)
+    earlier = [review for i, review in reviews if i < cleared]
+    # `old_commit` knows this round only; a carried step or a split child was reviewed in an earlier one
+    if old_commit or any(review.get("sha") == verdict["sha"] for review in earlier):
         if not earlier or not recorded(earlier[-1]):
             return ("the last review before design clearance recorded no review.files, so nothing shows that the "
                     "reviewed files changed")
