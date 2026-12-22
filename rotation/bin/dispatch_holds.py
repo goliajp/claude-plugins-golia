@@ -4,7 +4,9 @@
   committers  a committing worker (kernel type worker, worker-mech or worker-sonnet) while ROTATION_MAX_COMMITTERS (default 3; 0 =
               no cap) committing workers of the round are still running. A dispatch runs from its allowed
               agent.dispatch until an agent.end names it, or a check event answers it and the agent of that check
-              is not registered or has an agent.end after its registration (a worker paused on its own task runs on).
+              is not registered or has an agent.end after its registration (a worker paused on its own task runs on),
+              or its worker was recorded as abandoned (an end with the agent's id or name only: no stop hook ran for a
+              worker its session took down) and has not written its transcript since.
   redesign    two effective review failures return a step to design. Only a pass that releases a hold starts a
               new failure batch. The second redesign needs a manager ruling.
 
@@ -14,6 +16,7 @@ import os
 
 from review_accounting import Reviews
 from rework_lib import calculate
+from transcript_lib import find_transcript, tool_use_id
 
 SONNET_WORKER = "worker-sonnet"
 COMMITTING = ("worker", "worker-mech", SONNET_WORKER)
@@ -23,6 +26,31 @@ CHECK_KINDS = ("agent.verified", "agent.deviation", "agent.unverified")
 def max_committers():
     v = os.environ.get("ROTATION_MAX_COMMITTERS") or "3"
     return int(v) if v.isdigit() else 3
+
+
+def abandoned_agents(events):
+    """agent id → the time of its abandoned end that names no dispatch, for the agents not registered again since"""
+    ids, gone = {}, {}  # agent name → the id it was last started with
+    for e in events:
+        k, a = e.get("kind"), e.get("agent") if isinstance(e.get("agent"), dict) else {}
+        aid = a.get("id") or ids.get(a.get("name"))
+        if k == "agent.start":
+            ids[a.get("name")] = a.get("id")
+            gone.pop(a.get("id"), None)
+        elif k == "agent.end" and aid and a.get("status") == "abandoned" and not e.get("dispatch"):
+            gone[aid] = e.get("ts") or 0
+    return gone
+
+
+def given_up(dispatch, gone):
+    """whether the agent that answered the dispatch is one of `gone` and wrote nothing after that end. Only the
+    agent's .meta.json ties its id to the call; without it the dispatch counts as running"""
+    session = (dispatch.get("caller") or {}).get("session")
+    for aid, ts in gone.items():
+        path = find_transcript(aid, session)
+        if path and tool_use_id(path) == dispatch["id"]:
+            return os.path.getmtime(path) <= ts + 5
+    return False
 
 
 def running_committers(events, rid):
@@ -41,11 +69,14 @@ def running_committers(events, rid):
         elif k in CHECK_KINDS and isinstance(e.get("check"), dict) and e["check"].get("dispatch"):
             checked.setdefault(e["check"]["dispatch"], e["check"].get("agentId"))
 
-    def done(did):
+    gone = abandoned_agents(events)
+
+    def done(d):
+        did = d["id"]
         if did in ended:
             return True
         if did not in checked:
-            return False
+            return given_up(d, gone)
         aid = checked[did]
         if aid not in started:
             return True
@@ -56,7 +87,7 @@ def running_committers(events, rid):
             for d in (e.get("dispatch") for e in events
                       if e.get("kind") == "agent.dispatch" and rid and e.get("rotationId") == rid)
             if isinstance(d, dict) and d.get("decision") == "allow" and d.get("type") in COMMITTING and d.get("id")
-            and not done(d["id"])]
+            and not done(d)]
 
 
 def holds(events, rid, ty, step=None):

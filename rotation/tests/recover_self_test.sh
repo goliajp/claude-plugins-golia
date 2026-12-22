@@ -21,6 +21,7 @@ REPO="$TMP/repo"
 EV="$TMP/events.jsonl"
 ROT="$TMP/rotations.jsonl"
 NOW=$(date +%s)
+export ROTATION_SESSION_STARTED=0  # not the start of a session that happens to run this test
 pass=0
 fail=0
 
@@ -877,6 +878,41 @@ out=$(run "$BIN/recover.sh" --no-probe)
 expect_has "a transcript written a minute ago is alive" "$out" "transcript=alive (1 min since written)"
 expect_not "alive: no dead? line" "$out" "dead? w9"
 watch >/dev/null; expect_eq "watchdog: an alive worker is no WAKE" "$?" "0"
+# the session process restarted after the worker's last write: the worker went with it, however fresh the transcript
+ROTATION_SESSION_STARTED=$((NOW - 30))
+out=$(run "$BIN/recover.sh" --no-probe)
+expect_has "restarted session: a transcript written before the restart is dead?, not alive" "$out" "transcript=dead? (1 min since written)"
+expect_has "restarted session: the page says why and what to do" "$out" "this session restarted at $(fixture_utc_at "$((NOW - 30))"), which ended it while it is still registered as running. Tell the executor: "
+out=$(watch); rc=$?
+expect_eq "restarted session: the worker is a WAKE at once" "$rc" "10"
+expect_has "restarted session: the WAKE names it" "$out" "WAKE dead? worker(s) w9(ag-w9,60s)"
+ev 20 manager.resume '"managerSession":"sess-A","manager":{"agent":{"id":"ag-ex"},"reason":"restart"}'
+watch >/dev/null; expect_eq "restarted session: relayed by the manager.resume, no WAKE" "$?" "0"
+SESSION=sess-B
+expect_has "another session restarted: the worker is alive" "$(run "$BIN/recover.sh" --no-probe)" "transcript=alive"
+SESSION=sess-A
+tr_file "$TMP/cfg-b" sess-A ag-w9 10
+expect_has "written after the restart (continued): alive" "$(run "$BIN/recover.sh" --no-probe)" "transcript=alive"
+tr_file "$TMP/cfg-b" sess-A ag-w9 60
+# the start is read from the process tree: a bash named like the CLI stands in for it, started just now
+ln -s /bin/bash "$TMP/claude-sim"
+printf '"$@"\nexit $?\n' > "$TMP/in_session.sh"
+unset ROTATION_SESSION_STARTED
+sim() { run "$TMP/claude-sim" "$TMP/in_session.sh" "$BIN/recover.sh" --no-probe; }
+expect_has "session process found: the worker written before its start is dead?" "$(sim)" "transcript=dead? (1 min since written)"
+set_fixture_mtime "$TMP/cfg-b/projects/-x-repo/sess-A/subagents/agent-ag-w9.jsonl" "$((NOW + 86400))"
+expect_has "session process found: the worker written after its start is alive" "$(sim)" "transcript=alive"
+export ROTATION_SESSION_STARTED=$((NOW - 30))
+tr_file "$TMP/cfg-b" sess-A ag-w9 60
+ROTATION_AGENT_STATUS=abandoned run "$BIN/agent_log.sh" end w9 >/dev/null
+out=$(run "$BIN/recover.sh" --no-probe)
+expect_has "ended as abandoned: the page shows it so" "$out" "w9 role=worker status=abandoned"
+expect_not "ended as abandoned: no longer alive or dead?" "$out" "transcript="
+ROTATION_SESSION_STARTED=0
+reset
+ev 3500 rotation.end '"trigger":"self"'
+ev 3400 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+ev 3350 agent.start "$(agent w9 worker '"id":"ag-w9"')"
 # the threshold is the conf's
 tr_file "$TMP/cfg-b" sess-A ag-w9 1500
 printf 'ROTATION_CONF_KERNEL=1\nROTATION_WORKER_STALE=2000\n' > "$TMP/stale.conf"

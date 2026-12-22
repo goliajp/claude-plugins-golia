@@ -65,6 +65,8 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
                              matched part), no WAKE; from 3 × ROTATION_WORKER_STALE it is `dead?` again
   ROTATION_NOW               epoch seconds taken as the current time instead of the clock (the self-tests pin it, so
                              an age is the same however slowly the test runs); unset in normal use
+  ROTATION_SESSION_STARTED   epoch seconds taken as the start of the Claude Code process this runs under instead of
+                             looking it up (the self-tests pin it; 0 = not known); unset in normal use
   ROTATION_CLAUDE_CONFIG_DIRS
                              `:`-separated Claude Code config directories searched for that transcript; default
                              $CLAUDE_CONFIG_DIR, ~/.claude and every ~/.claude-* directory (several accounts may run
@@ -88,7 +90,7 @@ import kinds_lib  # noqa: E402
 from collect_lib import collect_commands, gate_collect_line, gate_collectable  # noqa: E402
 from helper_lib import uncollected  # noqa: E402
 from manager_auth import caller_session  # noqa: E402
-from watch_lib import idle_lane, launcher_state, live_processes, manager_change, pending_round_marker, print_helpers, print_scene_header, transcript_state, worker_remote  # noqa: E402,F401
+from watch_lib import idle_lane, launcher_state, live_processes, manager_change, paused_on, pending_round_marker, print_helpers, print_scene_header, restarted_since, transcript_state, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -595,7 +597,8 @@ def worker_states(agents, now, events, round_ts):
     """every agent of this round still registered as running that is not the executor or the manager: the ones
     the executor is waiting on. each gets its transcript state; a dead? one also gets relayedTs, the last
     manager.resume of the round recorded once it was already dead? (transcript mtime + ROTATION_WORKER_STALE or
-    later), else None. a write after that resume moves the mtime past it, which clears it"""
+    later), else None. a write after that resume moves the mtime past it, which clears it. one last written before
+    this session's process started is dead? at once (`restarted`: that start), its open call and tasks gone with it"""
     resumes = [e.get('ts') or 0 for e in events if e.get('kind') == 'manager.resume' and (e.get('ts') or 0) >= round_ts]
     ex = executor_of(agents)
     rounds = [a for a in agents if a['role'] == 'rotation' and a['inRound'] and a.get('managerSession')]
@@ -611,7 +614,11 @@ def worker_states(agents, now, events, round_ts):
     for a in agents:
         if a['status'] != 'running' or not a['inRound'] or a['role'] in ('rotation', 'manager'):
             continue
-        t = transcript_state(a, a.get('managerSession') or fallback, now, WORKER_STALE)
+        t = a['transcript'] = transcript_state(a, a.get('managerSession') or fallback, now, WORKER_STALE)
+        out.append(a)
+        if restarted := restarted_since(t, CURRENT_SESSION):
+            t.update(state='dead?', restarted=restarted, relayedTs=max((r for r in resumes if r >= restarted), default=None))
+            continue
         pause = paused_on(a, events)
         # it ended its reply to wait on a shell or monitor it started (the hook's agent.stop paused=…) and has not
         # written since: that task's notification wakes it, up to 3 × the threshold
@@ -638,21 +645,7 @@ def worker_states(agents, now, events, round_ts):
             if a['name'] in waited_on:
                 reasons.append(f"the executor recorded at {waited.get('at')} that it is waiting on it")
             t['maybeWaiting'] = '; '.join(reasons) or None
-        a['transcript'] = t
-        out.append(a)
     return out
-
-
-def paused_on(agent, events):
-    """the agent's last agent.stop since its start when it names background tasks it paused on: {ts, tasks}, else None"""
-    last = None
-    for e in events:
-        a = e.get('agent') if isinstance(e.get('agent'), dict) else {}
-        if a.get('name') != agent['name'] or (e.get('ts') or 0) < (agent.get('startedTs') or 0):
-            continue
-        if e.get('kind') == 'agent.stop':
-            last = {'ts': e.get('ts'), 'tasks': a.get('paused')} if a.get('paused') else None
-    return last
 
 
 def waiting_state(events, probe=True):
@@ -961,7 +954,8 @@ def print_scene(s):
               + f": {a.get('task') or '—'}" + (f" · worktree {a['worktree']}" if a.get('worktree') else ''))
             continue
         p(f"  dead? {a['name']}: its transcript {t['path']} has not been written for {t['age'] // 60} min "
-          f"(ROTATION_WORKER_STALE={s['workerStale']} s) while it is still registered as running. Tell the executor: "
+          + (f"and this session restarted at {iso(t['restarted'])}, which ended it" if t.get('restarted') else
+             f"(ROTATION_WORKER_STALE={s['workerStale']} s)") + " while it is still registered as running. Tell the executor: "
           + (f"record its end (ROTATION_AGENT_STATUS=abandoned agent_log.sh end {a['name']} {a['role']} {a.get('model') or '-'}) "
              f"and dispatch a fresh isolated worker that first cherry-picks the commits of branch {os.path.basename(a['worktree'])} "
              f"(do not SendMessage a worktree agent: the sender's working directory becomes that worktree)"
@@ -1095,6 +1089,8 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
     running = []
     for a in workers:
         t = a['transcript']
+        if t.get('restarted'):
+            continue
         if t['state'] == 'unknown' and now - (a.get('startedTs') or 0) < WORKER_WAIT_STALE:
             running.append(f"{a['name']}(transcript unseen: {t['why']})")
         elif t['state'] == 'waiting' or (t['age'] is not None and t['age'] < stopped):
@@ -1250,7 +1246,7 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
     # within --wake seconds: the executor is waiting on it in a foreground call, which records no event and leaves
     # the executor's own transcript untouched, so its silence is no stop
     workers = worker_states(agents, now, events, rnd['ts'])
-    live = [a for a in workers if a['transcript']['age'] is not None and a['transcript']['age'] < wake]
+    live = [a for a in workers if a['transcript']['age'] is not None and a['transcript']['age'] < wake and not a['transcript'].get('restarted')]
 
     w = waiting_state(events)
     if w and w['pending'] and w['satisfied'] and not live and now - (w['refTs'] or 0) >= wake:
@@ -1287,7 +1283,7 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
                         + f" · it may still be waiting on a remote job: ask the executor before re-dispatching · agent={who}")
     if dead:
         names = ','.join(f"{a['name']}({a.get('id')},{a['transcript']['age']}s)" for a in dead)
-        return 'WAKE', (f"WAKE dead? worker(s) {names}: transcript not written for ≥ {WORKER_STALE} s while still registered "
+        return 'WAKE', (f"WAKE dead? worker(s) {names}: transcript not written for ≥ {WORKER_STALE} s, or since before this session restarted, while still registered "
                         f"as running · continue or end and re-dispatch (recover.sh) · agent={who}")
 
     # the executor's reply ended and nothing of the round that could answer it is running: only the manager can

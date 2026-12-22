@@ -5,7 +5,7 @@ import os
 import sys
 
 import kinds_lib
-from proc_lib import same_process
+from proc_lib import same_process, session_started
 from helper_lib import MarspotError, listed
 from manager_auth import current_manager
 from review_identity import fields
@@ -168,6 +168,29 @@ def transcript_state(agent, session, now, stale):
     return {'state': 'dead?' if age >= stale else 'alive', 'why': None, 'path': path, 'mtime': mtime, 'age': age,
             'session': session, 'openTool': call['name'] if call else None,
             'openCommand': cmd if isinstance(cmd, str) else None}
+
+
+def paused_on(agent, events):
+    """the agent's last agent.stop since its start when it names background tasks it paused on: {ts, tasks}, else None"""
+    last = None
+    for e in events:
+        a = e.get('agent') if isinstance(e.get('agent'), dict) else {}
+        if a.get('name') != agent['name'] or (e.get('ts') or 0) < (agent.get('startedTs') or 0):
+            continue
+        if e.get('kind') == 'agent.stop':
+            last = {'ts': e.get('ts'), 'tasks': a.get('paused')} if a.get('paused') else None
+    return last
+
+
+def restarted_since(state, session):
+    """the start of this session's process when the agent ran under this session and last wrote its transcript before
+    it, else None: a session's agents run in its process, so a restart ends them without a SubagentStop. One
+    continued since then has written again"""
+    path = state.get('path')
+    if not path or not session or os.path.basename(os.path.dirname(os.path.dirname(path))) != session:
+        return None
+    started = session_started()
+    return started if started and state['mtime'] < started else None
 
 
 def print_helpers(scene, now):

@@ -7,7 +7,8 @@
 #             fourth is refused in enforce mode under the default ROTATION_MAX_COMMITTERS=3, naming the three; a
 #             reviewer is not counted; one whose end is recorded frees a place, a paused one does not; a running
 #             worker of an earlier round is not counted; the conf raises the cap and 0 turns it off; observe mode
-#             records the hold and allows the call
+#             records the hold and allows the call; a worker recorded as abandoned by its agent id alone frees its
+#             place, unless it still writes its transcript or was registered again
 #   redesign  a step whose review fails twice in the round goes back to design: event.sh records step.redesign once;
 #             worker dispatches for the step are refused until a design.review pass of it (a fail does not clear it),
 #             other steps and a reviewer-plan dispatch for it are not; fails of an earlier round do not count
@@ -27,6 +28,7 @@ cleanup() {
 }
 trap cleanup EXIT
 . "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
+. "$SCRIPT_DIR/fixtures/timestamps.sh"
 TMP=$(cd "$TMP" && pwd -P)
 pass=0
 fail=0
@@ -110,6 +112,45 @@ expect_eq "0 turns the cap off" "$(last_dispatch "$STATE/events.jsonl" 'd["decis
 printf 'ROTATION_DISPATCH_MODE=observe\n' > "$CONF"
 expect_eq "observe: over the cap is allowed" "$(pre tu9 rotation:worker 's7#1 more')" ""
 expect_eq "observe: the hold is recorded" "$(last_dispatch "$STATE/events.jsonl" 'd["decision"], [h["hold"] for h in d["held"]]')" "('allow', ['committers'])"
+
+# ── cap: a worker given up after a session restart ───────────────────────
+# the log lines of two workers a session restart ended: no SubagentStop ran, so nothing names their dispatches; the
+# executor recorded them abandoned by agent id, and only the agent's .meta.json ties that id to its dispatch
+printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=2\n' > "$CONF"
+fresh abandoned
+AB_DIR="$HOME/.claude/projects/-x-repo/d108ee76-cd40-401e-b505-a4c8f4d34a6b/subagents"
+mkdir -p "$AB_DIR"
+AB_ID1=a652846ba5e01c7d2; AB_ID2=a81af175994efd372
+AB_END=1797892785   # both ends in the log
+ab_agent() {  # ab_agent <agent id> <tool use id> <epoch its transcript was last written>
+  echo '{}' > "$AB_DIR/agent-$1.jsonl"
+  printf '{"toolUseId":"%s"}\n' "$2" > "$AB_DIR/agent-$1.meta.json"
+  set_fixture_mtime "$AB_DIR/agent-$1.jsonl" "$3"
+}
+ab_agent $AB_ID1 toolu_01QZG4UGsefgtSvDM7bMuwMo 1797891908
+ab_agent $AB_ID2 toolu_01T43L464z4MzLzj9B9oPnvb 1797891908
+AB_LOG="$SCRIPT_DIR/fixtures/abandoned-worker/events.jsonl"
+ab_log() { sed 's/r-1797870954-4f7a/r-cur/g' "$AB_LOG"; }
+ab_log | grep -v '"agent.end"' >> "$STATE/events.jsonl"
+r=$(reason "$(pre ta1 rotation:worker 's1#5 retry')")
+expect_has "restart: workers with no end on record keep their slots" "$r" "toolu_01QZG4UGsefgtSvDM7bMuwMo.*toolu_01T43L464z4MzLzj9B9oPnvb"
+ab_log | grep '"agent.end"' | head -1 >> "$STATE/events.jsonl"
+expect_eq "restart: the abandoned worker frees its slot" "$(pre ta2 rotation:worker 's1#5 retry')" ""
+r=$(reason "$(pre ta3 rotation:worker 's2#1 other')")
+expect_has "restart: the worker not given up still counts" "$r" "toolu_01T43L464z4MzLzj9B9oPnvb"
+case "$r" in *toolu_01QZG4UGsefgtSvDM7bMuwMo*) bad "restart: the abandoned one is no longer named" "$r" ;; *) ok "restart: the abandoned one is no longer named" ;; esac
+# agent_log.sh end by name alone, with no id: the id is the one the name was started with
+henv env ROTATION_AGENT_STATUS=abandoned bash "$KBIN/agent_log.sh" end r89-o1-7 >/dev/null
+expect_eq "restart: agent_log.sh end <name> frees the slot too" "$(pre ta4 rotation:worker 's2#1 other')" ""
+# marked abandoned while it runs on: its transcript is written after the end
+ev '{"kind":"agent.end","rotationId":"r-cur","dispatch":{"id":"ta2"}}'
+ev '{"kind":"agent.end","rotationId":"r-cur","dispatch":{"id":"ta4"}}'
+expect_eq "fixture: one place taken again" "$(pre ta5 rotation:worker 's3#1 one')" ""
+set_fixture_mtime "$AB_DIR/agent-$AB_ID1.jsonl" "$((AB_END + 60))"
+expect_has "abandoned but still writing its transcript: it keeps its slot" "$(reason "$(pre ta6 rotation:worker 's4#1 two')")" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
+set_fixture_mtime "$AB_DIR/agent-$AB_ID1.jsonl" 1797891908
+ev '{"kind":"agent.start","rotationId":"r-cur","agent":{"name":"r89-split","id":"'$AB_ID1'","role":"worker"}}'
+expect_has "registered again after the end: it keeps its slot" "$(reason "$(pre ta7 rotation:worker 's4#1 two')")" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
 
 # ── redesign ────────────────────────────────────────────────────────────
 printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=0\n' > "$CONF"

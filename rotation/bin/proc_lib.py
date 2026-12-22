@@ -19,6 +19,25 @@ def process_started(pid):
     return None if text is None else int(time.mktime(time.strptime(text, '%a %b %d %H:%M:%S %Y')))
 
 
+def session_started():
+    """the epoch second the Claude Code process this runs under started, or None outside one.
+    ROTATION_SESSION_STARTED replaces the lookup (the self-tests pin it; 0 = not known)"""
+    pinned = os.environ.get('ROTATION_SESSION_STARTED')
+    if pinned:
+        return int(pinned) or None
+    pid = os.getppid()
+    while pid > 1:
+        r = subprocess.run(['ps', '-o', 'ppid=,comm=', '-p', str(pid)], capture_output=True, text=True)
+        parent, _, comm = r.stdout.strip().partition(' ')
+        if not parent.isdigit():
+            return None
+        # the native install runs as claude, or as its version number under .../claude/versions/
+        if 'claude' in os.path.basename(comm) or '/claude/versions/' in comm:
+            return process_started(pid)
+        pid = int(parent)
+    return None
+
+
 def same_process(pid, registered_ts):
     """None when pid is gone; True when it started no later than its registration (the shell registers itself after
     it starts, with a second of slack for the clock's rounding); False when the system has since handed the pid to
