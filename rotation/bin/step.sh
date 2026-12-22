@@ -84,6 +84,9 @@ while [ "$#" -gt 0 ]; do
     --final) FINAL=1; shift ;;
     # an option before the text begins is a call that means something else, not evidence; `--` ends the options
     --) shift; WORDS+=("$@"); break ;;
+    --class=*|--plan=*|--by=*|--as=*|--branch=*|--worktree=*|--tier=*|--claim=*|--into=*|--from=*|--reason=*|--final=*)
+      case "$1" in *[[:space:]]*) WORDS+=("$1"); shift; continue ;; esac
+      echo "step.sh: '$1' is not read as an option, nothing recorded: write ${1%%=*} <value> (as text it goes after --)" >&2; exit 2 ;;
     -h|--help) [ "${#WORDS[@]}" -gt 0 ] || help; WORDS+=("$1"); shift ;;
     --[a-z]*) [ "${#WORDS[@]}" -gt 0 ] || case "$1" in *[!a-z0-9-]*) ;; *) echo "step.sh: unknown option '$1', nothing recorded (text that begins with one goes after --)" >&2; exit 2 ;; esac
       WORDS+=("$1"); shift ;;

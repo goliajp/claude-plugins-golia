@@ -2,7 +2,7 @@
 """The event kinds table (kinds.tsv beside bin/): who writes a kind, whether it counts as the executor's activity,
 and which fields it must carry. event.sh checks the fields; recover_lib.py and watchdog.sh split the log by the
 activity column. A kind with no row (exact, else the longest `<prefix>.*` row) never counts as activity; event.sh
-writes one only when the project's ROTATION_EVENT_KINDS names it.
+warns about one, and refuses it in a project that sets ROTATION_EVENT_KINDS without naming it.
 
 usage: kinds_lib.py check <kind> <json object>   exit 0 known · 3 no row (a line on stderr) · 2 a required field missing
        kinds_lib.py records                      the kinds with activity=no, one per line (exact rows only)

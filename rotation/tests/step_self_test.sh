@@ -203,5 +203,12 @@ step note h1 -- --evidence is the new option >/dev/null 2>&1; expect_eq "79 text
 expect_has "80 …whole" "$(tail -1 "$EV")" '"--evidence is the new option"'
 step done h1 "--release gate 5/0/0" >/dev/null 2>&1; expect_eq "81 a quoted text that begins with one is text" "$?" 0
 
+before=$(wc -l < "$EV")
+out=$(step add h2 --class mech "--claim=src/*" a step 2>&1); rc=$?
+expect_eq "82 an option written with = is refused, nothing recorded" "$rc $(wc -l < "$EV")" "2 $before"
+expect_has "83 …saying how to write it" "$out" "write --claim <value>"
+step add h2 --class mech a step "--claim=src/*" >/dev/null 2>&1; expect_eq "84 …also after the text" "$? $(wc -l < "$EV")" "2 $before"
+step add h2 --class mech -- "--claim=src/*" is a step >/dev/null 2>&1; expect_eq "85 …and is text after --" "$?" 0
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

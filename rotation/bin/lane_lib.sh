@@ -74,19 +74,25 @@ autorun_lane_of_cwd() {
 # AUTORUN_LANE_VARS (an array of NAME=value) is what the caller hands each child on top of that.
 # The overrides a single-lane self-test may set are dropped for the children: each lane's own paths apply.
 autorun_run_all() {
-  local script=$1 worst=0 rc val name
-  shift
+  local worst=0 rc val name
   while IFS='|' read -r -u 3 val name; do
     echo "== lane $name =="
-    env -i "$BASH" -c 'eval "$1"; shift; exec "$@"' autorun-lane "$_ROTATION_ENTRY_EXPORTS" \
-      env -u ROTATION_STATE_DIR -u ROTATION_CONF -u ROTATION_PROJECT_SH -u ROTATION_EVENTS_LOG -u ROTATION_ROTATIONS_LOG \
-      -u HARDEV_EVENTS_LOG -u HARDEV_ROTATIONS_LOG -u ROTATION_HANDOFF_FILE -u HARDEV_HANDOFF_FILE -u ROTATION_MANAGER_ACTIVE -u ROTATION_REPO \
-      ROTATION_LANE="$val" ROTATION_PROJECT_DIR="$PROJECT_DIR" \
-      ${AUTORUN_LANE_VARS[@]+"${AUTORUN_LANE_VARS[@]}"} bash "$script" "$@"
+    autorun_run_lane "$val" "$@"
     rc=$?
     [ "$rc" -le "$worst" ] || worst=$rc
   done 3< <(autorun_lanes)
   return "$worst"
+}
+
+# autorun_run_lane <lane, empty for the first> <script> [args…]: one lane's run of autorun_run_all
+autorun_run_lane() {
+  local val=$1 script=$2
+  shift 2
+  env -i "$BASH" -c 'eval "$1"; shift; exec "$@"' autorun-lane "$_ROTATION_ENTRY_EXPORTS" \
+    env -u ROTATION_STATE_DIR -u ROTATION_CONF -u ROTATION_PROJECT_SH -u ROTATION_EVENTS_LOG -u ROTATION_ROTATIONS_LOG \
+      -u HARDEV_EVENTS_LOG -u HARDEV_ROTATIONS_LOG -u ROTATION_HANDOFF_FILE -u HARDEV_HANDOFF_FILE -u ROTATION_MANAGER_ACTIVE -u ROTATION_REPO \
+      ROTATION_LANE="$val" ROTATION_PROJECT_DIR="$PROJECT_DIR" \
+      ${AUTORUN_LANE_VARS[@]+"${AUTORUN_LANE_VARS[@]}"} bash "$script" "$@"
 }
 
 # Insert one row into the inbox at ROTATION_INBOX_INSERT_LINE (default 65: the line the row lands on;

@@ -6,7 +6,7 @@
 #   rerun     the terminal line of an earlier run in the same local log neither satisfies the executor.waiting of the
 #             run going on nor makes it collectable; this run's own line does, also when the log was written anew
 #   first     a log's first run, a run registered twice, and a remote.start of an older kernel are read whole
-#   noresult  remote.rc=3 with status fail of a close or bench job is recorded as no-result, which is no failed check
+#   noresult  a job's own status no-result is shown and is no failed check; rc 3 alone never makes one of a fail
 #   process   executor.waiting waiting.process=<pid>: no WAKE and no STALE while that shell runs, the WAKE once it ended;
 #             refused for a shell that is not registered or not running
 #
@@ -86,6 +86,17 @@ fresh
 printf 'no end of line' >> "$REPO/$LOG"
 sweep >/dev/null; wait_sweep >/dev/null; printf '\nDONE segment=sweep rc=0\n' >> "$REPO/$LOG"
 expect_has "rerun: a log whose last line had no end" "$(watch_in 400)" "is done"
+fresh
+python3 - "$EV" <<'PY'
+import sys
+lines = [l for l in open(sys.argv[1]) if '"remote.end"' not in l]
+open(sys.argv[1], 'w').writelines(lines)
+PY
+event remote.lost remote.kind=close.sweep remote.sha=$SHA "remote.log=$LOG" remote.reason=ssh-255 >/dev/null
+event remote.abandon "remote.log=$LOG" remote.reason=rerun >/dev/null
+sweep >/dev/null; wait_sweep >/dev/null
+out=$(watch_in 400)
+expect_eq "rerun: the line of a run that was lost and given up is no WAKE" "${out##*$'\n'}" "rc=0"
 for how in shorter longer same; do
   fresh
   sweep >/dev/null; wait_sweep >/dev/null
@@ -121,18 +132,15 @@ expect_has "first: nobody passes the position" "$(event remote.start remote.kind
 
 # ── noresult ────────────────────────────────────────────────────────────
 fresh
-expect_eq "noresult: a close job that got no runner" "$(last 'e["remote"]["status"], e["remote"]["rc"]')" "('no-result', 3)"
+expect_eq "noresult: rc 3 with status fail stays a fail: one check may have failed and another had no runner" \
+  "$(last 'e["remote"]["status"], e["remote"]["rc"]')" "('fail', 3)"
+expect_not "noresult: …the WAKE does not call it no-result" "$(watch_in 400)" "no-result"
+sweep >/dev/null; out=$(ended no-result 3)
+expect_eq "noresult: the job's own word is recorded" "$(last 'e["remote"]["status"], e["remote"]["rc"]')" "('no-result', 3)"
 expect_has "noresult: …the WAKE says so" "$(watch_in 400)" "status=no-result rc=3 is on record"
 expect_has "noresult: …and the page" "$(page)" "sha=$SHA status=no-result rc=3"
-sweep >/dev/null; out=$(event remote.end "remote.log=$LOG" remote.status=fail remote.rc=int:3)
-expect_eq "noresult: an end that names only the log" "$(last 'e["remote"]["status"]')" no-result
-expect_has "noresult: …said on stderr" "$out" "remote.status=no-result"
-ended fail 1 >/dev/null; expect_eq "noresult: a close job that found something wrong is a fail" "$(last 'e["remote"]["status"]')" fail
-ended ok 3 >/dev/null; expect_eq "noresult: status ok stays" "$(last 'e["remote"]["status"]')" ok
-event remote.end remote.kind=bench.full remote.log=/x remote.status=fail remote.rc=3 >/dev/null
-expect_eq "noresult: a bench whose runner was lost" "$(last 'e["remote"]["status"]')" no-result
-event remote.end remote.kind=closeness remote.log=/x remote.status=fail remote.rc=int:3 >/dev/null
-expect_eq "noresult: another kind's rc 3 is its own" "$(last 'e["remote"]["status"]')" fail
+event remote.end remote.kind=bench-build remote.log=/x remote.status=fail remote.rc=int:3 >/dev/null
+expect_eq "noresult: a bench build that failed with 3 is a fail" "$(last 'e["remote"]["status"]')" fail
 check() {
   PYTHONPATH="$BIN" python3 -B -c 'import sys
 from evidence_lib import check_of

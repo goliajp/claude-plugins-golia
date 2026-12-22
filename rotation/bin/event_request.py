@@ -115,14 +115,6 @@ waiting = doc.get('waiting') if isinstance(doc.get('waiting'), dict) else {}
 if kind == 'remote.end' and remote.get('status') == 'ok' and str(remote.get('rc')).strip() in ('75', '124'):
     print(f"event.sh: remote.end with remote.rc={remote['rc']} is a timeout, not ok; recorded as remote.status=timeout", file=sys.stderr)
     remote['status'] = 'timeout'
-if kind == 'remote.end' and remote.get('status') == 'fail' and str(remote.get('rc')).strip() == '3':
-    # in the adapter's contract 3 is a close segment that could not start and a bench whose runner was lost
-    from dispatch_audit import read_events
-    job = remote.get('kind') or next((e['remote'].get('kind') for e in reversed(read_events(events_log)) if e.get('kind') == 'remote.start'
-                                      and isinstance(e.get('remote'), dict) and e['remote'].get('log') == remote.get('log')), None)
-    if re.match(r'(close|bench)([.-]|$)', job or ''):
-        print(f"event.sh: remote.end of {job} with remote.rc=3 ran nothing to a result, which is no failure; recorded as remote.status=no-result", file=sys.stderr)
-        remote['status'] = 'no-result'
 if kind == 'executor.waiting' and 'process' in waiting:
     from dispatch_audit import read_events
     from proc_lib import same_process
@@ -217,13 +209,18 @@ if kind == 'permit.issue':
                     fail(f"permit.id '{pm['id']}' was issued before ({e.get('at')}): give this permit a new id")
     except OSError:
         pass
-# the kinds table: required fields of the kind's row. A kind with no row is written only when the project's
-# rotation.conf names it, and is never counted as the executor's activity
+# the kinds table: required fields of the kind's row. A kind with no row, and not the project's own, is refused only in
+# a project that lists its kinds: elsewhere scripts write kinds nobody declared, and a refusal would stop them mid-run
 if kinds_lib.row(kind) is None and not kinds_lib.project_kind(kind):
     near = difflib.get_close_matches(kind, kinds_lib.rows(), 1)
-    fail(f"unknown kind '{kind}'" + (f", did you mean {near[0]}?" if near else ': it has no row in kinds.tsv.')
-         + " Nothing was recorded. A note goes into executor.note note.text=…; a kind of the project's own is named in"
-           " ROTATION_EVENT_KINDS (rotation.conf)")
+    refused = os.environ.get('ROTATION_EVENT_KINDS') is not None
+    message = (f"unknown kind '{kind}'" + (f", did you mean {near[0]}?" if near else ': it has no row in kinds.tsv.')
+               + (' Nothing was recorded.' if refused else " Recorded, never counted as the executor's activity.")
+               + " A note goes into executor.note note.text=…; a kind of the project's own is named in"
+                 " ROTATION_EVENT_KINDS (rotation.conf)")
+    if refused:
+        fail(message)
+    print(f"event.sh: {message}", file=sys.stderr)
 gone = kinds_lib.missing(kind, doc)
 if kind == "bundle.close" and doc.get("bundleProtocol") == 2:
     gone = [field for field in gone if field != "bundle.result"]

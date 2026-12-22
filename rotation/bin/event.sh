@@ -17,8 +17,8 @@
 #   remote.end        remote.log= (or remote.kind= + remote.sha=)  [remote.status=ok|fail|abandoned|timeout|no-result remote.rc=int:]
 #                     remote.rc 75 or 124 (a wait that ran out, `timeout`'s code) with remote.status=ok is not
 #                     recorded as ok: the status is written as timeout and a line on stderr says so.
-#                     remote.rc 3 with remote.status=fail of a close or bench job (no runner taken, or the runner
-#                     lost) is written as no-result the same way: nothing was found to be wrong
+#                     no-result: no check of the job failed, and at least one had no runner or lost it. Only the
+#                     job's own script knows that, so it is never derived from remote.rc
 #   remote.lost       remote.kind= remote.log= remote.reason=ssh-255|no-marker  [remote.sha= remote.marker= remote.host=
 #                     remote.pid=int: remote.platform= remote.rc=int:]  — adapter_run.sh gate: the job's end was not
 #                     obtained; it is not an end, and `adapter_run.sh gate --collect <sha>` records the end
@@ -69,9 +69,10 @@
 # to, and the event would land in the wrong lane's chain. The lane's shim sets ROTATION_LANE.
 #
 # A kind is one of kinds.tsv (its own row, or a `<prefix>.*` row), or one the project names in ROTATION_EVENT_KINDS
-# (rotation.conf); any other is refused.
+# (rotation.conf). Any other is recorded with a warning on stderr that names the nearest kind; in a project that sets
+# ROTATION_EVENT_KINDS, also to nothing, it is refused.
 #
-# exit: 0 recorded · 2 usage, an unknown kind, a required key missing, or a lane's tree without ROTATION_LANE
+# exit: 0 recorded · 2 usage, a refused kind, a required key missing, or a lane's tree without ROTATION_LANE
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

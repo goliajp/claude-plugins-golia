@@ -6,8 +6,9 @@
 #            remote.end, each a WAKE / QUOTA on its own, one event of every kind 2.6.0 adds (and one with no row)
 #            leaves `watchdog.sh --once` byte for byte as it was: none of them is the executor's activity
 #   activity an executor kind with a row (executor.note, via `executor.*`) still counts as activity: it clears the WAKE
-#   event    event.sh refuses a kind's missing required field, and a kind with no row unless rotation.conf names it, refuses
-#            the reserved key id; every event autorun_record_event writes carries id=<ts>-<8 hex>
+#   event    event.sh refuses a kind's missing required field, warns about a kind with no row and records it, refuses it
+#            once rotation.conf sets ROTATION_EVENT_KINDS without naming it, refuses the reserved key id; every event
+#            autorun_record_event writes carries id=<ts>-<8 hex>
 #
 # exit: 0 every case passed · 1 otherwise
 
@@ -125,17 +126,27 @@ expect_has "event: rplan.start without rplan.version is refused" "$(evsh rplan.s
 expect_has "event: account.switch needs account.text" "$(evsh account.switch)" "needs account.text= rc=2"
 expect_has "event: notice.relayed needs notice.agent and notice.to" "$(evsh notice.relayed notice.agent=a1)" "needs notice.to= rc=2"
 expect_has "event: review.result needs step, verdict, reviewer" "$(evsh review.result review.step=s1)" "needs review.verdict= review.reviewer= rc=2"
-before=$(wc -l < "$EV")
-expect_has "event: a kind with no row is refused" "$(evsh zz.unlisted x.y=1)" "unknown kind 'zz.unlisted'"
-expect_has "…with exit 2" "$(evsh zz.unlisted x.y=1)" "rc=2"
-expect_has "event: a mistyped kind is refused, naming the near one" "$(evsh step.replann step.id=s1)" "did you mean step.replan?"
-expect_eq "…and nothing is recorded" "$(wc -l < "$EV")" "$before"
+: > "$EV"
+out=$(evsh zz.unlisted x.y=1)
+expect_has "event: a kind with no row is warned about" "$out" "unknown kind 'zz.unlisted'"
+expect_has "…and recorded" "$out rows=$(grep -c '"kind":"zz.unlisted"' "$EV")" "rc=0 rows=1"
+out=$(evsh step.replann step.id=s1)
+expect_has "event: the warning about a mistyped kind names the near one" "$out" "did you mean step.replan? Recorded"
+expect_has "…exit 0" "$out" "rc=0"
 kconf() { ROTATION_CONF="$TMP/kinds.conf" ROTATION_PROJECT_DIR="$REPO" ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/state" \
   HARDEV_EVENTS_LOG="$EV" HARDEV_ROTATIONS_LOG="$ROT" bash "$BIN/event.sh" "$@" >/dev/null 2>&1; echo "$?"; }
 printf 'ROTATION_CONF_KERNEL=1\nROTATION_EVENT_KINDS=zz.unlisted capacity.*\n' > "$TMP/kinds.conf"
 expect_eq "event: a kind ROTATION_EVENT_KINDS names, or a family of it, is written; another is not" \
   "$(kconf zz.unlisted x.y=1) $(kconf capacity.sample x.y=1) $(kconf capacityx.sample x.y=1) $(kconf zz.other x.y=1)" "0 0 2 2"
-expect_eq "event: the environment cannot name one" "$(ROTATION_EVENT_KINDS=zz.unlisted evsh zz.unlisted x.y=1 | grep -c 'rc=2')" 1
+before=$(wc -l < "$EV")
+out=$(ROTATION_CONF="$TMP/kinds.conf" ROTATION_PROJECT_DIR="$REPO" ROTATION_PROJECT_SH=/dev/null ROTATION_STATE_DIR="$TMP/state" \
+  HARDEV_EVENTS_LOG="$EV" HARDEV_ROTATIONS_LOG="$ROT" bash "$BIN/event.sh" step.replann step.id=s1 2>&1)
+expect_has "event: the refusal names the near kind" "$out" "did you mean step.replan? Nothing was recorded"
+expect_eq "…and nothing is" "$(wc -l < "$EV")" "$before"
+printf 'ROTATION_CONF_KERNEL=1\nROTATION_EVENT_KINDS=\n' > "$TMP/kinds.conf"
+expect_eq "event: the key set to nothing refuses every kind with no row, and only those" \
+  "$(kconf zz.unlisted x.y=1) $(kconf executor.note note.text=t)" "2 0"
+expect_has "event: the key in the environment alone changes nothing" "$(ROTATION_EVENT_KINDS=zz.a evsh zz.unlisted x.y=1)" "rc=0"
 expect_has "event: the key id is reserved" "$(evsh step.note step.id=s1 id=x)" "reserved or empty"
 run bash "$BIN/event.sh" bundle.open bundle.id=b1 bundle.text=goal >/dev/null 2>&1
 id=$(tail -1 "$EV" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id"))')

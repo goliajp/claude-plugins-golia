@@ -188,7 +188,11 @@ def enroll(a, role, row, ident, round_id, title, started):
 def judged(a, log, work, sha):
     """the work_lib verdict on this launch; prints EXISTS and exits 0 when the work runs already"""
     events = read_events(log)
-    a.rev = a.rev or work_lib.top_rev(events, work)
+    if a.rev is None:
+        a.rev = work_lib.top_rev(events, work)
+        if old := work_lib.lower_rev_of(events, work, sha):
+            return "refuse", (f"this task file is rev {old} of {work}, whose highest is rev {a.rev}: launch the task file of "
+                              f"rev {a.rev}, or name the rev this one is with --rev")
     verdict, found = work_lib.judge(plan_review.not_cancelled(events, a.since) if a.plan else events, work, a.rev, a.attempt, sha)
     if verdict == "exists":
         print(f"EXISTS dispatch={found['id']} work={work} rev={a.rev}")
@@ -316,11 +320,11 @@ def main(argv):
         die(e)
     ident, agent, row = done
     if agent is None:
-        print(f"QUEUED dispatch={ident} family={row['family']} model={row['model']}: marspot starts it when it has room")
+        print(f"QUEUED dispatch={ident} family={row['family']} model={row['model']} rev={a.rev or 1}: marspot starts it when it has room")
         print(f"wait: {shlex.join(hardev('agent', 'wait', ident))}")
         return 0
     print(f"LAUNCHED dispatch={ident} helper={agent['helper']['name']} agent={agent['name']} id={agent['id']} "
-          f"family={row['family']} model={row['model']} effort={row['effort']}")
+          f"family={row['family']} model={row['model']} effort={row['effort']} rev={a.rev or 1}")
     if agent["role"] == "reviewer" and not a.step and not a.plan:
         print("note: without --step and --try this review's verdict is advisory; read it in the result")
     print(f"wait: {shlex.join(hardev('agent', 'wait', ident))}")

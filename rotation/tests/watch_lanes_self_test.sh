@@ -8,6 +8,7 @@
 #   others    while it is quiet about that lane, a hit in the first lane still ends it
 #   again     an event in the quiet lane, or ROTATION_IDLE_LANE_MAX, makes it reportable again; a stale lane with an
 #             executor is reported every time
+#   order     the report is recorded only once its line is printed
 #   single    --once and the watchdog of one lane read as before, and record nothing
 #
 # exit: 0 every case passed · 1 otherwise
@@ -86,6 +87,16 @@ ev 0 quota.hit "\"quota\":{\"resets\":$((NOW - 5))}"
 out=$(all 60 --stale 1800)
 expect_has "others: a hit in the first lane still ends it" "$out" "rc=12"
 expect_not "…without the quiet lane" "$out" "== lane b =="
+
+# a watchdog ended between the two must report again, not hide the lane: the line comes first, the record after it
+lanes 0
+NOW=$(date +%s); EV="$S1/events.jsonl"; ev -60 executor.note '"note":{"text":"at work"}'
+seen=$(cd "$REPO" && bash .claude/rotation/watchdog.sh --all --interval 1 --stale 3 2>/dev/null | python3 -c 'import sys
+for line in sys.stdin:
+    if line.startswith("STALE"):
+        print(open(sys.argv[1]).read().count("stale.reported"), "stale=raw" in line)' "$SB/events.jsonl")
+expect_eq "order: the line is out before the report is recorded" "$seen" "0 False"
+expect_eq "…and it is recorded then" "$(told)" 1
 
 lanes 0
 NOW=$(date +%s); EV="$SB/events.jsonl"; ev 100 stale.reported '"stale":{"forSec":1800}'

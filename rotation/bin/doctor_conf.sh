@@ -37,6 +37,11 @@ if [ "$conf_parsed" -eq 1 ]; then
     eval "v=\${$k:-enforce}"
     case "$v" in enforce|observe) ;; *) fail "conf.$k" "must be enforce or observe, got '$v'"; keys_bad=1 ;; esac
   done
+  read -ra kinds <<< "${ROTATION_EVENT_KINDS:-}"
+  for k in ${kinds[@]+"${kinds[@]}"}; do
+    [[ "$k" =~ ^[a-z]+(\.[a-z]+)*\.([a-z]+|\*)$ ]] \
+      || { fail conf.ROTATION_EVENT_KINDS "'$k' is neither a kind (word.word) nor <prefix>.*; the list is blank-separated and takes no quotes"; keys_bad=1; }
+  done
   case "${ROTATION_BUNDLE_MODE:-}" in
     '') ;;
     enforce|observe)

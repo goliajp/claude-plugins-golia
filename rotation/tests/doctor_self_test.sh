@@ -175,6 +175,14 @@ setup nowake
 out=$(ROTATION_WAKE_AFTER=300 doctor)
 expect_not "5 the key in the environment only: no warning" "$out" 'ROTATION_WAKE_AFTER'
 
+# the project's own event kinds: quotes would make every one of them unknown
+setup kinds
+set_key _ ROTATION_EVENT_KINDS '"capacity.* release.archive"'
+expect_has "5 quoted event kinds: FAIL" "$(doctor)" '^FAIL conf.ROTATION_EVENT_KINDS .*takes no quotes'
+setup kindsok
+set_key _ ROTATION_EVENT_KINDS 'capacity.* release.archive'
+expect_not "5 event kinds without quotes: none" "$(doctor)" 'conf.ROTATION_EVENT_KINDS'
+
 # ── 6. a required command not registered ────────────────────────────────
 setup nogate
 grep -v ROTATION_GATE_CMD "$R/project.sh" > "$R/p.tmp" && mv "$R/p.tmp" "$R/project.sh"

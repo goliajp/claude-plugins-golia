@@ -152,7 +152,12 @@ if [ "$ALL" -eq 1 ]; then
     fi
     if [ "$rc" -ne 0 ]; then
       # only the lanes that hit: a header followed by a line that is not OK
-      printf '%s\n' "$out" | awk '/^== lane / { h = $0; next } !/^OK / { if (h != "") print h; h = ""; print }'
+      printf '%s\n' "$out" | awk '/^== lane / { h = $0; next } /^stale=raw:/ { next } !/^OK / { if (h != "") print h; h = ""; print }'
+      # recorded once printed: a watchdog ended in between reports the lane again instead of hiding it
+      while IFS='|' read -r -u 3 val name; do
+        told=$(printf '%s\n' "$out" | awk -v h="== lane $name ==" '/^== lane / { on = $0 == h; next } on && /^stale=raw:/ { print; exit }')
+        [ -z "$told" ] || (cd "$PROJECT_DIR" && autorun_run_lane "$val" "$SCRIPT_DIR/event.sh" stale.reported "$told") >/dev/null
+      done 3< <(autorun_lanes)
       exit "$rc"
     fi
     sleep "$INTERVAL"
@@ -181,8 +186,8 @@ while :; do
   # a lane nobody works on is reported once to the manager that watches every lane: the next --all does not repeat it
   if [ "$rc" -eq 11 ] && [[ $line == *$'\n'* ]]; then
     if [ -n "${ROTATION_WATCH_ALL:-}" ]; then
-      autorun_record_event stale.reported "stale=raw:${line#*$'\n'}"
-      line="${line%%$'\n'*} · no executor: reported once, the next watchdog.sh --all is quiet about this lane until something is recorded in it"
+      # the second line is for the --all process, which records it after printing the first
+      line="${line%%$'\n'*} · no executor: reported once, the next watchdog.sh --all is quiet about this lane until something is recorded in it"$'\n'"stale=raw:${line#*$'\n'}"
     else
       line=${line%%$'\n'*}
     fi

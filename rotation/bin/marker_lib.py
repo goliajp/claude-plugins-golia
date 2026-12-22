@@ -40,7 +40,8 @@ def _tail(f, end):
 
 def run_start(root, events, job):
     """remote.logFrom for the remote.start of `job` about to be recorded: where its local log ends now when an
-    earlier run of that log has ended; the open run's own when it is registered again; None for a log's first run"""
+    earlier run of that log has ended or was given up; the open run's own when it is registered again; None for a log's
+    first run"""
     target = _target(root, job)
     if target[0] or not job.get('log'):
         return None
@@ -49,7 +50,7 @@ def run_start(root, events, job):
         k, r = e.get('kind'), _job(e)
         if k == 'remote.start' and r.get('log') and _target(root, r) == target:
             last, ended = r, False
-        elif last and k in ('remote.end', 'gate.end'):
+        elif last and k in ('remote.end', 'gate.end', 'remote.abandon'):
             if _target(root, r) == target if r.get('log') else (r.get('kind'), r.get('sha')) == (last.get('kind'), last.get('sha')):
                 ended = True
     if last and not ended:
