@@ -221,7 +221,7 @@ if kind == 'permit.issue':
 # rotation.conf names it, and is never counted as the executor's activity
 if kinds_lib.row(kind) is None and not kinds_lib.project_kind(kind):
     near = difflib.get_close_matches(kind, kinds_lib.rows(), 1)
-    fail(f"unknown kind '{kind}'" + (f", did you mean {near[0]}?" if near else ': it has no row in kinds.tsv')
+    fail(f"unknown kind '{kind}'" + (f", did you mean {near[0]}?" if near else ': it has no row in kinds.tsv.')
          + " Nothing was recorded. A note goes into executor.note note.text=…; a kind of the project's own is named in"
            " ROTATION_EVENT_KINDS (rotation.conf)")
 gone = kinds_lib.missing(kind, doc)
