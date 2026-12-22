@@ -26,6 +26,8 @@ def digest(path):
     if path.is_symlink() and not os.path.exists(path):
         total.update(b"link\0" + os.fsencode(os.readlink(path)))
         return total.hexdigest()
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise OSError(errno.EINVAL, "not a regular file")  # opening a pipe would wait for a writer
     with path.open("rb") as source:
         while block := source.read(1 << 20):
             total.update(block)
@@ -133,23 +135,35 @@ class ReviewedFiles:
 
     def left_out(self, roots, files):
         """a file under these paths that is neither in `files` nor in the commit, or None; raises Unreadable"""
-        paths = (self.key(path) for top in roots for path in files_under(self.root / top))
+        paths = (self.key(path) for top in roots for path in files_under(as_on_disk(self.root / top)))
         return next((path for path in paths if path not in files and not self.committed(path)), None)
 
-    def changed(self, files, old):
-        """whether `files` shows a change since the review `old`; a file at another path keeps its content"""
-        before = old["files"]
-        absent = {path: content for path, content in before.items() if path not in files}
-        added = {path: content for path, content in files.items() if path not in before}
-        if any(files.get(path, content) != content for path, content in before.items()):
-            return Counter(before.values()) != Counter(files.values())
-        gone = Counter(absent.values()) - Counter(added.values())
-        if any(content in gone and not self.committed(path) for path, content in absent.items()):
-            return True
-        # only under a directory the old review answered for is a further file known to be new
-        fresh = Counter(added.values()) - Counter(absent.values())
-        return any(content in fresh and any(Path(top) in Path(path).parents for top in old["fileRoots"])
-                   for path, content in added.items())
+    def gone(self, files, old):
+        """whether content of the review `old` is at none of the paths in `files`"""
+        kept = Counter(files.values())
+        for path, content in old["files"].items():
+            if path not in files and self.committed(path):
+                # a commit is no change of the files outside it, but one of them may have traded names with it
+                try:
+                    kept.update({content, digest(self.root / path)})
+                except OSError:
+                    kept.update({content})
+        return bool(Counter(old["files"].values()) - kept)
+
+    def changed(self, files, earlier):
+        """whether `files` shows a change since every one of the reviews `earlier`, oldest first. Content that only
+        sits at another path is none, and neither is a file at a path no review answered for"""
+        here = Counter(content for path, content in files.items() if any(covers(old, path) for old in earlier))
+        last = {}
+        for at, old in enumerate(earlier, 1):
+            last = {path: content for path, content in last.items() if not covers(old, path)} | old["files"]
+            # a file first named by a later review may have been there already, so its content is not new since `old`
+            later = {(path, content) for after in earlier[at:] for path, content in after["files"].items()
+                     if not any(covers(seen, path) for seen in earlier[:at])}
+            known = Counter(last.values()) + Counter(content for _, content in later)
+            if not here - known and not self.gone(files, old):
+                return False
+        return True
 
     def pass_problem(self, review):
         """why the files on disk are not the ones this recorded pass covers; None when they are"""
@@ -170,6 +184,13 @@ class ReviewedFiles:
 def recorded(review):
     # an older kernel stores the list as it was given, with no content
     return isinstance(review.get("files"), dict) and isinstance(review.get("fileRoots"), list)
+
+
+def covers(review, path):
+    """whether a review answers for a path: it recorded the file, or named it or a directory above it"""
+    files, roots = review["files"], review["fileRoots"]
+    return path in files or path in roots or any(str(up) in roots and str(up) not in files
+                                                 for up in Path(path).parents)
 
 
 def reviews_of(ledger, step):
@@ -211,16 +232,17 @@ def content_problem(reader, ledger, release, verdict, old_commit):
     try:
         missing = reader.left_out(sorted(roots), verdict["files"])
     except Unreadable as problem:
-        return f"review.files: {problem} (an earlier review of the step named it)"
+        return (f"review.files: {problem} (an earlier review of the step named it, so every file there is checked; "
+                "move the ones that are not reviewed elsewhere)")
     if missing:
-        return f"review.files leaves out {missing}, which is among the paths a review of this step named"
+        return f"review.files leaves out {missing}, which is among the paths a review of this step named; list it or move it elsewhere"
     if old_commit:
         cleared = next(i for i, event in enumerate(ledger.log) if event is release)
         earlier = [review for i, review in reviews if i < cleared]
         if not earlier or not recorded(earlier[-1]):
             return ("the last review before design clearance recorded no review.files, so nothing shows that the "
                     "reviewed files changed")
-        if not all(reader.changed(verdict["files"], old) for old in earlier if recorded(old)):
+        if not reader.changed(verdict["files"], [old for old in earlier if recorded(old)]):
             return "the reviewed files have the same content as in a review recorded before design clearance"
     verdict["fileRoots"] = sorted(roots)
     return None

@@ -79,13 +79,15 @@ about 700 files).
 
 After a design clearance a pass must show something new: a commit after the clearance that no earlier review names, or,
 on an old commit (the one at the clearance included), files whose content differs from every review before the clearance
-that recorded them. A file that only moved or was renamed is not a change, and neither is one more file in the list; a
-file edited, removed, or added under a directory named before is. On an old commit the pass is also refused when the
+that recorded them. Files that only moved, were renamed or traded names are not a change, neither is one more file in
+the list, nor both together; a file edited, removed, copied over another one, or added under a directory named before
+is. On an old commit the pass is also refused when the
 last review before the clearance recorded no `review.files`.
 
 A pass after a clearance that names `review.files` answers for every path the step's reviews named, on a new commit too:
 it is refused when it leaves out a file that exists under one of them and is in no commit, and `step.sh done` is refused
-when a file it lists changed or another one appeared under those paths.
+when a file it lists changed or another one appeared under those paths. A further pass on the same commit without
+`review.files` does not lift that check: name the files again.
 
 For Claude, copy the allowed Agent dispatch id and the actual agent id returned by the call. To submit before the
 completion hook, the dispatcher registers the identity first with `event.sh agent.start agent.name= agent.id=

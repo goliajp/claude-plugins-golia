@@ -28,6 +28,8 @@ review_files_cases() {
   recorded_commit_cases
   listing_cases
   put_back_cases
+  moved_and_more_cases
+  several_lists_cases
   directory_cases
   link_cases
   unreadable_cases
@@ -136,6 +138,78 @@ failed_twice() {
   recorded "$BACKEND: $1: design clearance" verdict design "$1" "$1-d" pass
 }
 
+# trade <path> <path>: two files swap names
+trade() { mv "$REPO/$1" "$REPO/job/trade" && mv "$REPO/$2" "$REPO/$1" && mv "$REPO/job/trade" "$REPO/$2"; }
+
+# old content under other names stays old when the list also gains a file
+moved_and_more_cases() {
+  echo unrelated > "$REPO/job/more"
+  echo one > "$REPO/job/sw-a"
+  echo two > "$REPO/job/sw-b"
+  failed_twice swap job/sw-a,job/sw-b
+  trade job/sw-a job/sw-b
+  denied "$BACKEND: two named files that swap names are no change" "$same" code swap sw-1 pass job/sw-a,job/sw-b
+  denied "$BACKEND: nor with one more file" "$same" code swap sw-2 pass job/sw-a,job/sw-b,job/more
+  cp "$REPO/job/sw-a" "$REPO/job/sw-copy"
+  denied "$BACKEND: nor with a copy of one of them" "$same" code swap sw-3 pass job/sw-a,job/sw-b,job/sw-copy
+  denied "$BACKEND: swapped files do not complete the step" 'fresh code review pass' step_cmd done swap HEAD
+  echo fixed > "$REPO/job/sw-b"
+  recorded "$BACKEND: an edit after the swap is a change" code swap sw-4 pass job/sw-a,job/sw-b,job/more
+  recorded "$BACKEND: swap: the step completes" quiet step_cmd done swap HEAD
+
+  echo one > "$REPO/job/re-c"
+  echo two > "$REPO/job/re-new"
+  failed_twice renamed job/re-c,job/re-new
+  mv "$REPO/job/re-c" "$REPO/job/re-c.old"
+  mv "$REPO/job/re-new" "$REPO/job/re-c"
+  denied "$BACKEND: a file that takes the name of a renamed one is no change" "$same" code renamed re-1 pass job/re-c,job/re-c.old
+  denied "$BACKEND: nor with one more file" "$same" code renamed re-2 pass job/re-c,job/re-c.old,job/more
+  denied "$BACKEND: renamed files do not complete the step" 'fresh code review pass' step_cmd done renamed HEAD
+
+  mkdir "$REPO/job/rd"
+  echo one > "$REPO/job/rd/a"
+  failed_twice rdir job/rd
+  mv "$REPO/job/rd/a" "$REPO/job/rd/b"
+  cp "$REPO/job/rd/b" "$REPO/job/rd-copy"
+  denied "$BACKEND: a rename in a directory and a copy outside it are no change" "$same" code rdir rd-1 pass job/rd,job/rd-copy
+  cp "$REPO/job/rd/b" "$REPO/job/rd/a"
+  recorded "$BACKEND: a copy added in the directory is a change" code rdir rd-2 pass job/rd
+}
+
+# the reviews before the clearance did not all name the same files
+several_lists_cases() {
+  echo p > "$REPO/job/l-p"
+  echo q > "$REPO/job/l-q"
+  new_step wider
+  recorded "$BACKEND: wider: first failed review" code wider w-f1 fail job/l-p
+  recorded "$BACKEND: wider: second failed review names one more file" code wider w-f2 fail job/l-p,job/l-q
+  recorded "$BACKEND: wider: design clearance" verdict design wider w-d pass
+  denied "$BACKEND: wider: unchanged files are refused" "$same" code wider w-1 pass job/l-p,job/l-q
+  echo q2 > "$REPO/job/l-q"
+  recorded "$BACKEND: an edit of the file only the later review named is a change" code wider w-2 pass job/l-p,job/l-q
+  recorded "$BACKEND: wider: the step completes" quiet step_cmd done wider HEAD
+
+  new_step apart
+  recorded "$BACKEND: apart: first failed review" code apart a-f1 fail job/l-p
+  recorded "$BACKEND: apart: second failed review names another file" code apart a-f2 fail job/l-q
+  recorded "$BACKEND: apart: design clearance" verdict design apart a-d pass
+  denied "$BACKEND: files reviewed apart are no change together" "$same" code apart a-1 pass job/l-p,job/l-q
+  trade job/l-p job/l-q
+  denied "$BACKEND: nor when they swap names" "$same" code apart a-2 pass job/l-p,job/l-q
+
+  mkdir "$REPO/job/lib"
+  echo a > "$REPO/job/lib/a"
+  echo b > "$REPO/job/lib/b"
+  new_step restored
+  recorded "$BACKEND: restored: first failed review" code restored r-f1 fail job/lib
+  rm "$REPO/job/lib/b"
+  echo a2 > "$REPO/job/lib/a"
+  recorded "$BACKEND: restored: second failed review" code restored r-f2 fail job/lib
+  recorded "$BACKEND: restored: design clearance" verdict design restored r-d pass
+  echo b > "$REPO/job/lib/b"
+  recorded "$BACKEND: a removed file put back beside an edited one is a change" code restored r-1 pass job/lib
+}
+
 directory_cases() {
   echo in > "$REPO/job/into.sh"
   failed_twice into job/into.sh
@@ -190,6 +264,12 @@ link_cases() {
   recorded "$BACKEND: a link that leads nowhere is recorded" code links links-broken fail job/linked
   if [ -e "$REPO/A" ]; then
     denied "$BACKEND: another spelling of a file of the commit is refused" 'is in the reviewed commit' code links links-case fail A
+    cleared spelled job/spelled
+    mv "$REPO/job/spelled" "$REPO/job/SPELLED"
+    denied "$BACKEND: a file whose name only changed case is no change" "$same" code spelled spelled-1 pass job/SPELLED
+    echo three > "$REPO/job/SPELLED"
+    recorded "$BACKEND: with an edit it is" code spelled spelled-2 pass job/SPELLED
+    recorded "$BACKEND: and it completes the step" quiet step_cmd done spelled HEAD
   fi
 }
 
@@ -204,6 +284,20 @@ unreadable_cases() {
   denied "$BACKEND: a directory with no file is refused" 'hold no file' code odd odd-empty fail job/empty
   (cd "$REPO/job/many" && seq -f 'file-%05.0f' 1 1500 | xargs touch)
   denied "$BACKEND: more files than an event can hold are refused" 'too many files' code odd odd-many fail job/many
+  new_step grown
+  mkdir "$REPO/job/grown"
+  echo one > "$REPO/job/grown/x"
+  recorded "$BACKEND: grown: first failed review" code grown g-f1 fail job/grown
+  recorded "$BACKEND: grown: second failed review" code grown g-f2 fail job/grown
+  recorded "$BACKEND: grown: design clearance" verdict design grown g-d pass
+  echo two > "$REPO/job/grown/x"
+  mv "$REPO/job/many" "$REPO/job/grown/logs"
+  denied "$BACKEND: a directory that filled up since says what to do" 'are not reviewed elsewhere' code grown g-1 pass job/grown/x
+  mv "$REPO/job/grown/logs" "$REPO/job/many"
+  recorded "$BACKEND: with the other files moved out it is recorded" code grown g-2 pass job/grown/x
+  rm "$REPO/job/grown/x"
+  mkfifo "$REPO/job/grown/x"
+  denied "$BACKEND: a pipe in place of a reviewed file blocks completion" 'not a regular file' step_cmd done grown HEAD
   new_step listed
   recorded "$BACKEND: a list near the limit is recorded" code listed listed-many fail \
     "$(cd "$REPO" && seq -f 'job/many/file-%05.0f' 1 540 | paste -sd, -)"
@@ -231,12 +325,28 @@ later_commit_cases() {
   recorded "$BACKEND: a file committed since its review need not be named" code mixed m-new pass job/mixed-g
   recorded "$BACKEND: mixed: the step completes" quiet step_cmd done mixed HEAD
 
+  new_step traded
+  echo same > "$REPO/job/t-f"
+  echo same > "$REPO/job/t-g"
+  echo other > "$REPO/job/t-h"
+  recorded "$BACKEND: traded: first failed review" code traded t-f1 fail job/t-f,job/t-g,job/t-h
+  recorded "$BACKEND: traded: second failed review" code traded t-f2 fail job/t-f,job/t-g,job/t-h
+  commit_file job/t-f
+  recorded "$BACKEND: traded: design clearance" verdict design traded t-d pass
+  denied "$BACKEND: a committed file is no change of an equal one" "$same" code traded t-1 pass job/t-g,job/t-h
+  trade job/t-f job/t-h
+  denied "$BACKEND: nor when a file trades names with it" "$same" code traded t-2 pass job/t-g,job/t-h
+
   cleared after job/after
   echo c > "$REPO/c"
   commit_file c
   recorded "$BACKEND: a commit after the clearance counts with unchanged files" code after after-new pass job/after
   echo worse > "$REPO/job/after"
   denied "$BACKEND: files named in that pass still may not change after it" 'changed after their code review' step_cmd done after HEAD
+  recorded "$BACKEND: a further pass without review.files" verdict review after after-bare pass review.sha=HEAD
+  denied "$BACKEND: does not lift that check" 'changed after their code review' step_cmd done after HEAD
+  recorded "$BACKEND: a pass that names the files again" code after after-again pass job/after
+  recorded "$BACKEND: does" quiet step_cmd done after HEAD
 }
 
 missing_baseline_cases() {

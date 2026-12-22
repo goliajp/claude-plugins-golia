@@ -130,14 +130,14 @@ def checked_step(record, path, rid):
     if kind == "step.done":
         if state.status != "clear":
             return reject(record, state, f"the step is held for {state.status}")
-        if state.released >= 0 and step.get("sha") not in state.passes:
-            reviewed = state.content_passes.get(step.get("sha"))
-            if not reviewed:
+        if state.released >= 0:
+            reviewed = state.content_passes.get(step.get("sha"), {})
+            if not reviewed and step.get("sha") not in state.passes:
                 return reject(record, state,
                               "completion requires a fresh code review pass on this commit after redesign")
             problems = [on_disk.get(ident, "a code review pass was recorded meanwhile; run step done again")
                         for ident in reviewed]
-            if all(problems):
+            if problems and all(problems):
                 return reject(record, state, problems[-1])
     if kind in ("step.drop", "step.replan") and state.status in ("manager-hold", "closed"):
         return reject(record, state, "the step requires a manager ruling")

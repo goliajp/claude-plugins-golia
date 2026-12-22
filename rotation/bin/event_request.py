@@ -252,7 +252,7 @@ if kind == "step.done" and os.environ.get("ROTATION_REVIEW_ROUND"):
     from rework_lib import calculate
     done = doc["step"]
     state = calculate(Reviews(read_events(events_log), os.environ["ROTATION_REVIEW_ROUND"]), done["id"])
-    if passed := state.content_passes.get(done.get("sha")):
+    if isinstance(done.get("sha"), str) and (passed := state.content_passes.get(done["sha"])):
         reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git", done["sha"])
         doc["reviewedFiles"] = {ident: reader.pass_problem(review) for ident, review in passed.items()}
 if kind == "step.ruling":
