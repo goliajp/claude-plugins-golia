@@ -278,7 +278,7 @@ unreadable_cases() {
   mkdir -p "$REPO/job/odd/sub"
   echo x > "$REPO/job/odd/sub/x"
   mkfifo "$REPO/job/odd/pipe"
-  denied "$BACKEND: a pipe in a named directory is refused" 'neither a file nor a directory' code odd odd-pipe fail job/odd
+  denied "$BACKEND: a pipe in a named directory is refused" 'neither a file nor a directory' bounded code odd odd-pipe fail job/odd
   rm "$REPO/job/odd/pipe"
   mkdir "$REPO/job/empty" "$REPO/job/many"
   denied "$BACKEND: a directory with no file is refused" 'hold no file' code odd odd-empty fail job/empty
@@ -297,7 +297,7 @@ unreadable_cases() {
   recorded "$BACKEND: with the other files moved out it is recorded" code grown g-2 pass job/grown/x
   rm "$REPO/job/grown/x"
   mkfifo "$REPO/job/grown/x"
-  denied "$BACKEND: a pipe in place of a reviewed file blocks completion" 'not a regular file' step_cmd done grown HEAD
+  denied "$BACKEND: a pipe in place of a reviewed file blocks completion" 'not a regular file' bounded step_cmd done grown HEAD
   new_step listed
   recorded "$BACKEND: a list near the limit is recorded" code listed listed-many fail \
     "$(cd "$REPO" && seq -f 'job/many/file-%05.0f' 1 540 | paste -sd, -)"

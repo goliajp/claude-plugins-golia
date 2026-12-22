@@ -21,8 +21,22 @@ skip=0
 eq() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); echo "ok   $1"; else fail=$((fail + 1)); printf 'FAIL %s\n     expected [%s], got [%s]\n' "$1" "$3" "$2"; fi; }
 run() {
   env -u CODEX_THREAD_ID -u ROTATION_VCS -u ROTATION_ALT_BIN CLAUDE_CODE_SESSION_ID=s1 \
-    ROTATION_PROJECT_DIR="$REPO" ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$TMP/conf" ROTATION_PROJECT_SH=/dev/null "$@"
+    ROTATION_PROJECT_DIR="$REPO" ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$TMP/conf" ROTATION_PROJECT_SH=/dev/null \
+    ${LIMIT[@]+"${LIMIT[@]}"} "$@"
 }
+LIMIT=()
+# bounded <command ...>: a kernel call that must not wait for ever is ended after 30 seconds, with exit code 124
+bounded() { local LIMIT=(python3 "$TMP/limit.py" 30); "$@"; }
+cat > "$TMP/limit.py" <<'PY'
+import os, signal, subprocess, sys
+child = subprocess.Popen(sys.argv[2:], start_new_session=True)
+try:
+    sys.exit(child.wait(int(sys.argv[1])))
+except subprocess.TimeoutExpired:
+    os.killpg(child.pid, signal.SIGKILL)
+    print("no answer after", sys.argv[1], "seconds")
+    sys.exit(124)
+PY
 step_cmd() { (cd "$REPO" && run bash "$BIN/step.sh" "$@"); }
 # verdict <review|design> <step> <reviewer> <pass|fail> [key=value ...]: a registered Codex reviewer's verdict
 verdict() {
