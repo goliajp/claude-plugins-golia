@@ -65,8 +65,6 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
                              matched part), no WAKE; from 3 × ROTATION_WORKER_STALE it is `dead?` again
   ROTATION_NOW               epoch seconds taken as the current time instead of the clock (the self-tests pin it, so
                              an age is the same however slowly the test runs); unset in normal use
-  ROTATION_SESSION_STARTED   epoch seconds taken as the start of the Claude Code process this runs under instead of
-                             looking it up (the self-tests pin it; 0 = not known); unset in normal use
   ROTATION_CLAUDE_CONFIG_DIRS
                              `:`-separated Claude Code config directories searched for that transcript; default
                              $CLAUDE_CONFIG_DIR, ~/.claude and every ~/.claude-* directory (several accounts may run
@@ -90,7 +88,7 @@ import kinds_lib  # noqa: E402
 from collect_lib import collect_commands, gate_collect_line, gate_collectable  # noqa: E402
 from helper_lib import uncollected  # noqa: E402
 from manager_auth import caller_session  # noqa: E402
-from watch_lib import idle_lane, launcher_state, live_processes, manager_change, paused_on, pending_round_marker, print_helpers, print_scene_header, restart_reading, restart_text, transcript_state, worker_remote  # noqa: E402,F401
+from watch_lib import idle_lane, launcher_state, live_processes, manager_change, paused_on, pending_round_marker, print_helpers, print_scene_header, restart_reading, transcript_state, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -954,7 +952,7 @@ def print_scene(s):
               + f": {a.get('task') or '—'}" + (f" · worktree {a['worktree']}" if a.get('worktree') else ''))
             continue
         p(f"  dead? {a['name']}: its transcript {t['path']} has not been written for {t['age'] // 60} min "
-          + (restart_text(t, iso(t['restarted'])) if t.get('restarted') else
+          + (f"and this session restarted at {iso(t['restarted'])}, which ended it" if t.get('restarted') else
              f"(ROTATION_WORKER_STALE={s['workerStale']} s)") + " while it is still registered as running. Tell the executor: "
           + (f"record its end (ROTATION_AGENT_STATUS=abandoned agent_log.sh end {a['name']} {a['role']} {a.get('model') or '-'}) "
              f"and dispatch a fresh isolated worker that first cherry-picks the commits of branch {os.path.basename(a['worktree'])} "

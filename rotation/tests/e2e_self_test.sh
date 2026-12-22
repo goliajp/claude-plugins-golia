@@ -45,7 +45,6 @@
 # exit: 0 every case passed · 1 otherwise
 
 set -u
-export ROTATION_SESSION_STARTED=0  # not the start of a session that happens to run this test
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 KBIN="$(cd "$SCRIPT_DIR/../bin" && pwd)"
 TMP=$(mktemp -d)

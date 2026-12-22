@@ -175,6 +175,25 @@ def final_text(path):
     return None
 
 
+def interrupted(path):
+    """whether the agent of this transcript was stopped by hand: its last user / assistant entry is the note Claude
+    Code leaves then"""
+    with open(path, 'rb') as f:
+        f.seek(0, os.SEEK_END)
+        f.seek(max(0, f.tell() - 262144))
+        tail = f.read().decode('utf-8', 'replace').splitlines()
+    for line in reversed(tail):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get('type') in ('user', 'assistant'):
+            content = (entry.get('message') or {}).get('content') or []
+            texts = [content] if isinstance(content, str) else [c.get('text') or '' for c in content if isinstance(c, dict)]
+            return entry['type'] == 'user' and any(t.startswith('[Request interrupted by user') for t in texts)
+    return False
+
+
 def first_prompt(path):
     """the text of the transcript's first user entry: the prompt the Agent call passed"""
     with open(path, encoding="utf-8", errors="replace") as f:

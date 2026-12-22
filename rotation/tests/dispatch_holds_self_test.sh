@@ -8,8 +8,10 @@
 #             reviewer is not counted; one whose end is recorded frees a place, a paused one does not; a running
 #             worker of an earlier round is not counted; the conf raises the cap and 0 turns it off; observe mode
 #             records the hold and allows the call; a worker recorded as abandoned by its agent id alone frees its
-#             place once its session restarted or its reply finished; it keeps it while it may still run: inside one
-#             long call or reply, still writing its transcript, or registered again
+#             place once its process is gone, its reply finished or it was stopped by hand; it keeps it while it may
+#             still run: inside one long call or reply of a process still up (this session's, an earlier one of the same
+#             session, another session's, or one that has changed session since), still writing its transcript,
+#             registered again, or where the registry of running sessions cannot tell
 #   redesign  a step whose review fails twice in the round goes back to design: event.sh records step.redesign once;
 #             worker dispatches for the step are refused until a design.review pass of it (a fail does not clear it),
 #             other steps and a reviewer-plan dispatch for it are not; fails of an earlier round do not count
@@ -30,6 +32,8 @@ cleanup() {
 trap cleanup EXIT
 . "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 . "$SCRIPT_DIR/fixtures/timestamps.sh"
+. "$SCRIPT_DIR/fixtures/sessions.sh"
+unset CLAUDE_CONFIG_DIR CLAUDE_PID  # the registry of the session that happens to run this test
 TMP=$(cd "$TMP" && pwd -P)
 pass=0
 fail=0
@@ -75,7 +79,7 @@ role = st.removeprefix("rotation:").replace("worker-sonnet", "worker")
 prompt = f"Read {kdir}/roles/{role}.md first. p {tid}"
 print(json.dumps({"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": tid,
                   "tool_input": {"subagent_type": st, "description": desc, "prompt": prompt}, "cwd": cwd}))' \
-    "$1" "$2" "$3" "${HENV_CWD:-$REPO}" "${4:-s1}" "$(cd "$KBIN/.." && pwd)" | henv bash "$KBIN/dispatch_hook.sh"
+    "$1" "$2" "$3" "${HENV_CWD:-$REPO}" "${4:-s1}" "$(cd "$KBIN/.." && pwd)" | henv ${CALLER:-} bash "$KBIN/dispatch_hook.sh"
 }
 reason() { printf '%s' "$1" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["permissionDecisionReason"] if t.strip() else "")'; }
 
@@ -123,11 +127,11 @@ AB_DIR="$HOME/.claude/projects/-x-repo/s1/subagents"
 mkdir -p "$AB_DIR"
 AB_ID1=a652846ba5e01c7d2; AB_ID2=a81af175994efd372
 AB_END=1797892785   # both ends in the log
-AB_RESTART=1797891930  # the session's process started between the last write and its manager.start at 1797891934
 # how both transcripts end: the shutdown cut the call off
 AB_CUT='{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Exit code 137\n\nThis command was cut off: it was killed while Claude Code was shutting down"}]}}'
 AB_CALL='{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"bench-lock heavy cargo test"}}]}}'
 AB_TEXT='{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"text","text":"Now the file."}]}}'
+AB_STOP='{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}'
 AB_DONE='{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Report: done."}]}}'
 ab_agent() {  # ab_agent <agent id> <tool use id> <epoch its transcript was last written> [last entry]
   printf '%s\n' "${4:-$AB_CUT}" > "$AB_DIR/agent-$1.jsonl"
@@ -138,11 +142,14 @@ ab_agent $AB_ID1 toolu_01QZG4UGsefgtSvDM7bMuwMo 1797891908
 ab_agent $AB_ID2 toolu_01T43L464z4MzLzj9B9oPnvb 1797891908
 AB_LOG="$SCRIPT_DIR/fixtures/abandoned-worker/events.jsonl"
 ab_log() { sed -e 's/r-1797870954-4f7a/r-cur/g' -e 's/d108ee76-cd40-401e-b505-a4c8f4d34a6b/s1/g' "$AB_LOG"; }
-export ROTATION_SESSION_STARTED=$AB_RESTART
+export CLAUDE_PID=$$  # this test is the session's process, started long after both last wrote
 ab_log | grep -v '"agent.end"' >> "$STATE/events.jsonl"
 r=$(reason "$(pre ta1 rotation:worker 's1#5 retry')")
 expect_has "restart: workers with no end on record keep their slots" "$r" "toolu_01QZG4UGsefgtSvDM7bMuwMo.*toolu_01T43L464z4MzLzj9B9oPnvb"
 ab_log | grep '"agent.end"' | head -1 >> "$STATE/events.jsonl"
+r=$(reason "$(pre ta0 rotation:worker 's1#5 retry')")
+expect_has "abandoned, but no registry of running sessions: it keeps its slot" "$r" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
+register_session "$HOME/.claude" $$ s1
 expect_eq "restart: the abandoned worker frees its slot" "$(pre ta2 rotation:worker 's1#5 retry')" ""
 r=$(reason "$(pre ta3 rotation:worker 's2#1 other')")
 expect_has "restart: the worker not given up still counts" "$r" "toolu_01T43L464z4MzLzj9B9oPnvb"
@@ -160,37 +167,70 @@ set_fixture_mtime "$AB_DIR/agent-$AB_ID1.jsonl" 1797891908
 ev '{"kind":"agent.start","rotationId":"r-cur","agent":{"name":"r89-split","id":"'$AB_ID1'","role":"worker"}}'
 expect_has "registered again after the end: it keeps its slot" "$(reason "$(pre ta7 rotation:worker 's4#1 two')")" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
 
-# no restart: a silent transcript may be one long call or reply, and only a finished reply ends the worker
-ab_case() {  # ab_case <name>: both real workers recorded abandoned, the first one's slot is the one asked about
-  fresh "$1"; ab_log >> "$STATE/events.jsonl"
-  ev '{"kind":"agent.end","rotationId":"r-cur","dispatch":{"id":"toolu_01T43L464z4MzLzj9B9oPnvb"}}'
+# a silent transcript may be one long call or reply: the worker has stopped when its process is gone, its reply is
+# finished or it was stopped by hand
+AB_FIRST=toolu_01QZG4UGsefgtSvDM7bMuwMo
+ab_case() {  # ab_case <name> [session]: the first real worker, of that session (s1), recorded abandoned just now
+  fresh "$1"; AB_DIR="$HOME/.claude/projects/-x-repo/${2:-s1}/subagents"
+  rm -rf "${HOME:?}/.claude/projects"; mkdir -p "$AB_DIR"
+  ab_log | grep "$AB_FIRST\|r89-split" | sed -e "s/\"ts\":$AB_END/\"ts\":$(date +%s)/" -e "s/\"session\":\"s1\"/\"session\":\"${2:-s1}\"/" >> "$STATE/events.jsonl"
 }
-ab_first() { ab_agent $AB_ID1 toolu_01QZG4UGsefgtSvDM7bMuwMo "${2:-1797891908}" "$1"; }
+ab_first() { ab_agent $AB_ID1 $AB_FIRST "$(date +%s)" "$1"; }  # its last entry, written now
+ab_asks=0
+ab_keeps() { ab_asks=$((ab_asks + 1)); expect_has "$1: it keeps its slot" "$(reason "$(pre "tk$ab_asks" rotation:worker 's1#5 retry')")" "$AB_FIRST"; }
+ab_frees() { ab_asks=$((ab_asks + 1)); expect_eq "$1: its slot is free" "$(pre "tk$ab_asks" rotation:worker 's1#5 retry')" ""
+  ev '{"kind":"agent.end","rotationId":"r-cur","dispatch":{"id":"tk'$ab_asks'"}}'; }
 printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=1\n' > "$CONF"
 ab_case running
-ROTATION_SESSION_STARTED=$((1797891908 - 3600))
 for c in CALL TEXT CUT; do
   v="AB_$c"; ab_first "${!v}"
-  expect_has "no restart, abandoned, transcript ends inside a turn ($c): it keeps its slot" "$(reason "$(pre "tr$c" rotation:worker 's1#5 retry')")" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
+  ab_keeps "abandoned, session not restarted, transcript ends inside a turn ($c)"
 done
-ROTATION_SESSION_STARTED=0; ab_first "$AB_CALL"
-expect_has "session start not known, inside a call: it keeps its slot" "$(reason "$(pre tr4 rotation:worker 's1#5 retry')")" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
-ROTATION_SESSION_STARTED=$AB_RESTART
-expect_eq "restarted since that call: its slot is free" "$(pre tr5 rotation:worker 's1#5 retry')" ""
-ab_case finished
-ROTATION_SESSION_STARTED=$((1797891908 - 3600)); ab_first "$AB_DONE"
-expect_eq "no restart, but its reply is finished: its slot is free" "$(pre tf1 rotation:worker 's1#5 retry')" ""
-# a worker of another session: this process's start says nothing about it, 3 × ROTATION_WORKER_STALE of silence does
-ab_case other
-sed 's/"session":"s1"/"session":"s0"/' "$STATE/events.jsonl" > "$STATE/ev.tmp" && mv "$STATE/ev.tmp" "$STATE/events.jsonl"
-mkdir -p "$HOME/.claude/projects/-x-repo/s0"; mv "$AB_DIR" "$HOME/.claude/projects/-x-repo/s0/"
-AB_DIR="$HOME/.claude/projects/-x-repo/s0/subagents"
-sed 's/"ts":1797892785/"ts":'"$(date +%s)"'/' "$STATE/events.jsonl" > "$STATE/ev.tmp" && mv "$STATE/ev.tmp" "$STATE/events.jsonl"
-ROTATION_SESSION_STARTED=$(date +%s); ab_first "$AB_CALL" $(($(date +%s) - 1500))
-expect_has "another session's worker inside a call for 1500 s: it keeps its slot" "$(reason "$(pre to1 rotation:worker 's1#5 retry')")" "toolu_01QZG4UGsefgtSvDM7bMuwMo"
-ab_first "$AB_CALL" $(($(date +%s) - 3700))
-expect_eq "another session's worker silent for 3700 s: its slot is free" "$(pre to2 rotation:worker 's1#5 retry')" ""
-unset ROTATION_SESSION_STARTED
+ab_first "$AB_DONE"; ab_frees "session not restarted, but its reply is finished"
+ab_first "$AB_STOP"; ab_frees "session not restarted, but it was stopped by hand"
+
+# the worker's process is another one than the caller's, which started after its last write
+sleep 300 & host=$!
+sleep 1.1
+ab_case second; ab_first "$AB_CALL"
+sleep 1.1
+session_caller "$TMP/caller.sh" "$HOME/.claude" s1
+CALLER="bash $TMP/caller.sh"
+register_session "$HOME/.claude" $$ s-test
+register_session "$HOME/.claude" $host s1
+ab_keeps "the same session is still open in the worker's process"
+register_session "$HOME/.claude" $host s2
+ab_frees "the only earlier process is of a session the worker was never in"
+mkdir -p "$HOME/.claude/projects/-x-repo/s2/subagents"
+cp "$AB_DIR/agent-$AB_ID1.meta.json" "$HOME/.claude/projects/-x-repo/s2/subagents/"
+ab_keeps "the worker's process changed session (/clear) with the worker in it"
+register_session "$HOME/.claude" $host s1 $(($(date +%s) - 3600))
+ab_frees "that pid was handed to a process younger than its entry"
+register_session "$HOME/.claude" $host s1 "$(date +%s)" elsewhere
+ab_keeps "the session is registered from another pid namespace"
+echo '{"pid":' > "$HOME/.claude/sessions/$host.json"
+ab_keeps "an entry of the registry cannot be read"
+register_session "$HOME/.claude" $host s1
+# after /clear the worker writes under the later session only
+echo "$AB_CALL" > "$HOME/.claude/projects/-x-repo/s2/subagents/agent-$AB_ID1.jsonl"
+echo "$AB_DONE" > "$AB_DIR/agent-$AB_ID1.jsonl"; set_fixture_mtime "$AB_DIR/agent-$AB_ID1.jsonl" $(($(date +%s) - 60))
+ab_keeps "its later transcript, under the session the process changed to, ends inside a call"
+rm "$HOME/.claude/projects/-x-repo/s2/subagents/agent-$AB_ID1.jsonl"
+
+ab_case other s0; ab_first "$AB_CALL"
+sleep 1.1
+register_session "$HOME/.claude" $host s0
+ab_keeps "a worker of another session whose process is up"
+# checked at a pause, woken by its task since
+ev '{"kind":"agent.verified","rotationId":"r-cur","check":{"dispatch":"'$AB_FIRST'","agentId":"'$AB_ID1'"}}'
+ab_keeps "a worker that paused once and is inside a call again"
+kill $host; wait $host 2>/dev/null
+ab_frees "a worker that paused once, its process gone"
+ab_case othergone s0; ab_first "$AB_CALL"
+sleep 1.1
+ab_frees "a worker of another session whose process is gone, its entry left behind"
+CALLER=
+unset CLAUDE_PID
 
 # ── redesign ────────────────────────────────────────────────────────────
 printf 'ROTATION_DISPATCH_MODE=enforce\nROTATION_MAX_COMMITTERS=0\n' > "$CONF"

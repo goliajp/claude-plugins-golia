@@ -19,17 +19,13 @@ def process_started(pid):
     return None if text is None else int(time.mktime(time.strptime(text, '%a %b %d %H:%M:%S %Y')))
 
 
-def session_started():
-    """the epoch second the Claude Code process this runs under started, or None outside one: the ancestor Claude Code
-    names in CLAUDE_PID, else the nearest one that runs as claude. ROTATION_SESSION_STARTED replaces the lookup (the
-    self-tests pin it; 0 = not known)"""
-    pinned = os.environ.get('ROTATION_SESSION_STARTED')
-    if pinned:
-        return int(pinned) or None
+def session_process():
+    """the pid of the Claude Code process this runs under, or None outside one: the ancestor Claude Code names in
+    CLAUDE_PID, else the nearest one that runs as claude"""
     named, nearest, pid = os.environ.get('CLAUDE_PID'), None, os.getppid()
     while pid > 1:
         if str(pid) == named:
-            return process_started(pid)
+            return pid
         r = subprocess.run(['ps', '-o', 'ppid=,comm=', '-p', str(pid)], capture_output=True, text=True)
         parent, _, comm = r.stdout.strip().partition(' ')
         if not parent.isdigit():
@@ -39,7 +35,7 @@ def session_started():
         if nearest is None and (os.path.basename(comm) == 'claude' or '/claude/versions/' in comm):
             nearest = pid
         pid = int(parent)
-    return None if nearest is None else process_started(nearest)
+    return nearest
 
 
 def same_process(pid, registered_ts):

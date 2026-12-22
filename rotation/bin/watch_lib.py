@@ -5,10 +5,11 @@ import os
 import sys
 
 import kinds_lib
-from proc_lib import same_process, session_started
+from proc_lib import process_started, same_process, session_process
 from helper_lib import MarspotError, listed
 from manager_auth import current_manager
 from review_identity import fields
+from session_lib import process_gone
 from transcript_lib import find_transcript, open_tool_call
 
 
@@ -183,14 +184,15 @@ def paused_on(agent, events):
 
 
 def restarted_since(state, session):
-    """the start of this session's process when the agent ran under this session and last wrote its transcript before
-    it, else None: a session's agents run in its process, so a restart ends them without a SubagentStop. One
-    continued since then has written again"""
+    """the start of this session's process when the agent ran under this session, last wrote its transcript before it
+    and no earlier process can still hold it, else None: a session's agents run in its process, so a restart ends
+    them without a SubagentStop. One continued since then has written again"""
     path = state.get('path')
     if not path or not session or os.path.basename(os.path.dirname(os.path.dirname(path))) != session:
         return None
-    started = session_started()
-    return started if started and state['mtime'] < started else None
+    own = session_process()
+    started = process_started(own) if own else None
+    return started if started and state['mtime'] < started and process_gone(path, state['mtime']) else None
 
 
 def restart_reading(state, session, resumes, now, stale):
@@ -200,19 +202,8 @@ def restart_reading(state, session, resumes, now, stale):
     restarted = restarted_since(state, session)
     if not restarted:
         return None
-    call = open_tool_call(state['path'])
-    return {'state': 'dead?', 'restarted': restarted, 'openTool': call['name'] if call else None,
-            'quiet': f'for {stale // 60} min after it',
+    return {'state': 'dead?', 'restarted': restarted, 'quiet': f'for {stale // 60} min after it',
             'relayedTs': max((r for r in resumes if r >= restarted and now - r < stale), default=None)}
-
-
-def restart_text(state, at):
-    """an answered or cut-off call was closed by the shutdown; an open one may also be a second process of the same
-    session looking at a worker the first still runs"""
-    if not state['openTool']:
-        return f'and this session restarted at {at}, which ended it'
-    return (f"and this session restarted at {at}, which ended it unless the session is still open in an earlier process "
-            f"(its last {state['openTool']} call has no result yet: check that first)")
 
 
 def print_helpers(scene, now):

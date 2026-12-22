@@ -6,19 +6,18 @@
               agent.dispatch until an agent.end names it, or a check event answers it and the agent of that check
               is not registered or has an agent.end after its registration (a worker paused on its own task runs on),
               or its worker was recorded as abandoned (an end with the agent's id or name only: no stop hook ran for a
-              worker its session took down) and its transcript shows it stopped (given_up).
+              worker its session took down). An abandoned end counts only once the worker has stopped (silent_since).
   redesign    two effective review failures return a step to design. Only a pass that releases a hold starts a
               new failure batch. The second redesign needs a manager ruling.
 
 The dispatch hook records the holds in agent.dispatch (`held`) in every mode and refuses the call in enforce mode.
 """
 import os
-import time
 
-from proc_lib import session_started
 from review_accounting import Reviews
 from rework_lib import calculate
-from transcript_lib import final_text, find_transcript, tool_use_id
+from session_lib import newest_copy, process_gone
+from transcript_lib import final_text, find_transcript, interrupted, tool_use_id
 
 SONNET_WORKER = "worker-sonnet"
 COMMITTING = ("worker", "worker-mech", SONNET_WORKER)
@@ -48,41 +47,44 @@ def abandoned_agents(events, rid):
     return gone
 
 
-def stopped(path, own_session):
-    """whether the agent of this transcript has stopped: its reply is finished, or its session's process is gone. An
-    agent inside a long call or a long reply writes nothing either, so silence alone says nothing. An agent of this
-    session went with a restart when it last wrote before the session's process started. Another session's process is
-    not known here: its agent counts as stopped after 3 × ROTATION_WORKER_STALE of silence, as in recover_lib"""
-    if (final_text(path) or "").strip():
-        return True
+def silent_since(path, ended):
+    """whether the agent of this transcript wrote nothing after its abandoned end and has stopped: its reply is
+    finished, it was stopped by hand, or its process is gone. An agent inside a long call or a long reply writes
+    nothing either, so silence alone, however long, says nothing"""
+    path = newest_copy(path)
     written = os.path.getmtime(path)
-    if own_session:
-        return written < (session_started() or 0)
-    return time.time() - written >= 3 * int(os.environ.get("ROTATION_WORKER_STALE") or 1200)
+    return written <= ended + 5 and (bool((final_text(path) or "").strip()) or interrupted(path) or process_gone(path, written))
 
 
-def given_up(dispatch, at, gone, current):
-    """whether the agent that answered the dispatch, made at `at`, is one of `gone`, wrote nothing after that end and
-    has stopped; `current` is the session asking. Only the agent's .meta.json ties its id to the call; without it the
-    dispatch counts as running"""
+def given_up(dispatch, at, gone):
+    """whether the agent that answered the dispatch, made at `at`, is one of `gone` and has stopped. Only the agent's
+    .meta.json ties its id to the call; without it the dispatch counts as running"""
     session = (dispatch.get("caller") or {}).get("session")
     for aid, (started, ended) in gone.items() if session else ():
         # registration follows the call; the hook runs before every dispatch, so only possible matches are looked up
         path = find_transcript(aid, session, anywhere=False) if started >= at else None
         if path and tool_use_id(path) == dispatch["id"]:
-            return os.path.getmtime(path) <= ended + 5 and stopped(path, session == current)
+            return silent_since(path, ended)
     return False
 
 
-def running_committers(events, rid, session=None):
+def woken(dispatch, aid, gone):
+    """whether a checked agent whose only end is an abandoned one still runs: a paused agent is checked at the pause
+    and goes on when its task wakes it. Without a transcript that end stands"""
+    session = (dispatch.get("caller") or {}).get("session") or ""
+    path = find_transcript(aid, session, anywhere=False) if session and not session.startswith("codex:") else None
+    return bool(path) and not silent_since(path, gone[aid][1])
+
+
+def running_committers(events, rid):
     ended = set()      # dispatch ids an agent.end names
     checked = {}       # dispatch id → the agent id of its first check
     started = {}       # agent id → (index, name) of its last agent.start
-    ends = []          # (index, agent id, agent name) of every agent.end
+    ends = []          # (index, agent id, agent name, abandoned) of every agent.end
     for i, e in enumerate(events):
         k, a = e.get("kind"), e.get("agent") if isinstance(e.get("agent"), dict) else {}
         if k == "agent.end":
-            ends.append((i, a.get("id"), a.get("name")))
+            ends.append((i, a.get("id"), a.get("name"), a.get("status") == "abandoned"))
             if isinstance(e.get("dispatch"), dict) and e["dispatch"].get("id"):
                 ended.add(e["dispatch"]["id"])
         elif k == "agent.start" and a.get("id"):
@@ -97,12 +99,13 @@ def running_committers(events, rid, session=None):
         if did in ended:
             return True
         if did not in checked:
-            return given_up(d, called, gone, session)
+            return given_up(d, called, gone)
         aid = checked[did]
         if aid not in started:
             return True
         at, name = started[aid]
-        return any(i > at and (eid == aid or ename == name) for i, eid, ename in ends)
+        since = [abandoned for i, eid, ename, abandoned in ends if i > at and (eid == aid or ename == name)]
+        return bool(since) and not (all(since) and aid in gone and woken(d, aid, gone))
 
     return [{"id": d["id"], "description": d.get("description"), "step": d.get("step")}
             for d, at in ((e.get("dispatch"), e.get("ts") or 0) for e in events
@@ -111,12 +114,12 @@ def running_committers(events, rid, session=None):
             and not done(d, at)]
 
 
-def holds(events, rid, ty, step=None, session=None):
-    """the holds on a new dispatch of kernel type `ty` in round `rid` by `session`, each {"hold": <name>, "why": <text>, …}"""
+def holds(events, rid, ty, step=None):
+    """the holds on a new dispatch of kernel type `ty` in round `rid`, each {"hold": <name>, "why": <text>, …}"""
     out = []
     cap = max_committers()
     if ty in COMMITTING and cap > 0:
-        run = running_committers(events, rid, session)
+        run = running_committers(events, rid)
         if len(run) >= cap:
             names = ", ".join(f"{(r['description'] or '(no description)')[:60]} [{r['id']}]" for r in run)
             out.append({"hold": "committers", "running": run,
