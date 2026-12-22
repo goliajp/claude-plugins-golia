@@ -9,7 +9,7 @@
 #             worker of an earlier round is not counted; the conf raises the cap and 0 turns it off; observe mode
 #             records the hold and allows the call; a worker recorded as abandoned by its agent id alone frees its
 #             place once its process is gone, its reply finished (also later, or in another project, once the stop
-#             hook has seen it), it was stopped by hand or with TaskStop, or its dispatch was ended as fail, which the
+#             hook has seen it, which finds its dispatch after /resume), it was stopped by hand or with TaskStop, or its dispatch was ended as fail, which the
 #             refusal names; it keeps it while it may still run: inside one long call or reply of a process still up
 #             (this session's, an earlier one of the same session, another session's, or one that has changed session
 #             since, by /resume without a trace of the worker there), still writing its transcript, paused on its own

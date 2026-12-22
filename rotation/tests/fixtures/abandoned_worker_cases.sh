@@ -187,6 +187,52 @@ ab_frees "it finished in a session of another project (/resume)"
 ab_later "$AB_CALL" "$AB_BG"
 ab_keeps "it was sent on there and is inside a call"
 
+# the same through the real hooks. After /resume the worker's transcript goes on in the later session from the middle, with
+# no .meta.json beside it or one without the call's id: only the files of its earlier session name its dispatch
+AB_FIN='{"type":"assistant","effort":"medium","message":{"model":"claude-opus-5-6","stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}'
+AB_RESULT='{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]}}'
+AB_TASK='{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"running in background with ID: b7"}]}}'
+AB_B7='[{"id":"b7","type":"shell","status":"running"}]'
+ab_live() {  # ab_live <name> [entry before its open call]: dispatched, registered and recorded abandoned inside a call
+  rm -rf "${HOME:?}/.claude/projects"; mkdir -p "$AB_DIR"; fresh "$1"
+  pre "$AB_FIRST" rotation:worker 's1#1 live' >/dev/null
+  henv env ROTATION_AGENT_ID=$AB_ID1 bash "$KBIN/agent_log.sh" start live worker opus >/dev/null
+  AB_AT=$(date +%s); ab_first "${2:+$2
+}$AB_CALL"
+  [ -n "${AB_RUNNING:-}" ] || henv env ROTATION_AGENT_STATUS=abandoned bash "$KBIN/agent_log.sh" end live >/dev/null
+  register_session "$HOME/.claude" $host s2 "$host_up" here "\"sessionSince\":$((AB_AT + 1))000"
+}
+ab_finish() {  # ab_finish <project> [.meta.json there] [background tasks]: its reply ends in session s2, the stop hook runs
+  local d="$HOME/.claude/projects/$1/s2/subagents"
+  mkdir -p "$d"; printf '%s\n' "$AB_RESULT" "$AB_FIN" > "$d/agent-$AB_ID1.jsonl"
+  # a minute after its abandoned end, so that only what the hook records can say that it finished
+  python3 -c '
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+for e in rows:
+    if e["kind"] == "agent.end" and e["agent"].get("status") == "abandoned":
+        e["ts"] -= 60
+open(sys.argv[1], "w").writelines(json.dumps(e, separators=(",", ":")) + "\n" for e in rows)' "$STATE/events.jsonl"
+  [ -z "${2:-}" ] || echo "$2" > "$d/agent-$AB_ID1.meta.json"
+  printf '{"hook_event_name":"SubagentStop","agent_id":"%s","agent_type":"rotation:worker","agent_transcript_path":"%s","background_tasks":%s}\n' \
+    $AB_ID1 "$d/agent-$AB_ID1.jsonl" "${3:-[]}" | henv bash "$KBIN/subagent_stop_hook.sh"
+}
+ab_live resumed; ab_keeps "/resume to another project, the worker inside its call"
+ab_finish -x-other; ab_frees "it finished there, no .meta.json beside its transcript"
+ab_live resumed-meta; ab_finish -x-other '{"agentType":"rotation:worker","spawnDepth":1}'
+ab_frees "it finished there, a .meta.json without the id of its call"
+ab_live resumed-same; ab_finish -x-repo; ab_frees "it finished in another session of the same project"
+AB_RUNNING=1 ab_live resumed-running; ab_finish -x-other; ab_frees "never recorded abandoned, it finished in another project"
+ab_live resumed-task "$AB_TASK"; ab_finish -x-other '' "$AB_B7"
+ab_keeps "it ended its reply there, paused on a task it started before /resume"
+AB_RUNNING=1 ab_live resumed-running-task "$AB_TASK"; ab_finish -x-other '' "$AB_B7"
+ab_keeps "the same, never recorded abandoned"
+ab_live resumed-unlike; mkdir -p "$HOME/.claude/projects/-x-third/s3/subagents"
+echo '{"toolUseId":"toolu_other"}' > "$HOME/.claude/projects/-x-third/s3/subagents/agent-$AB_ID1.meta.json"
+ab_finish -x-other; ab_keeps "it finished there, but its earlier sessions name different calls"
+ab_live resumed-foreign; echo '{"toolUseId":"toolu_other"}' > "$AB_DIR/agent-$AB_ID1.meta.json"
+ab_finish -x-other; ab_keeps "an agent of another call finished: this dispatch"
+
 # what cannot be told keeps the slot: whoever knows that the worker has stopped ends its dispatch
 ab_end() { henv bash "$KBIN/event.sh" agent.end "dispatch.id=$AB_FIRST" agent.name=r89-split agent.status=fail >/dev/null; }
 r=$(reason "$(pre trel1 rotation:worker 's1#5 retry')")

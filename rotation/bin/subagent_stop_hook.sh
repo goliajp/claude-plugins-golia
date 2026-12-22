@@ -11,7 +11,8 @@
 # Both carry what the agent actually ran on, read from agent_transcript_path (actual={model,effort}, with
 # `missing` when the transcript does not show one), and the payload's background_tasks.
 # When the agent answers an agent.dispatch the PreToolUse hook (dispatch_hook.sh) recorded in this lane (matched
-# by the tool call's id in the transcript's .meta.json, else by the prompt), one check event follows, once per
+# by the tool call's id in the transcript's .meta.json, or after /resume in the one of the agent's earlier session,
+# else by the prompt), one check event follows, once per
 # dispatch: agent.verified (actual = expected), agent.deviation (a model or effort that differs, or a
 # general-purpose dispatch), agent.unverified (the transcript holds no actual value: missing evidence, never
 # counted as no deviation; or a dispatch of the project's own type, whose definition the kernel does not know:
