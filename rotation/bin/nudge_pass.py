@@ -36,6 +36,7 @@ COUNTED = ("stuck", "no-progress", "send-failed", "not-judged", "stop-unclear", 
 UNKNOWN = 3600
 ASKING = 1800
 UNTYPED = 1800
+UNCLEAR = 240  # a new manager is usually up within two minutes: the second pass that cannot tell it says so
 GAP = 900  # an observation older than this does not continue
 FAILED = 3
 
@@ -153,6 +154,12 @@ class Pass:
         if entry["mode"] == "send":
             self.state["reports"].append(item)
 
+    def lasts(self, e):
+        """whether nobody could tell the manager for UNCLEAR seconds, in passes that follow one another"""
+        was = e.get("unclear") or {}
+        e["unclear"] = {"since": was["since"] if self.now - was.get("at", 0) <= GAP else self.now, "at": self.now}
+        return self.now - e["unclear"]["since"] >= UNCLEAR
+
     def lane(self, row, snap_path):
         found, why = judged(row, snap_path)
         if found is None:
@@ -165,9 +172,13 @@ class Pass:
             return
         if was := self.state["lanes"].get(key_of(row)):
             was.update(errors=0, reported=[c for c in was["reported"] if c != "not-judged"])
+            if found["code"] != "manager-unclear":
+                was.pop("unclear", None)
         if found["actor"] == "none":
             return
         e = self.entry_for(row, found)
+        if found["code"] == "manager-unclear" and not self.lasts(e):
+            return
         if found["actor"] == "devops":
             self.report(e, found["code"], (found["manager"] or {}).get("pane"))
             return

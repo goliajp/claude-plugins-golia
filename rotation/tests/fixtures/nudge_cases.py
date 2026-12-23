@@ -467,8 +467,20 @@ def the_owner_is_not_sent_to_manage_beside_a_third_pane(lab):
     lab.session(SESSION, lab.t0)
     lab.words["proj#9"] = "busy"
     lab.panes = [{"name": n, "agent": "claude", "cwd": str(lab.project), "shadow": False} for n in ("proj#1", "proj#9")]
-    assert walk(lab, 120) == [(5, "devops#1")]
+    assert walk(lab, 120) == [(10, "devops#1")], "not at the first look"
     assert '"case": "manager-unclear"' in lab.sends()[0]["text"]
+
+
+def a_manager_that_is_unclear_for_one_pass_is_not_reported(lab):
+    owner_lane(lab)
+    odd = lab.helper("proj#9", "h-1", task="manage: take over proj", parent="devops#1", thread_id=OTHER)
+    for _ in range(4):
+        odd["agent_alive"] = True
+        assert lab.tick(5 * MIN) == []
+        odd["agent_alive"] = False
+        lab.ev(0, "x.y")
+        lab.tick(5 * MIN)
+    assert not [x for x in lab.log() if x.get("case") == "manager-unclear"]
 
 
 def a_lane_at_work_is_not_reported_with_every_event(lab):
