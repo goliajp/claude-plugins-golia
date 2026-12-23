@@ -74,7 +74,7 @@ def remark(row, answered):
     quiet = row.get("quiet_s")
     if looks_done := isinstance(quiet, int) and quiet > QUIET and answered():
         say(f"{row['name']} has a result file and no output for {quiet // 60} min, but marspot still reports it running: look "
-            "at its pane. marspot misses the stop of a Claude helper whose working directory has a dot in its path. Still waiting")
+            "at its pane. Still waiting")
     return looks_done
 
 

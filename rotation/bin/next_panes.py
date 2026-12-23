@@ -220,14 +220,27 @@ def looks_like_manager(row, project):
     return mine and bool(re.search(r"manager|经理|manage:", f"{row.get('label')} {row.get('task')}", re.I))
 
 
-def find_manager(panes, reg, session, started, now):
+def handed_over(row, panes, left):
+    """whether a helper is one that handed over: it was up before the stop at `left`, marspot has it stopped, and
+    nothing goes on in its pane, which stays open until its budget ends"""
+    return row.get("state") == "stopped" and launched_at(row) <= left and panes.helper_state(row)["state"] not in ("busy", "asking")
+
+
+def launched_at(row):
+    return ((row.get("launched") or {}).get("at_ms") or 0) // 1000
+
+
+def find_manager(panes, reg, session, started, now, left=None):
     """where the lane's manager is: {where, pane, how}. where is here, owner (the owner's pane manages the lane itself),
     registering (a new manager is up and has not registered yet), unclear (something that may be it runs) or gone.
-    `reg` is the lane's row of the watch list, `started` when the last manager registered"""
+    `reg` is the lane's row of the watch list, `started` when the last manager registered, `left` when it handed the lane
+    over: its helper and its session are then no manager any more"""
     owner, explicit, ident = reg.get("owner"), reg.get("manager"), raw_id(session)
     found = lambda where, row=None, how=None: {"where": where, "pane": row["name"] if row else None, "how": how}  # noqa: E731
+    gone = [r for r in panes.alive if left is not None and handed_over(r, panes, left)]
+    alive = [r for r in panes.alive if r not in gone]
     fresh = []
-    for r in panes.alive:
+    for r in alive:
         named = r["name"] == explicit or r.get("label") == explicit if explicit else \
             r.get("parent") == owner and named_for_lane(r, reg["name"], reg["lane"], reg["lanes"])
         if ident and r.get("thread_id") == ident:
@@ -235,12 +248,16 @@ def find_manager(panes, reg, session, started, now):
         if named:
             fresh.append(r)
     entry = panes.sessions.get(ident) if ident else None
-    unnamed = [r for r in panes.alive if not r.get("thread_id")]
+    # without a thread id and a start of its own, a helper that handed over may be the one the session runs in
+    if any(ident in (r.get("thread_id"), (panes.session_of(r) or {}).get("sessionId"))
+           or not r.get("thread_id") and not panes.session_of(r) for r in gone):
+        entry = None
+    unnamed = [r for r in alive if not r.get("thread_id")]
     if entry:
         for r in unnamed:
             if (panes.session_of(r) or {}).get("sessionId") == ident:
                 return found("here", r, "process start")
-    launched = lambda r: ((r.get("launched") or {}).get("at_ms") or 0) // 1000  # noqa: E731
+    launched = launched_at
     # a row with another thread id is another conversation, except the next manager before it registers
     earlier = [r for r in fresh if session and not r.get("thread_id") and launched(r) <= started]
     if len(earlier) == 1:
@@ -259,7 +276,7 @@ def find_manager(panes, reg, session, started, now):
         return found("unclear", (maybe or [None])[0])
     if fresh:
         return found("unclear", fresh[0])
-    others = [r for r in panes.alive if looks_like_manager(r, reg["name"]) and r["name"] != owner
+    others = [r for r in alive if looks_like_manager(r, reg["name"]) and r["name"] != owner
               and not other_lanes_manager(r, reg)]
     if any(now - launched(r) < HANDOVER_GRACE for r in others):
         return found("registering", max(others, key=launched), "its task speaks of a manager")

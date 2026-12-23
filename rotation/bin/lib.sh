@@ -1,8 +1,6 @@
 # rotation kernel — common bash helpers.
 # CARVE-OUT: shared shell library for the rotation kernel
-#
-# Source me, don't run me:
-#   . "$(dirname "$0")/lib.sh"
+# Sourced: . "$(dirname "$0")/lib.sh"
 #
 # Conventions:
 #   - All paths absolute; never trust CWD (the kernel may be invoked from
@@ -39,9 +37,11 @@ ROTATION_CONF_FORMAT="1"
 # is invoked from: a hook runs in the session's cwd, a shim in the operator's,
 # and either may be a subdirectory of the repository (the hook environment's
 # CLAUDE_PROJECT_DIR is that cwd, not the root, so it is not used). A
-# self-test gives the root explicitly (ROTATION_PROJECT_DIR) and points it at
-# a throwaway repository.
-AUTORUN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# self-test gives a throwaway repository as the root (ROTATION_PROJECT_DIR).
+_rotation_self="${BASH_SOURCE[0]:-}"
+[ -n "$_rotation_self" ] || eval '_rotation_self=${(%):-%x}'  # zsh has no BASH_SOURCE
+[ -z "${ZSH_VERSION:-}" ] || setopt sh_word_split ksh_arrays no_nomatch  # what follows is written for bash
+AUTORUN_DIR="$(cd "$(dirname "$_rotation_self")" && pwd)"
 # shellcheck source=vcs.sh
 . "$AUTORUN_DIR/vcs.sh"
 rotation_vcs_select "${ROTATION_PROJECT_DIR:-.}"
@@ -116,7 +116,7 @@ autorun_load_conf() {
   local k line key val
   for k in $ROTATION_CONF_ONLY_KEYS; do unset "$k"; done
   # ROTATION_AGENT_TYPE_<TYPE> (agent_type.sh) is a conf key too, one per type
-  for k in $(compgen -e | grep '^ROTATION_AGENT_TYPE_'); do unset "$k"; done
+  for k in $(env | sed -n 's/^\(ROTATION_AGENT_TYPE_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$k"; done
   if [ ! -f "$ROTATION_CONF_FILE" ]; then
     ROTATION_CONF_ERROR="no rotation.conf at $ROTATION_CONF_FILE"
     return

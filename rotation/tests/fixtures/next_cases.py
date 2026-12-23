@@ -47,13 +47,25 @@ HANDOVERS = (
     "helper 1519: round closed, no new executor before the handover at 14:09Z", "time limit 19:26 JST; no executor running; handoff written", "交棒给下一棒")
 STOPS = (
     "no-work", "operator", "operator-stop", "operator-stop-claude-handoff", "operator-stop-switch-to-claude",
-    "operator: pause development, hand over to codex", "R89 verified; no unblocked main queue item", "R90 verified, hot queue exhausted",
-    "jobs ended; no new work per devops", "机主叫停，已写 handoff", "机主说先停一下", "operator asked us to stop, handover written", "暂停", "stopped as asked, handoff written", "switch to codex")
+    "operator: pause development, hand over to codex", "no-work: hot queue exhausted", "no work",
+    "机主叫停，已写 handoff", "机主说先停一下", "operator asked us to stop, handover written",
+    "handover, stopped by the operator", "作业没有停完，机主叫停")
 UNCLEAR = (
     None, "", "handoff-waiting-rfc-approval", "Offline batch verified; awaiting site entry handoff from devops", "dispatch h-1 finished",
     "manager 2688 done: both rounds closed, kernel 2.10.1", "Waiting for operator decision on B1S1-layout; current rotation remains open",
     "Development handed over to Claude at user request", "owner-approval-required-for-close", "round paused, handover to the next manager",
-    "交棒，等待机主确认", "handover; waiting for the user to stop the job", "idle-after-quota-recovery")
+    "交棒，等待机主确认", "handover; waiting for the user to stop the job", "idle-after-quota-recovery",
+    "handover; user stopped responding", "交棒，机主没有叫停", "no work from the executor for 2h, restart needed", "handover, the operator has not told us to stop",
+    "handover: worker w3 was told to stop, next manager continues at s5", "交接：上下文快满，已按流程要求停止派工，由下一棒经理继续",
+    "交接：停止通知已发给执行者，下一棒接手", "handover, told to stop", "交棒，按要求停止", "收到停止指令，已交接",
+    "handover; stopping for today as requested", "stopped as asked, handoff written",
+    "context 90% full; workers told to stop", "time limit; both executors were asked to stop, round open",
+    "上下文快满，停止通知已发给执行者", "time limit, helper h-1 told to stop", "已按要求停止派工，上下文快满",
+    "R89 verified; no unblocked main queue item", "R90 verified, hot queue exhausted", "jobs ended; no new work per devops",
+    "暂停", "switch to codex", "told to stop", "stopping for today as requested", "收到停止指令", "按要求停止",
+    "context full; reviewer told to stop", "w3 told to stop, context full", "all lanes told to stop, context 90%",
+    "上下文快满，已通知子代理停止，停止指令已发", "已叫停 w3，上下文快满", "w3 paused, context full", "no work left for w3, two jobs run",
+    "no-worker-left")
 
 
 def every_reason_of_a_stop(lab):
@@ -90,6 +102,31 @@ def next_manager_beside_the_one_leaving(lab):
     here(lab)
     lab.ev(400, "manager.stop", managerSession=SESSION, manager={"reason": "handover"})
     lab.helper("proj#8", launched=300)
+    expect(lab.next(), "none", waiting="next-manager")
+
+
+def the_open_pane_of_a_manager_that_handed_over_is_no_manager(lab):
+    """marspot keeps the pane until the budget ends: known by its thread, by its process start, or by its name only"""
+    for row, runs in (({"thread_id": SESSION}, True), ({"launched": 7001}, True), ({"launched": 7300}, False)):
+        lab.helpers[:] = []
+        manager(lab)
+        if runs and not lab.live:
+            lab.session(SESSION, lab.now - 7000)
+        old = lab.helper("proj#7", **{"idle": 300, **row}, state="running")
+        lab.ev(200, "manager.stop", managerSession=SESSION, manager={"reason": "handover: R162 closed"})
+        assert lab.next()["actor"] != "owner", "it still runs"
+        old["state"] = "stopped"
+        got = expect(lab.next(), "owner", "launch", pane="proj#1")
+        assert got["manager"]["where"] == "gone", got
+        old["liveness"] = "working"
+        assert lab.next()["actor"] != "owner", "it was given more to do"
+
+
+def a_stopped_manager_that_did_not_hand_over_is_still_the_manager(lab):
+    here(lab, state="stopped", idle=300)
+    expect(lab.next(), "manager", "recover", pane="proj#7")
+    lab.ev(200, "manager.stop", managerSession=SESSION, manager={"reason": "handover"})
+    lab.helper("proj#8", launched=100, state="stopped", idle=20)
     expect(lab.next(), "none", waiting="next-manager")
 
 
@@ -137,8 +174,8 @@ def window_overdue(lab):
 
 def close_overdue(lab):
     here(lab)
-    lab.executor(6000)
-    lab.ev(4000, "close.plan", plan={"rid": "r-1"})
+    lab.executor(12000)
+    lab.ev(11000, "close.plan", plan={"rid": "r-1"})
     expect(lab.next(), "manager", "watchdog", pane="proj#7")
 
 
@@ -177,8 +214,21 @@ def quiet_remote_job_with_a_live_launcher(lab):
     lab.now += 7300
     lab.ev(7200, "remote.start", remote={"kind": "bench", "log": "/x", "sha": "s", "host": "h", "launcher": launcher})
     lab.ev(7190, "executor.waiting", remote={"log": "/x", "host": "h", "marker": "DONE"})
-    assert "STALE" in lab.hardev("watch", "--once", HARDEV_KERNEL="self").stdout
+    assert "STALE" not in lab.hardev("watch", "--once", HARDEV_KERNEL="self").stdout
     expect(lab.next(), "none", waiting="remote")
+
+
+def a_launcher_that_hangs_after_its_jobs_marker(lab):
+    here(lab)
+    lab.executor(8000)
+    launcher = lab.session("launcher", lab.now - 7300).pid
+    lab.now += 7300
+    log = lab.project / "job.log"
+    log.write_text("DONE rc=0\n")
+    os.utime(log, (lab.now - 7000, lab.now - 7000))
+    lab.ev(7200, "remote.start", remote={"kind": "bench", "log": "job.log", "marker": "^DONE", "sha": "s", "launcher": launcher})
+    assert "STALE" in lab.hardev("watch", "--once", HARDEV_KERNEL="self").stdout
+    expect(lab.next(), "manager", "recover", pane="proj#7")
 
 
 def declared_wait_of_three_hours(lab):

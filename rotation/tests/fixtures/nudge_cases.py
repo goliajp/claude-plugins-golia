@@ -467,8 +467,43 @@ def the_owner_is_not_sent_to_manage_beside_a_third_pane(lab):
     lab.session(SESSION, lab.t0)
     lab.words["proj#9"] = "busy"
     lab.panes = [{"name": n, "agent": "claude", "cwd": str(lab.project), "shadow": False} for n in ("proj#1", "proj#9")]
-    assert walk(lab, 120) == [(5, "devops#1")]
+    assert walk(lab, 120) == [(10, "devops#1")], "not at the first look"
     assert '"case": "manager-unclear"' in lab.sends()[0]["text"]
+
+
+def a_manager_that_is_unclear_for_one_pass_is_not_reported(lab):
+    owner_lane(lab)
+    odd = lab.helper("proj#9", "h-1", task="manage: take over proj", parent="devops#1", thread_id=OTHER)
+    for _ in range(4):
+        odd["agent_alive"] = True
+        assert lab.tick(5 * MIN) == []
+        odd["agent_alive"] = False
+        lab.ev(0, "x.y")
+        lab.tick(5 * MIN)
+    assert not [x for x in lab.log() if x.get("case") == "manager-unclear"]
+
+
+def an_unclear_manager_is_reported_however_far_apart_the_passes_are(lab):
+    owner_lane(lab)
+    lab.helper("proj#9", "h-1", task="manage: take over proj", parent="devops#1", thread_id=OTHER)
+    assert walk(lab, 240, step=20) == [(40, "devops#1")]
+
+
+def a_handover_that_tells_of_a_stopped_worker_is_not_the_end(lab):
+    owner_lane(lab)
+    lab.ev(0, "manager.stop", managerSession=SESSION,
+           manager={"reason": "handover: worker w3 was told to stop, next manager continues at s5"})
+    assert [who for _, who in walk(lab, 240)] == ["devops#1"]
+    assert '"case": "stop-unclear"' in lab.sends()[-1]["text"]
+
+
+def a_stop_that_tells_of_stopped_workers_is_not_the_end(lab):
+    owner_lane(lab)
+    for n, reason in enumerate(("context 90% full; workers told to stop", "context full; reviewer told to stop"), 1):
+        lab.ev(0, "manager.start", managerSession=SESSION)
+        lab.ev(0, "manager.stop", managerSession=SESSION, manager={"reason": reason})
+        assert [who for _, who in walk(lab, 240)] == ["devops#1"], reason
+        assert len(lab.sends()) == n and '"case": "stop-unclear"' in lab.sends()[-1]["text"], reason
 
 
 def a_lane_at_work_is_not_reported_with_every_event(lab):
@@ -511,6 +546,31 @@ def marspot_down(lab):
     assert "marspot does not answer" in lab.watch("list")
     (lab.standin / "down").unlink()
     assert to(lab.tick(5 * MIN)) == ["proj#7"]
+
+
+def a_helper_that_waits_for_jobs_that_ended_is_told_to_its_parent(lab):
+    lane(lab, idle=2400)
+    lab.words["boss#3"] = "idle"
+    lab.helper("proj#9", "h-77", launched=6000, idle=2400, liveness="waiting_background", parent="boss#3")
+    lab.ev(6000, "agent.dispatch", dispatch={"id": "h-77", "type": "debug"})
+    lab.ev(5000, "remote.start", remote={"kind": "test", "log": "/x", "sha": "s"})
+    assert "boss#3" not in to(lab.tick())
+    lab.ev(1900, "remote.end", remote={"kind": "test", "log": "/x", "sha": "s", "status": "ok"})
+    got = [m for m in lab.tick(5 * MIN) if m["to"] == "boss#3"]
+    assert len(got) == 1 and '"case": "helper-waits", "pane": "proj#9"' in got[0]["text"], got
+    assert "boss#3" not in [who for _, who in walk(lab, 60)]
+
+
+def a_helper_that_may_still_wait_for_something_is_left(lab):
+    lane(lab, idle=2400)
+    lab.words["boss#3"] = "idle"
+    lab.helper("proj#9", "h-77", launched=6000, idle=2400, liveness="waiting_background", parent="boss#3")
+    lab.ev(6000, "agent.dispatch", dispatch={"id": "h-77", "type": "debug"})
+    assert "boss#3" not in to(lab.tick())  # it registered no job
+    lab.ev(5000, "remote.start", remote={"kind": "test", "log": "/x", "sha": "s"})
+    lab.ev(2000, "remote.end", remote={"kind": "test", "log": "/x", "sha": "s", "status": "ok"})
+    lab.ev(1000, "executor.note", note={"text": "on"})
+    assert "boss#3" not in to(lab.tick())  # the lane moved
 
 
 def two_lanes_reach_their_own_managers(lab):

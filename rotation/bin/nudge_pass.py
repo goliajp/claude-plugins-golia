@@ -36,6 +36,7 @@ COUNTED = ("stuck", "no-progress", "send-failed", "not-judged", "stop-unclear", 
 UNKNOWN = 3600
 ASKING = 1800
 UNTYPED = 1800
+UNCLEAR = 240  # a new manager is usually up within two minutes: the second pass that cannot tell it says so
 GAP = 900  # an observation older than this does not continue
 FAILED = 3
 
@@ -153,6 +154,29 @@ class Pass:
         if entry["mode"] == "send":
             self.state["reports"].append(item)
 
+    def lasts(self, e):
+        """whether nobody could tell the manager for UNCLEAR seconds, however far apart the passes were: one that could
+        tell in between clears it (lane)"""
+        return self.now - e.setdefault("unclearSince", self.now) >= UNCLEAR
+
+    def tell_parent(self, row, helper):
+        """a helper that waits for something over (next_waits): told once for each time it fell silent, to the session
+        that launched it, or with the other reports when that session has no pane any more"""
+        told = self.state.setdefault("waiters", {})
+        if told.get(helper["pane"]) == helper["written"]:
+            return
+        item = {"project": row["project"], "lane": row["lane"], "case": "helper-waits", "pane": helper["pane"], "at": self.now}
+        parent = helper["parent"] if helper["parent"] and self.panes.exists(helper["parent"]) else None
+        real = row["send"] and not self.dry
+        result = send(parent, report_text([item])) if real and parent else {}
+        if result.get("state") in ("refused", "failed"):
+            self.log(what="report-failed", to=parent, **item, **result)
+            return
+        told[helper["pane"]] = helper["written"]
+        self.log(what="report" if real else "would-report", to=parent, **item, **result)
+        if real and not parent:
+            self.state["reports"].append(item)
+
     def lane(self, row, snap_path):
         found, why = judged(row, snap_path)
         if found is None:
@@ -165,9 +189,15 @@ class Pass:
             return
         if was := self.state["lanes"].get(key_of(row)):
             was.update(errors=0, reported=[c for c in was["reported"] if c != "not-judged"])
+            if found["code"] != "manager-unclear":
+                was.pop("unclearSince", None)
+        for helper in found["waits"]:
+            self.tell_parent(row, helper)
         if found["actor"] == "none":
             return
         e = self.entry_for(row, found)
+        if found["code"] == "manager-unclear" and not self.lasts(e):
+            return
         if found["actor"] == "devops":
             self.report(e, found["code"], (found["manager"] or {}).get("pane"))
             return
@@ -272,6 +302,9 @@ class Pass:
             self.remind(pane, lanes)
         self.waits(watch)
         self.deliver_reports(watch["reportTo"])
+        waiters = self.state.get("waiters", {})
+        for name in [n for n in waiters if not self.panes.exists(n)]:
+            del waiters[name]
         gone = set(self.state["lanes"]) - {key_of(r) for r in watch["lanes"]}
         for key in gone:
             del self.state["lanes"][key]

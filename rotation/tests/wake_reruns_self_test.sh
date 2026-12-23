@@ -9,6 +9,10 @@
 #   noresult  a job's own status no-result is shown and is no failed check; rc 3 alone never makes one of a fail
 #   process   executor.waiting waiting.process=<pid>: no WAKE and no STALE while that shell runs, the WAKE once it ended;
 #             refused for a shell that is not registered or not running
+#   running   a remote job whose launcher lives, one whose log is being written, and for an hour a declared wait, are no
+#             STALE; one whose launcher died, whose end is on record or whose marker is in its log is no sign of life
+#   machine   a close segment that ends with 75 is recorded as no-result
+#   status    an unknown remote.status is recorded with a warning
 #
 # exit: 0 every case passed · 1 otherwise
 
@@ -172,6 +176,76 @@ expect_has "process: …and past it is the WAKE" "$(watch_in 400)" "WAKE process
 event executor.note note.text=on >/dev/null
 expect_not "process: an executor that moved on is not woken for it" "$(watch_in 400)" "WAKE process="
 expect_has "process: a pid that is no number is refused" "$(event executor.waiting waiting.process=x; echo "rc=$?")" "rc=2"
+
+# ── running ─────────────────────────────────────────────────────────────
+fresh
+sleep 300 & launcher=$!
+event remote.start remote.kind=close.sweep remote.sha=$SHA remote.log=/r/sweep.log remote.host=h1 "remote.launcher=int:$launcher" >/dev/null
+out=$(watch_in 2400 1800)
+expect_eq "running: a job whose launcher lives is no STALE after 40 min" "${out##*$'\n'}" "rc=0"
+expect_has "running: …it is after 12 h" "$(watch_in 45100 1800)" "STALE no event"
+kill "$launcher"; wait "$launcher" 2>/dev/null
+expect_has "running: the launcher gone, it is" "$(watch_in 2400 1800)" "STALE no event"
+fresh
+sweep >/dev/null; wait_sweep >/dev/null
+echo "waiting for a lock" >> "$REPO/$LOG"
+out=$(watch_in 2400 1800)
+expect_eq "running: a declared wait whose log lacks the marker is no STALE after 40 min" "${out##*$'\n'}" "rc=0"
+expect_has "running: …it is after 100 min, no launcher on record" "$(watch_in 6000 1800)" "STALE no event"
+python3 -c 'import os,sys,time; os.utime(sys.argv[1], (time.time() + 5000,) * 2)' "$REPO/$LOG"
+out=$(watch_in 6000 1800)
+expect_eq "running: …not while its log is still written" "${out##*$'\n'}" "rc=0"
+expect_has "running: …it is half an hour after the last write" "$(watch_in 7000 1800)" "STALE no event and no commit for 20"
+fresh
+event remote.start remote.kind=gate remote.sha=$SHA remote.log=logs/never.log "remote.marker=$MARK" >/dev/null
+event executor.waiting remote.log=logs/never.log "remote.marker=$MARK" >/dev/null
+expect_has "running: a declared wait whose log never appeared is STALE after 100 min" "$(watch_in 6000 1800)" "STALE no event"
+fresh
+sleep 300 & launcher=$!
+event remote.start remote.kind=close.sweep remote.sha=$SHA "remote.log=$LOG" "remote.marker=$MARK" "remote.launcher=int:$launcher" >/dev/null
+echo started >> "$REPO/$LOG"; wait_sweep >/dev/null
+out=$(watch_in 9000 1800)
+expect_eq "running: a declared wait whose launcher lives is no STALE after 150 min" "${out##*$'\n'}" "rc=0"
+kill "$launcher"; wait "$launcher" 2>/dev/null
+expect_has "running: …its launcher dead and no marker, it is after 40 min" "$(watch_in 2400 1800)" "STALE no event"
+fresh
+sweep >/dev/null; wait_sweep >/dev/null; ended fail 1 >/dev/null
+expect_has "running: a declared wait whose job's end is on record without the marker is STALE after 40 min" "$(watch_in 2400 1800)" "STALE no event"
+fresh
+sleep 300 & launcher=$!
+event remote.start remote.kind=close.sweep remote.sha=$SHA "remote.log=$LOG" "remote.marker=$MARK" "remote.launcher=int:$launcher" >/dev/null
+echo "DONE segment=sweep rc=0" >> "$REPO/$LOG"
+expect_has "running: a launcher that hangs after its job's marker is STALE after 40 min" "$(watch_in 2400 1800)" "STALE no event"
+kill "$launcher"; wait "$launcher" 2>/dev/null
+
+# waited for together with a worker, both have to be over
+fresh
+sweep >/dev/null
+ev 200 agent.start '"agent":{"name":"w-a","role":"worker","model":"m","id":"ag-wa"}'
+event executor.waiting workers=list:w-a "remote.log=$LOG" "remote.marker=$MARK" >/dev/null
+event agent.end 'agent=raw:{"name":"w-a","role":"worker","model":"m","id":"ag-wa","status":"ok"}' >/dev/null
+event agent.stop 'agent=raw:{"name":"rotation-1","role":"rotation","id":"ag-ex"}' >/dev/null
+out=$(watch_in 1000)
+expect_eq "running: the worker ended, the job it is waited for with has not: no WAKE" "${out##*$'\n'}" "rc=0"
+echo "DONE segment=sweep rc=0" >> "$REPO/$LOG"
+expect_has "running: …the marker written: WAKE" "$(watch_in 1000)" "WAKE workers=w-a remote=$LOG is done"
+
+# ── machine ─────────────────────────────────────────────────────────────
+fresh
+event remote.start remote.kind=close.lint remote.sha=$SHA remote.log=/r/lint.log >/dev/null
+out=$(event remote.end remote.log=/r/lint.log remote.status=fail remote.rc=int:75)
+expect_eq "machine: a close segment that ends with 75 got no machine: no-result" "$(last 'e["remote"]["status"], e["remote"]["rc"]')" "('no-result', 75)"
+expect_has "machine: …said" "$out" "got no machine"
+event remote.end remote.kind=close.lint remote.sha=$SHA remote.status=fail remote.rc=int:1 >/dev/null
+expect_eq "machine: one that ends with 1 failed" "$(last 'e["remote"]["status"]')" fail
+event remote.end remote.kind=test remote.sha=$SHA remote.status=fail remote.rc=int:75 >/dev/null
+expect_eq "machine: another job's 75 stays its own word" "$(last 'e["remote"]["status"]')" fail
+
+# ── status ──────────────────────────────────────────────────────────────
+out=$(event remote.end remote.kind=test remote.sha=$SHA remote.status=passed remote.rc=int:0; echo "rc=$?")
+expect_has "status: a word the kernel does not know is recorded" "$out $(last 'e["remote"]["status"]')" "rc=0 passed"
+expect_has "status: …with a warning naming the ones it knows" "$out" "none of ok, fail, abandoned, timeout, no-result"
+expect_not "status: a known one gets none" "$(event remote.end remote.kind=test remote.sha=$SHA remote.status=ok)" "warning"
 
 echo
 echo "wake_reruns_self_test: $pass passed, $fail failed"

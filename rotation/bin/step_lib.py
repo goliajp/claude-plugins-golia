@@ -139,6 +139,9 @@ def apply(st, k, s, e):
             tr['fail'] = {'evidence': s.get('evidence'), 'final': bool(s.get('final')), 'ts': e.get('ts') or 0}
         if s.get('final'):
             st['state'], st['evidence'] = 'failed', s.get('evidence', '')
+        elif st['state'] == 'done':
+            # found wrong after it was closed: the step is open again
+            st['state'], st['evidence'] = 'started', None
     elif k == 'step.replan':
         st['replans'].append({'from': s.get('from'), 'to': s.get('to'), 'ts': e.get('ts') or 0})
         st['planVersion'], st['plan'] = s.get('to'), s.get('plan') or st['plan']

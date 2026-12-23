@@ -62,6 +62,8 @@ def judge(events, rid, lane, root):
            and str(obj(e, 'rplan').get('n')) == n and obj(e, 'rplan').get('stage') == 'final']
     if not acc:
         return None, f'r{n} of {b} has no final acceptance'
+    if starts[-1].get('bundleProtocol') == 2:
+        sha = acc[-1].get('sha256')  # only a change-plan ruling accepts again after the binding
     if acc[-1].get('sha256') != sha:
         if os.environ.get('ROTATION_PLAN_REVIEW') == 'enforce' and any(
                 e.get('kind') == 'rotation.start' and e.get('rotationId') == rid for e in events):

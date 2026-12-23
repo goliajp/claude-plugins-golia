@@ -21,6 +21,12 @@ mkdir -p "$T/sub"; (cd "$T/sub" && bash "$T/.claude/rotation/event.sh" harness.n
 ok "event from a subdirectory lands in the project's state" "$(grep -c '"subdir"' "$T/.claude/rotation-state/events.jsonl")" "1"
 (cd "$T/.claude/worktrees/w" && ROTATION_PROJECT_DIR="$T/elsewhere" bash -c '. "$1/.claude/rotation/lib.sh"; echo "$PROJECT_DIR"' _ "$T" > "$T/pd.txt" 2>/dev/null)
 ok "an explicit ROTATION_PROJECT_DIR is kept by the lib.sh shim" "$(cat "$T/pd.txt")" "$T/elsewhere"
+if command -v zsh >/dev/null; then
+  (cd "$T/.claude/worktrees/w" && zsh -fc '. "$1/.claude/rotation/lib.sh"; echo "$PROJECT_DIR $AUTORUN_DIR"' _ "$T" > "$T/pd.txt" 2>&1)
+  ok "zsh sources the lib.sh shim from another directory: the project is the shim's" "$(cat "$T/pd.txt")" "$T $ROOT/bin"
+else
+  echo "skip zsh sources the lib.sh shim: no zsh on this machine"
+fi
 # a kernel.path naming a release (kernel_release.sh) survives init --force; any other is replaced
 mkdir -p "$T/khome/releases/9.9.9"; printf 'version=9.9.9\n' > "$T/khome/releases/9.9.9/.rotation-release"
 ln -s releases/9.9.9 "$T/khome/current"

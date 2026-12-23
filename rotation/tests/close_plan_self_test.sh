@@ -651,5 +651,22 @@ sed 's/pass:down;passTotal:down;/pass:downSameSet:a:b;/' "$TMP/rules.tsv" > "$TM
 out=$(RULES="$TMP/rules-ssbad.tsv" run_plan "$B0" "$E2" --force); rc=$?
 check "25x downSameSet with two parameters → exit 2" "$out" "$rc" 2 'downSameSet takes at most one'
 
+# 26 — rounds that commit nothing share their prevHead: until an executor opens the row the trigger just wrote, the
+# round being planned is the one before it, and close.plan is recorded under that round
+EV="$TMP/ev26.jsonl"; H26=$(git -C "$REPO" rev-parse HEAD)
+row() { printf '{"rotationId":"%s","at":"x","ts":1,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$1" "$H26"; }
+plan26() { out=$(RID=auto run_plan "$H26" "$H26" --force); rc=$?; }
+KENV_SAVED=(${KENV[@]+"${KENV[@]}"})
+KENV+=("HARDEV_EVENTS_LOG=$EV" "HARDEV_ROTATIONS_LOG=$TMP/rot26.jsonl")
+{ row r-26-a; row r-26-b; } > "$TMP/rot26.jsonl"
+printf '{"kind":"rotation.start","rotationId":"r-26-a","ts":2}\n' > "$EV"
+plan26
+check "26a the next round's row, not opened yet, does not take the plan" "$out" "$rc" 0 'verdict: .*/r-26-a\.verdict\.md'
+check "26b …and the event is the planned round's" "$(tail -1 "$EV")" 0 0 '"kind":"close\.plan","rotationId":"r-26-a"'
+printf '{"kind":"rotation.start","rotationId":"r-26-b","ts":3}\n' >> "$EV"
+plan26
+check "26c once an executor opened it, it is the round being planned" "$out" "$rc" 0 'verdict: .*/r-26-b\.verdict\.md'
+KENV=(${KENV_SAVED[@]+"${KENV_SAVED[@]}"})
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -144,7 +144,7 @@ for derived in step.redesign step.rejected step.carry step.reopen; do
 done
 
 for terminal in dropped failed; do
-  step_cmd add "terminal-$terminal" --class general verify >/dev/null || exit 1
+  step_cmd add "terminal-$terminal" --class general "verify $terminal" >/dev/null || exit 1
   step_cmd start "terminal-$terminal" >/dev/null || exit 1
   rework_verdict "terminal-$terminal" "$terminal-first" review.result fail >/dev/null || exit 1
   rework_verdict "terminal-$terminal" "$terminal-second" review.result fail >/dev/null || exit 1
@@ -163,3 +163,4 @@ printf 'r-split-later\n' > "$STATE/rotation.current"
 step_cmd add held-b --class general --from held second >/dev/null || exit 1
 denied 'a carried child enters design review when added' 'held for design-required' step_cmd done held-b HEAD
 . "$HERE/fixtures/review_plan_ruling_cases.sh"
+. "$HERE/fixtures/review_replace_cases.sh"

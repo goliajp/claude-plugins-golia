@@ -210,5 +210,13 @@ expect_has "83 …saying how to write it" "$out" "write --claim <value>"
 step add h2 --class mech a step "--claim=src/*" >/dev/null 2>&1; expect_eq "84 …also after the text" "$? $(wc -l < "$EV")" "2 $before"
 step add h2 --class mech -- "--claim=src/*" is a step >/dev/null 2>&1; expect_eq "85 …and is text after --" "$?" 0
 
+before=$(wc -l < "$EV")
+step add h3 --class mech "--claim=src/a b/c" a step >/dev/null 2>&1; expect_eq "86 --claim= with a blank in its value is refused too, not taken as text" "$? $(wc -l < "$EV")" "2 $before"
+step add h3 --class mech --claim "src/a/** src/b.rs" --claim docs/x.md a step >/dev/null 2>&1
+expect_has "87 a claim that lists globs is one entry each" "$(tail -1 "$EV")" '"claim":["src/a/**","src/b.rs","docs/x.md"]'
+step start h3 >/dev/null 2>&1; step "done" h3 "a reading" >/dev/null 2>&1; step fail h3 "it was wrong" >/dev/null 2>&1
+expect_has "88 a step done that then failed is open again" "$(step list)" "[>] h3 "
+step "done" h3 "read again" >/dev/null 2>&1; expect_eq "89 …and can be done again" "$?" 0
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

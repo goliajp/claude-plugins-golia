@@ -6,7 +6,23 @@ import re
 import shlex
 import sys
 
-RULING = re.compile(r"step\.ruling|step\.sh[\s\S]*?\brule\b|hardev[\s\S]*?\bstep\b[\s\S]*?\brule\b|\bstep\s+rule\b")
+# any command that names the program and has `rule` somewhere after it, or `step rule` alone: what is no ruling is let
+# through by the whole form of its command (permitted, writes_text), never by what is missing here
+RULING = re.compile(r"step\.ruling|step\.sh[\s\S]*?\brule\b|hardev[\s\S]*?\bstep\b[\s\S]*?\brule\b|\bstep\s+rule\b"
+                    r"|hardev[\s\S]*?\brule\s+\S+\s+(?:split|abandon|change-plan)\b")
+# the commands that only write a text down: one quoted text without an expansion, or a quoted here-document, into a
+# commit message, an issue title, or a .md or .txt file, alone or after one plain command
+QUOTED = r"""(?:'[^'\\]*'|"[^"$`\\]*")"""
+NOTE = r"[\w./-]+\.(?:md|txt)"
+WRITES = [re.compile(form) for form in (
+    rf"cat >>? ?{NOTE} <<'(\w+)'\n(?P<text>(?:(?!\1(?:\n|$))[^\n\\$`]*\n)*)\1\n?",
+    rf"git commit -m (?P<text>{QUOTED})",
+    rf"gh issue create --title (?P<text>{QUOTED}) --body \"\$\(cat {NOTE}\)\"",
+    rf"(?:hardev agent wait [\w-]+|(?:bash )?(?:[\w./-]+/)?step\.sh (?:add|start|retry|note|done|fail|replan|drop) [\w-]+(?: [\w-]+)?)"
+    rf" > {NOTE}; echo (?P<text>{QUOTED}) >> {NOTE}")]
+# a text that has a ruling itself may be run later
+RULING_TEXT = re.compile(r"step\.ruling|hardev[^\n]*\bstep(?:\s+-\S+)*\s+rule\b|step\.sh[^\n]*\s+rule\b"
+                         r"|\brule\b[^\n]*\b(?:split|abandon|change-plan)\b")
 ANSI_QUOTED = re.compile(r"\$'((?:\\.|[^'\\])*)'", re.S)
 ANSI_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.)", re.S)
 ANSI_CONTROL = dict(zip("abeEfnrtv", "\a\b\x1b\x1b\f\n\r\t\v"))
@@ -81,6 +97,12 @@ def mentions_ruling(command):
         return True
     decoded = ANSI_QUOTED.sub(lambda match: ANSI_ESCAPE.sub(ansi_escape, match[1]), command)
     return bool(RULING.search(RULING_CHARS.sub("", decoded.lower()))) or glob_ruling(command)
+
+
+def writes_text(command):
+    """the whole command, as written, is one of WRITES and its text has no ruling"""
+    whole = next(filter(None, (form.fullmatch(command) for form in WRITES)), None)
+    return bool(whole) and not RULING_TEXT.search(RULING_CHARS.sub("", whole["text"].lower()))
 
 
 def step_verb(words):
@@ -198,15 +220,18 @@ def permitted(command):
         return False
 
 
+def denied(command):
+    joined = re.sub(r"\\\r?\n", "", command)
+    return mentions_ruling(joined) and not permitted(joined) and not writes_text(command)
+
+
 if __name__ == "__main__":
     call = json.load(sys.stdin)
     tool_input = call.get("tool_input") if isinstance(call, dict) else None
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         sys.exit(1)
-    if call.get("agent_id"):
-        command = re.sub(r"\\\r?\n", "", command)
-        if mentions_ruling(command) and not permitted(command):
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                              "permissionDecision": "deny",
-                              "permissionDecisionReason": "step rulings belong to the manager session"}}))
+    if call.get("agent_id") and denied(command):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                          "permissionDecision": "deny",
+                          "permissionDecisionReason": "step rulings belong to the manager session"}}))
