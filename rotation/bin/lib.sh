@@ -1,8 +1,6 @@
 # rotation kernel — common bash helpers.
 # CARVE-OUT: shared shell library for the rotation kernel
-#
-# Source me, don't run me:
-#   . "$(dirname "$0")/lib.sh"
+# Sourced: . "$(dirname "$0")/lib.sh"
 #
 # Conventions:
 #   - All paths absolute; never trust CWD (the kernel may be invoked from
@@ -39,8 +37,7 @@ ROTATION_CONF_FORMAT="1"
 # is invoked from: a hook runs in the session's cwd, a shim in the operator's,
 # and either may be a subdirectory of the repository (the hook environment's
 # CLAUDE_PROJECT_DIR is that cwd, not the root, so it is not used). A
-# self-test gives the root explicitly (ROTATION_PROJECT_DIR) and points it at
-# a throwaway repository.
+# self-test gives a throwaway repository as the root (ROTATION_PROJECT_DIR).
 _rotation_self="${BASH_SOURCE[0]:-}"
 [ -n "$_rotation_self" ] || eval '_rotation_self=${(%):-%x}'  # zsh has no BASH_SOURCE
 [ -z "${ZSH_VERSION:-}" ] || setopt sh_word_split ksh_arrays no_nomatch  # what follows is written for bash
