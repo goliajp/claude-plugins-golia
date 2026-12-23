@@ -11,11 +11,24 @@ denied 'an id that extends it is the same step' 'add this one with --from again'
 denied 'it ends before another takes its place' 'drop it (step drop)' step_cmd add again2 --class general --from again return a value
 step_cmd add unrelated --class general something else >/dev/null
 eq 'an unrelated step is added as before' "$?" 0
+step_cmd add again-docs --class mech write the docs >/dev/null
+eq 'nor is one whose id only begins with that of a step still under way' "$?" 0
+denied 'a -redo of it is the same step' 'add this one with --from again' step_cmd add again-redo --class general in other words
 step_cmd drop again 'replaced by again2' >/dev/null || exit 1
 denied 'dropping it does not clear it' 'add this one with --from again' step_cmd add again2 --class general return a value
 step_cmd add again2 --class general --from again return a value >/dev/null
 eq 'a dropped step is replaced with --from' "$?" 0
 denied 'and the new one starts under design review' 'held for design-required' step_cmd done again2 HEAD
+denied 'once it ended an id that begins with its own is held too' 'add this one with --from again' step_cmd add again-more --class general in other words
+rework_verdict again2 again2-clear design.review pass >/dev/null || exit 1
+for i in 1 2; do rework_verdict again2 "again2-fail-$i" review.result fail >/dev/null || exit 1; done
+denied 'the count of the step it replaced goes with it: the second redesign is the manager'"'"'s' 'requires a manager ruling' step_cmd drop again2 'once more'
+step_cmd rule again2 split --into part1,part2 --reason 'two of them' >/dev/null || exit 1
+step_cmd add part1 --class general --from again2 one part >/dev/null || exit 1
+rework_verdict part1 part1-clear design.review pass >/dev/null || exit 1
+for i in 1 2; do rework_verdict part1 "part1-fail-$i" review.result fail >/dev/null || exit 1; done
+step_cmd drop part1 'its first redesign' >/dev/null
+eq 'a split child starts its own count' "$?" 0
 step_cmd add ruled --class general rule me out >/dev/null || exit 1
 for i in 1 2; do rework_verdict ruled "ruled-fail-$i" review.result fail >/dev/null || exit 1; done
 rework_verdict ruled ruled-clear design.review pass >/dev/null || exit 1

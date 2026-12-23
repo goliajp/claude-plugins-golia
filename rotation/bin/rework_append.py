@@ -112,8 +112,8 @@ def source_problem(ledger, source):
 
 def replaced_step(ledger, step):
     """the step of this round a new one does again: returned to design, not cleared since, with an id the new one extends
-    (s27 → s27a, not s2 → s27), or the same plan section, or the same text when one of them names no plan: steps that
-    each have a plan may all be called `see plan`, and those of one file may share its version"""
+    (s27 → s27b or s27-redo; not s2 → s27, and s2 → s2-docs only once s2 has ended), or the same plan section, or the
+    same text when one of them names no plan: steps that each have a plan may all be called `see plan`, and those of one file may share its version"""
     text = " ".join((step.get("text") or "").split())
     split = {e["step"]["id"] for e in ledger.events if e.get("kind") == "step.ruling" and e["step"].get("action") == "split"}
     for (_, ident), row in steps(ledger.events, ledger.rid).items():
@@ -121,7 +121,8 @@ def replaced_step(ledger, step):
             alike = "#" in step["plan"] and (step["plan"], step.get("planVersion")) == (row["plan"], row.get("planVersion"))
         else:
             alike = text and text == " ".join((row.get("text") or "").split())
-        same = alike or re.fullmatch(re.escape(ident) + r"\D.*", step["id"])
+        suffix = r"\D.*" if row["state"] == "dropped" else r"[a-z]|[-._](v|r|try)?\d+|(v|r|try)\d+|[-._]?(redo|again|retry|bis)"
+        same = alike or re.fullmatch(re.escape(ident) + f"(?:{suffix})", step["id"])
         if same and ident not in split and calculate(ledger, ident).status != "clear":
             return ident
     return None

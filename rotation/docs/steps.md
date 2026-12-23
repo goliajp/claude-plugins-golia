@@ -149,9 +149,10 @@ final `rplan accept`. With `ROTATION_BUNDLE_MODE` on, where nobody runs `rplan a
 `rplan.accept` itself, and the round is judged by that version from then on. The revised design still needs review. A design pass alone does not release a manager hold.
 
 A step that does such a step again under another id keeps the hold. `step.sh add <new> --from <id>` takes the place of
-a step of this round that was dropped (`step.sh drop`) or ruled `abandon`, and starts under design review. Without
+a step of this round that was dropped (`step.sh drop`) or ruled `abandon`, and starts under design review
+with the count of redesigns of the step it replaces: the next one is the manager's to rule. Without
 `--from`, an add is refused while a step of the round was returned to design and not cleared since, and the new one
-has an id that extends that step's (`s27a` for `s27`), the same section of the same plan (`<file>#<section>`), or,
+has an id that extends that step's (`s27a` or `s27-redo` for `s27`; any `s27-…` once `s27` has ended), the same section of the same plan (`<file>#<section>`), or,
 when one of the two names no plan, the same text. Any other step is taken as new work.
 
 A pending manager ruling stays out of the completed count and is carried into the handoff and the next round's
@@ -167,8 +168,9 @@ discard stderr to `/dev/null`, or follow a literal `cd <dir> &&` prefix. Text in
 quotes a ruling command inside here-documents. A malformed hook payload exits 1 without a denial, which Claude Code
 treats as nonblocking.
 These checks guard against accidental invocation. An indirect command name or noun, including a glob in either
-position, may escape recognition. A ruling verb supplied through a variable, positional arguments, `xargs` or
-stdin also falls outside this check. Rulings in another script and direct event-log writes require separate
+position, may escape recognition; one with `step.sh` or `hardev` in a variable, an alias or a function is recognised
+when `rule <step> split|abandon|change-plan` follows. A ruling put together from variables, `xargs` or stdin may
+escape as well. Rulings in another script and direct event-log writes require separate
 identity controls.
 
 Record debug findings with `event.sh debug.result debug.step= debug.try=int: debug.cause=code|plan|env
