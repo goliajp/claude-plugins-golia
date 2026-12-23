@@ -24,7 +24,7 @@ sys.dont_write_bytecode = True
 import recover_lib  # noqa: E402
 from helper_lib import MarspotError, uncollected  # noqa: E402
 from manager_auth import manager_session  # noqa: E402
-from next_panes import Panes, clock, find_manager, load_snapshot  # noqa: E402
+from next_panes import Panes, clock, find_manager, load_snapshot, raw_id  # noqa: E402
 from nudge_store import command, pause_of, read_watch, row_for  # noqa: E402
 from proc_lib import same_process  # noqa: E402
 from review_identity import fields  # noqa: E402
@@ -55,6 +55,13 @@ DO = {
     "manager-unclear": "a helper that may be this lane's manager runs, and nothing ties it to the registration: look "
                        "before anything is started",
     "mode-unsupported": "this lane sets ROTATION_BUNDLE_MODE, which the watch does not read yet",
+}
+
+
+YOURS = {
+    True: "this session is the one in pane {pane}: the move is yours, no other session makes it",
+    False: "this session is not the one in pane {pane}: the move is not yours, end the turn",
+    None: "whether this session is the one in pane {pane} cannot be told here; a reminder says which pane it was sent to",
 }
 
 
@@ -188,6 +195,16 @@ def progress(logged):
     return f"{marks[-1] if marks else 0}:{len(rows)}:{(recover_lib.git('rev-parse', recover_lib.tip()) or '-')[:12]}"
 
 
+def is_asker(found, session, panes):
+    """whether the session that runs this command is the one whose move it is; None when that cannot be told"""
+    asker = os.environ.get("ROTATION_NEXT_ASKER")
+    if not asker or not found["pane"]:
+        return None
+    if found["actor"] == "manager" and asker == raw_id(session):
+        return True
+    return panes.holds(found["pane"], asker)
+
+
 def evaluate(reg, now, snap=None):
     logged = recover_lib.read_jsonl(recover_lib.EVENTS)
     events, _ = recover_lib.split_records(logged)
@@ -196,7 +213,9 @@ def evaluate(reg, now, snap=None):
     elif pause_of(reg, now):
         found = {"actor": "none", "code": None, "pane": None, "waiting": "paused", "manager": None}
     else:
-        found = judge(events, logged, Panes(snap or load_snapshot()), reg, now)
+        panes = Panes(snap or load_snapshot())
+        found = judge(events, logged, panes, reg, now)
+        found["yours"] = is_asker(found, manager_session(events), panes)
     return {**found, "fingerprint": fingerprint(logged, found["actor"], found["code"]), "progress": progress(logged)}
 
 
@@ -206,6 +225,8 @@ def page(found, reg):
              + (f" action={found['code']}" if found["code"] else "") + (f" reason={found['waiting']}" if found["waiting"] else "")]
     if found["actor"] == "none":
         return lines + ["nothing to do now"]
+    if found["pane"]:
+        lines.append(YOURS[found["yours"]].format(pane=found["pane"]))
     lane = reg["lane"]
     shim = SHIM if not lane else f"bash .claude/rotation-lanes/{lane}/"
     lines.append("do: " + DO[found["code"]].format(shim=shim))

@@ -369,9 +369,24 @@ def read_only_and_nothing_of_the_projects_words(lab):
     lab.ev(7000, "executor.waiting", waiting={"manager": True, "text": "EVIL WORDS"})
     before = (lab.state_dir() / "events.jsonl").read_text()
     out = lab.hardev("next", "--owner", "proj#1").stdout
-    assert out.startswith("NEXT manager pane=proj#7 action=watchdog\ndo: run `bash .claude/rotation/watchdog.sh --once`"), out
+    assert out.startswith("NEXT manager pane=proj#7 action=watchdog\nwhether this session is the one in pane proj#7 cannot be told here; a reminder says which pane it was sent to\ndo: run `bash .claude/rotation/watchdog.sh --once`"), out
     assert "EVIL" not in out and "PUSH" not in out and "watch pause --until" in out and "approves nothing" in out
     assert (lab.state_dir() / "events.jsonl").read_text() == before
+
+
+def says_whether_the_move_is_the_askers(lab):
+    here(lab)
+    lab.helper("proj#9", "h-1", thread_id=OTHER)
+    assert lab.next()["yours"] is None
+    assert lab.next(CLAUDE_CODE_SESSION_ID=SESSION)["yours"] is True
+    assert lab.next(CLAUDE_CODE_SESSION_ID=OTHER)["yours"] is False
+    assert lab.next(CLAUDE_CODE_SESSION_ID="nobody")["yours"] is None
+    lab.helpers.pop(0)
+    lab.helpers.pop(0)
+    lab.session(CODEX, lab.now, codex=True, name="proj")
+    got = expect(lab.next(CODEX_THREAD_ID=CODEX), "owner", "launch", pane="proj#1")
+    assert got["yours"] is True
+    assert "the move is yours" in lab.hardev("next", "--owner", "proj#1", CODEX_THREAD_ID=CODEX).stdout
 
 
 def unknown_kinds_are_skipped(lab):

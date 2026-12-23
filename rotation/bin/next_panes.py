@@ -55,7 +55,7 @@ def sessions():
     for e in entries:
         started = process_started(e["pid"])
         if started is not None and started <= e["startedAt"] / 1000 + 60:
-            live.append({k: e.get(k) for k in ("sessionId", "cwd", "startedAt", "status", "statusUpdatedAt")})
+            live.append({k: e.get(k) for k in ("sessionId", "cwd", "startedAt", "status", "statusUpdatedAt", "name", "marspotAgent")})
     return live
 
 
@@ -117,6 +117,16 @@ class Panes:
         near = [e for e in self.sessions.values() if at and 0 <= e["startedAt"] - at < SAME_START * 1000
                 and self.basename(row) == os.path.basename(e.get("cwd") or "")]
         return near[0] if len(near) == 1 else None
+
+    def holds(self, name, ident):
+        """whether the session `ident` is the one in pane `name`: True, False, or None when nothing says so"""
+        for r in self.alive:
+            if ident in (r.get("thread_id"), (self.session_of(r) or {}).get("sessionId")):
+                return r["name"] == name
+        entry = self.sessions.get(ident) or {}
+        if entry.get("marspotAgent"):  # marspot registers a codex thread under its pane's name, the code left out where it is the only one
+            return entry.get("name") in (name, name.rpartition("#")[0]) or None
+        return None
 
     @staticmethod
     def basename(row):

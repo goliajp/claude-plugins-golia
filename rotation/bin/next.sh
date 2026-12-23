@@ -22,6 +22,7 @@ export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
 export ROTATION_MANAGER_ACTIVE="${ROTATION_MANAGER_ACTIVE:-$MANAGER_ACTIVE_FILE}"
 export ROTATION_AGENT_ORIGIN_PATTERN="$AGENT_ORIGIN_PATTERN"
 export ROTATION_LANES_KNOWN="$(autorun_lanes | cut -d'|' -f1 | tr '\n' ' ')"
-# the answer must not depend on who asks
+# the answer must not depend on who asks, only whether it is told that the move is its own
+export ROTATION_NEXT_ASKER="${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
 unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID ROTATION_AGENT_FAMILY
 exec python3 -B "$SCRIPT_DIR/next_lib.py" "$@"

@@ -19,7 +19,7 @@ def nudge_text(pane, lanes):
     heads = [f"HARDEV-NUDGE lane={label(r)} n={n}" for r, n in lanes]
     runs = [f"  {command(r['project'], r['lane'], 'next')}" for r, _ in lanes]
     return "\n".join([*heads, f"Your session is the one in pane {pane}.",
-                      f"Run this read-only command. When its first line names pane={pane}, the move is yours: do what it prints. "
+                      "Run this read-only command. It checks which session runs it: when the move is yours, do what it prints. "
                       "Otherwise end the turn:", *runs, NOT_A_WORD])
 
 

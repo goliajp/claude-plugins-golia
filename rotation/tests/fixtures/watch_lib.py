@@ -85,11 +85,11 @@ class Lab:
         self.helpers.append(row)
         return row
 
-    def session(self, ident, started, status="idle", cwd=None, codex=False, since=None):
+    def session(self, ident, started, status="idle", cwd=None, codex=False, since=None, name="a title"):
         """a registry entry of a process that runs: this test starts it"""
         p = subprocess.Popen(["sleep", "600"])
         self.live.append(p)
-        entry = {"pid": p.pid, "sessionId": ident, "cwd": str(cwd or self.project), "startedAt": started * 1000, "version": "2.1.357", "status": status,
+        entry = {"pid": p.pid, "sessionId": ident, "cwd": str(cwd or self.project), "startedAt": started * 1000, "version": "2.1.357", "name": name, "status": status,
                  "statusUpdatedAt": (since or started) * 1000, **({"marspotAgent": "codex"} if codex else {})}
         (self.dir / f"cfg/sessions/{p.pid}.json").write_text(json.dumps(entry))
         return p
