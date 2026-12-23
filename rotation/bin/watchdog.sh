@@ -46,8 +46,8 @@
 #                             round has an agent.start and no agent.end (the executor waits on it in a
 #                             foreground call), not before ROTATION_OPEN_WORKER_STALE (default 7200 s) after
 #                             the oldest one's start; the line then reads `STALE <role> <name> open for …`.
-#                             A remote job whose registered launcher lives counts for up to 12 hours, and the log a
-#                             declared wait names, while it lacks the marker, for up to 4.
+#                             A remote job whose registered launcher lives counts for up to 12 hours, and a declared
+#                             wait for a remote log, while its marker is not seen, for 3 × ROTATION_WORKER_STALE.
 #                             A lane with no executor is reported once by --all without --once: the report is
 #                             recorded (stale.reported), and the next --all watches the other lanes on without
 #                             repeating it until an event follows in that lane, or for ROTATION_IDLE_LANE_MAX seconds
