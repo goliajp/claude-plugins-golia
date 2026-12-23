@@ -52,6 +52,7 @@ One pass over the list, for launchd to start every 5 minutes; a second one start
 - The same fingerprint is reminded of when the pane has been idle for 10 minutes, again 30 minutes later, again 60 minutes later. Ten minutes after the third it is reported once and left
 - Six reminders without a round started or ended or a commit on the lane are reported too, however the fingerprint moved
 - At most 4 reminders an hour for a lane and 6 for a pane. Lanes of one pane share a message
+- What is wrong with the lane or its pane (nobody to ask, a manager that cannot be told, a pane that cannot be read, no quota, a limit reached) is reported once, and again only after it was away for an hour
 - launchd starts it with a bare `PATH`: give the job one that holds `alt` when a project on the list is an alt repository, or that lane is logged as `not-judged`
 - A failed send is not tried again in the same pass. The third in a row is reported, and uses the reminder up
 

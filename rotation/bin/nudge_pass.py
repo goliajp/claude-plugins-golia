@@ -29,6 +29,7 @@ BACKGROUND = 1800  # an idle turn whose own background work still runs is usuall
 STEPS = (0, 1800, 3600)  # after the reminder before
 PER_LANE, PER_PANE, HOUR = 4, 6, 3600
 NO_PROGRESS = 6
+COUNTED = ("stuck", "no-progress", "send-failed", "not-judged")  # reports with a counter of their own
 UNKNOWN = 3600
 UNTYPED = 1800
 GAP = 900  # an observation older than this does not continue
@@ -122,7 +123,11 @@ class Pass:
         return e
 
     def report(self, entry, code, pane=None, **more):
-        if code in entry["reported"]:
+        """once per fingerprint; a state the lane is in (all but COUNTED) once until it has been away for an hour, since
+        the fingerprint of a lane that is at work moves with every event"""
+        last = entry.setdefault("seen", {})
+        seen, last[code] = last.get(code), self.now
+        if code in entry["reported"] or code not in COUNTED and seen and self.now - seen < HOUR:
             return
         entry["reported"].append(code)
         item = {"project": entry["project"], "lane": entry["lane"], "case": code, "pane": pane, "at": self.now, **more}
