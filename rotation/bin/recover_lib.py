@@ -212,7 +212,17 @@ def tip():
     return 'HEAD'
 
 
-def worktrees(base):
+def commit_times(refs):
+    """commit → its time. One git call for all of them, and one each where that fails: alt has no --no-walk,
+    and one commit that is gone fails the call for every other"""
+    out = git('log', '--no-walk=unsorted', '--format=%ct', *refs) if refs else ''
+    if out is not None and len(times := lines(out)) == len(refs):
+        return dict(zip(refs, times))
+    return {ref: git('log', '-1', '--format=%ct', ref) for ref in refs}
+
+
+def worktrees(base, state=True):
+    """the other trees; without `state` only their commits: git status walks a whole tree, and a project has dozens"""
     out, cur = [], {}
     for line in (git(TREES, 'list', '--porcelain') or '').split('\n') + ['']:
         if not line:
@@ -224,20 +234,21 @@ def worktrees(base):
         if key == 'worktree':
             cur['path'] = val
         elif key == 'HEAD':
-            cur['head'] = val[:9]
+            cur['head'], cur['commit'] = val[:9], val
         elif key == 'branch':
             cur['branch'] = val.replace('refs/heads/', '', 1)
         elif key == 'detached':
             cur['branch'] = None
     main = os.path.realpath(REPO)
+    # a bare main repository is listed with neither
+    out = [w for w in out if os.path.realpath(w['path']) != main and (w.get('commit') or w.get('branch'))]
+    times = commit_times(sorted({w.get('commit') or w.get('branch') for w in out}))
     rows = []
     for w in out:
-        if os.path.realpath(w['path']) == main:
-            continue
         ref = w.get('branch') or w.get('head')
-        ahead = lines(git('log', '--format=%h %s', f'{base}..{ref}'))
-        ct = git('log', '-1', '--format=%ct', ref)
-        status = git('status', '--porcelain', cwd=w['path']) if os.path.isdir(w['path']) else None
+        ahead = lines(git('log', '--format=%h %s', f'{base}..{ref}')) if state else None
+        ct = times[w.get('commit') or w.get('branch')]
+        status = git('status', '--porcelain', cwd=w['path']) if state and os.path.isdir(w['path']) else None
         rows.append({'path': w['path'], 'name': os.path.basename(w['path']), 'branch': w.get('branch'), 'head': w.get('head'),
                      'ahead': ahead, 'dirty': len(lines(status)) if status is not None else None,
                      'commitTs': int(ct) if ct else None})
@@ -1286,7 +1297,7 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
             names = ','.join(d['path'] for d in late[:5]) + (f",+{len(late) - 5}" if len(late) > 5 else '')
             return 'DIRTY', f"DIRTY n={len(late)} files={names} · last executor event {iso(last_act)} · agent={who}"
 
-    act = activity(events, worktrees(base_branch()))
+    act = activity(events, worktrees(base_branch(), state=False))
     # a running worker's transcript write is a sign of life as much as an event or a commit
     marks = [(act['what'], act['ts'] or 0)] + [(f"transcript of {a['name']}", a['transcript']['mtime'])
                                                for a in workers if a['transcript']['mtime'] is not None]

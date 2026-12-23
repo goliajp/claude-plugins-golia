@@ -62,6 +62,14 @@ trigger	gate	trig_gate.sh	-	no	env	conf	trig_gate.sh		the trigger gate alone, no
 trigger	check	check.sh	-	no	env	conf	check.sh	[RID]	the turn-end gate INV-1..6
 reap	-	kill_stray_shells.sh	-	no	env	conf	kill_stray_shells.sh		end the round's registered processes
 watch	-	watchdog.sh	-	no	env	conf	watchdog.sh	[--all] [--interval S] [--stale S] [--wake S] [--dirty S] [--once]	watch a running round, exit with the reason
+watch	add	nudge.sh	add	no	env	conf	-	--owner PANE [--manager PANE] [--send]	put the lane on the watch list of `watch pass`; without --send reminders are only recorded
+watch	rm	nudge.sh	rm	no	env	conf	-		take the lane off the watch list
+watch	pause	nudge.sh	pause	no	env	conf	-	[--until T] [--for quota|reservation|other]	no reminders for the lane until T, or until resume
+watch	resume	nudge.sh	resume	no	env	conf	-		end the lane's pause
+watch	list	nudge.sh	list	yes	env	conf	-		the watch list, its pauses and the last pass
+watch	report-to	nudge.sh	report-to	no	env	conf	-	PANE	the pane `watch pass` reports to
+watch	pass	nudge.sh	pass	no	env	conf	-	[--dry-run]	one pass over every watched lane: remind the pane whose move it is (launchd starts it)
+next	-	next.sh	-	yes	env	conf	-	[--owner PANE] [--manager PANE]	whose move it is on this lane, and which one; read-only
 recover	-	recover.sh	-	yes	env	conf	recover.sh	[--all] [--no-probe]	the recovery page, last line the action
 log	-	log.sh	-	yes	env	conf	log.sh	[--tail N]	rotations.jsonl as a table
 stats	-	stats.sh	-	no	env	conf	stats.sh	[--tail N] [-- --project NAME]	readings over the last rounds
