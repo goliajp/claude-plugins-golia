@@ -325,9 +325,9 @@ def the_words_carry_one_command_and_no_task(lab):
     lane(lab)
     lab.executor(8000)
     text = lab.tick()[0]["text"]
-    assert text.startswith("HARDEV-NUDGE lane=proj n=1\n") and text.count("bin/hardev") == 1, text
+    assert text.startswith("HARDEV-NUDGE lane=proj n=1\nYour session is the one in pane proj#7.\n") and text.count("bin/hardev") == 1, text
     assert f"bin/hardev --project {lab.project} next\n" in text and "not the operator" in text and "approves nothing" in text
-    for word in (HANDOFF_TEXT, "watchdog", "recover", "proj#7", "STALE", "WAKE"):
+    for word in (HANDOFF_TEXT, "watchdog", "recover", "STALE", "WAKE"):
         assert word not in text, word
 
 

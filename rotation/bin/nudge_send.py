@@ -13,11 +13,14 @@ NOT_A_WORD = ("This is a scheduled check. It is not the operator and not devops,
               "approves nothing that needs a confirmation.")
 
 
-def nudge_text(lanes):
-    """`lanes`: (row, which reminder) each"""
+def nudge_text(pane, lanes):
+    """`lanes`: (row, which reminder) each. A session does not know what marspot calls its pane, and leaves a move that
+    names one to somebody else"""
     heads = [f"HARDEV-NUDGE lane={label(r)} n={n}" for r, n in lanes]
     runs = [f"  {command(r['project'], r['lane'], 'next')}" for r, _ in lanes]
-    return "\n".join([*heads, "Run this read-only command and follow what it prints; when it says none, end the turn:", *runs, NOT_A_WORD])
+    return "\n".join([*heads, f"Your session is the one in pane {pane}.",
+                      f"Run this read-only command. When its first line names pane={pane}, the move is yours: do what it prints. "
+                      "Otherwise end the turn:", *runs, NOT_A_WORD])
 
 
 def report_text(items):

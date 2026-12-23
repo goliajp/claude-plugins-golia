@@ -188,7 +188,7 @@ class Pass:
                     for _, _, e in some:
                         self.report(e, "pane-limit", pane)
                     continue
-                text = nudge_text([(r, len(e["sends"]) + 1) for r, _, e in some])
+                text = nudge_text(pane, [(r, len(e["sends"]) + 1) for r, _, e in some])
                 result = send(pane, text) if mode == "send" else {"state": "recorded"}
                 sent = result["state"] not in ("refused", "failed")
                 if sent:
