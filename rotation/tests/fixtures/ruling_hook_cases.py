@@ -106,6 +106,15 @@ refused = (
     "git diff --output=step.ruling",
     "git show --ext-diff step.ruling",
     "less -ostep.ruling events.jsonl",
+    'S=.claude/rotation/step.sh; bash $S rule s1 --reason "no longer needed" abandon',
+    "S=.claude/rotation/step.sh; bash $S rule --reason x s1 abandon",
+    'S=.claude/rotation/step.sh\nbash "$S" rule s1 --into a,b split --reason x',
+    "S=.claude/rotation/step.sh; bash $S rule $I $A --reason x",
+    'S=.claude/rotation/step.sh; bash ${S} rule s1 "$A" --reason x',
+    "S=.claude/rotation/step.sh; bash $S rule $ARGS",
+    'H="hardev step"; $H rule s1 --plan p#x change-plan --reason x',
+    "H=hardev; $H step rule --reason x s1 abandon",
+    "bash step.sh 2>&1 rule s1 --reason x abandon",
 )
 allowed = (
     "git commit -m 'fix: bundle close keeps the reading'",

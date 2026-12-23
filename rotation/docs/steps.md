@@ -169,7 +169,8 @@ quotes a ruling command inside here-documents. A malformed hook payload exits 1 
 treats as nonblocking.
 These checks guard against accidental invocation. An indirect command name or noun, including a glob in either
 position, may escape recognition; one with `step.sh` or `hardev` in a variable, an alias or a function is recognised
-when `rule <step> split|abandon|change-plan` follows. A ruling put together from variables, `xargs` or stdin may
+when `rule <step> split|abandon|change-plan` follows, and one in a variable, or with a redirection before the verb,
+whenever `rule` comes right after it. A ruling put together from variables, `xargs` or stdin may
 escape as well. Rulings in another script and direct event-log writes require separate
 identity controls.
 

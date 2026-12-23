@@ -84,7 +84,18 @@ def ruling_verb(command):
     return any("$" in verb or "`" in verb or verb.rstrip(")`;") == "rule" for verb in written_verbs(command))
 
 
+# `rule` where a program's first argument stands, after a variable, a quoted one or a redirection: $S rule, "$H" step rule
+APART = re.compile(r"""(?:\$\{?\w+\}?["']?|\$@["']?|[<>]&?\s*\S+)(?:\s+step)?\s+["']?rule\b""")
+
+
+def ruling_apart(command):
+    """the program is named somewhere in the command and `rule` follows what stands for it, whatever comes after"""
+    return bool(re.search(r"step\.sh|hardev", command, re.I) and APART.search(command))
+
+
 def mentions_ruling(command):
+    if ruling_apart(command):
+        return True
     if RULING.search(RULING_CHARS.sub("", command.lower())) or ruling_verb(command):
         return True
     decoded = ANSI_QUOTED.sub(lambda match: ANSI_ESCAPE.sub(ansi_escape, match[1]), command)
