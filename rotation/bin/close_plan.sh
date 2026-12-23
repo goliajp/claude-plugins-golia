@@ -65,5 +65,7 @@ print(json.dumps({"rid": rid.group(1) if rid else None, "verdict": path, "form":
                   "run": m.group(1).split() if m else [], "carry": m.group(2).split() if m else [],
                   "gate": gate[len("gate: "):] or None, "rules": sys.argv[1], "rulesSha256": sys.argv[2]}))' \
   "$ROTATION_CLOSE_RULES" "$(shasum -a 256 "$ROTATION_CLOSE_RULES" | awk '{print $1}')")
-autorun_record_event close.plan "plan=raw:$summary"
+# after the trigger the round in progress is the next one: the event belongs to the round the plan names
+rid=$(printf '%s' "$summary" | python3 -c 'import json, sys; print(json.load(sys.stdin)["rid"] or "")')
+autorun_record_event close.plan "plan=raw:$summary" ${rid:+"rotationId=$rid"}
 exit 0
