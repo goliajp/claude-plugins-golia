@@ -28,7 +28,7 @@ What the reason of a stop says:
 
 | Reason | Read as |
 |---|---|
-| a stop that names the operator (`operator-stop`, `stopped by the owner`, 机主叫停), whatever else it says; or, without the words of a handover, a stop somebody ordered (`told to stop`, `stopped as asked`, 按要求停止), no work left, a pause, a switch to another agent family | the lane is over: nobody is asked |
+| a stop that names the operator (`operator-stop`, `stopped by the owner`, 机主叫停), whatever else it says; or, without the words of a handover, a stop somebody ordered (`told to stop`, `stopped as asked`, 按要求停止) without a word of a worker, an executor, a helper or an agent, no work left, a pause, a switch to another agent family | the lane is over: nobody is asked |
 | the words of a handover (`handover`, `hands over`, `handed to`, `next manager`, `manager window`, 交棒, 下一棒), and none of the row above or of a wait, an approval, a decision, the operator, the owner or a user | a handover: the owner starts the next manager |
 | anything else, no reason included | unclear: reported |
 

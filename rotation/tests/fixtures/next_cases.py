@@ -58,7 +58,9 @@ UNCLEAR = (
     "handover; user stopped responding", "交棒，机主没有叫停", "no work from the executor for 2h, restart needed", "handover, the operator has not told us to stop",
     "handover: worker w3 was told to stop, next manager continues at s5", "交接：上下文快满，已按流程要求停止派工，由下一棒经理继续",
     "交接：停止通知已发给执行者，下一棒接手", "handover, told to stop", "交棒，按要求停止", "收到停止指令，已交接",
-    "handover; stopping for today as requested", "stopped as asked, handoff written")
+    "handover; stopping for today as requested", "stopped as asked, handoff written",
+    "context 90% full; workers told to stop", "time limit; both executors were asked to stop, round open",
+    "上下文快满，停止通知已发给执行者", "time limit, helper h-1 told to stop", "已按要求停止派工，上下文快满")
 
 
 def every_reason_of_a_stop(lab):

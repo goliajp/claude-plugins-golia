@@ -51,6 +51,8 @@ STOPPED = re.compile(r"(operator|owner|user)\W{1,3}((said|says|asked|told|wants)
 ORDERED = re.compile(r"(told|asked|ordered) to (stop|pause|halt)|"
                      r"stop(ped|ping)?( for [a-z]+( [a-z]+)?)?[ -](as (asked|told|requested)|on request)|"
                      r"叫停|喊停|停止(指令|命令|通知)|(按|应)[^，。；,;]{0,4}要求[^，。；,;]{0,3}停", re.I)
+# who else may have been told to stop: such a reason says nothing on the lane itself
+OTHERS = re.compile(r"(^|[^a-z])(workers?|executors?|helpers?|agents?)([^a-z]|$)|执行者|派工", re.I)
 # what looks like a stop order and is none: a denied one, and a person who no longer answers
 NO_STOP = re.compile(r"(^|[^a-z])(not|never|nobody|no one|without)( [a-z]+){0,2} (told|asked|ordered|stop(ped|ping)?|paused?)( to (stop|pause|halt))?([^a-z]|$)|"
                      r"(operator|owner|user) (has )?stopped (respond|answer|reply|writ)ing|"
@@ -94,7 +96,7 @@ def meaning(reason):
         return "ended"
     if HANDOVER.search(text):
         return "unclear" if ORDERED.search(ordered) or ENDED.search(text) or OPEN.search(text) else "handover"
-    return "ended" if ORDERED.search(ordered) or ENDED.search(text) else "unclear"
+    return "ended" if ORDERED.search(ordered) and not OTHERS.search(text) or ENDED.search(text) else "unclear"
 
 
 def last_stop(logged):

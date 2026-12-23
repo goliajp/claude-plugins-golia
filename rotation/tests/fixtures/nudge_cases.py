@@ -497,6 +497,13 @@ def a_handover_that_tells_of_a_stopped_worker_is_not_the_end(lab):
     assert '"case": "stop-unclear"' in lab.sends()[-1]["text"]
 
 
+def a_stop_that_tells_of_stopped_workers_is_not_the_end(lab):
+    owner_lane(lab)
+    lab.ev(0, "manager.stop", managerSession=SESSION, manager={"reason": "context 90% full; workers told to stop"})
+    assert [who for _, who in walk(lab, 240)] == ["devops#1"]
+    assert '"case": "stop-unclear"' in lab.sends()[-1]["text"]
+
+
 def a_lane_at_work_is_not_reported_with_every_event(lab):
     conf = lab.project / ".claude/rotation/rotation.conf"
     plain = conf.read_text()
