@@ -628,5 +628,12 @@ expect_eq "doctor --all through lane b's shim: the first lane does not get lane 
 out=$(cd "$E" && ROTATION_STAMP_DIR="$E/stamps-b" bash .claude/rotation/doctor.sh --all 2>&1)
 expect_eq "doctor --all: a STAMP_DIR the caller exported still reaches every lane" "$(stamp_dirs "$out")" "main=stamps-b b=stamps-b "
 
+# ── lanes.sh: a scene larger than the arguments of a command may be ──
+python3 -c 'import json; print(json.dumps({"kind": "agent.start", "ts": 1, "at": "x", "rotationId": None, "agent": {"name": "big", "role": "rotation", "id": "a-big", "task": "x" * 3000000}}))' \
+  >> "$E/.claude/rotation-state/events.jsonl"
+out=$(cd "$E" && bash .claude/rotation/lanes.sh --json 2>&1); rc=$?
+expect_eq "lanes.sh: a lane with a 3 MB event is read, its executor counted" \
+  "$rc $(printf '%s' "$out" | python3 -c 'import json,sys; print([a["name"] for r in json.load(sys.stdin) if r["lane"] == "main" for a in r["executors"] or []])' 2>&1 | tail -1)" "0 ['big']"
+
 echo "lanes_self_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
