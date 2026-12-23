@@ -111,14 +111,17 @@ def source_problem(ledger, source):
 
 
 def replaced_step(ledger, step):
-    """the step of this round a new one does again: returned to design, not cleared since, and with the same text or
-    plan section, or an id the new one extends (s27 → s27a, not s2 → s27)"""
+    """the step of this round a new one does again: returned to design, not cleared since, with an id the new one extends
+    (s27 → s27a, not s2 → s27), or the same plan section, or the same text when one of them names no plan: steps that
+    each have a plan may all be called `see plan`, and those of one file may share its version"""
     text = " ".join((step.get("text") or "").split())
     split = {e["step"]["id"] for e in ledger.events if e.get("kind") == "step.ruling" and e["step"].get("action") == "split"}
     for (_, ident), row in steps(ledger.events, ledger.rid).items():
-        same = (text and text == " ".join((row.get("text") or "").split())
-                or step.get("planVersion") and step["planVersion"] == row.get("planVersion")
-                or re.fullmatch(re.escape(ident) + r"\D.*", step["id"]))
+        if step.get("plan") and row.get("plan"):
+            alike = "#" in step["plan"] and (step["plan"], step.get("planVersion")) == (row["plan"], row.get("planVersion"))
+        else:
+            alike = text and text == " ".join((row.get("text") or "").split())
+        same = alike or re.fullmatch(re.escape(ident) + r"\D.*", step["id"])
         if same and ident not in split and calculate(ledger, ident).status != "clear":
             return ident
     return None

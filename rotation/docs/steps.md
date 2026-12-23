@@ -150,9 +150,9 @@ final `rplan accept`. With `ROTATION_BUNDLE_MODE` on, where nobody runs `rplan a
 
 A step that does such a step again under another id keeps the hold. `step.sh add <new> --from <id>` takes the place of
 a step of this round that was dropped (`step.sh drop`) or ruled `abandon`, and starts under design review. Without
-`--from`, an add is refused when it has the text or the plan section of a step that was returned to design and not
-cleared since, or an id that extends that step's (`s27a` for `s27`). A step with another text and another id is taken
-as new work.
+`--from`, an add is refused while a step of the round was returned to design and not cleared since, and the new one
+has an id that extends that step's (`s27a` for `s27`), the same section of the same plan (`<file>#<section>`), or,
+when one of the two names no plan, the same text. Any other step is taken as new work.
 
 A pending manager ruling stays out of the completed count and is carried into the handoff and the next round's
 queue. The kernel compares the caller with the current manager session and records the available session and agent

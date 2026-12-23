@@ -25,3 +25,15 @@ step_cmd rule ruled abandon --reason 'another way' >/dev/null || exit 1
 step_cmd add ruled2 --class general --from ruled rule me out >/dev/null
 eq 'a step ruled abandon is replaced with --from' "$?" 0
 denied 'and that one starts under design review too' 'held for design-required' step_cmd done ruled2 HEAD
+
+# with a plan on both, the plan tells the steps apart, not a text they share
+printf '## one\nfirst\n\n## two\nsecond\n' > "$TMP/steps.md"
+step_cmd add p1 --class general --plan "$TMP/steps.md#one" see plan >/dev/null || exit 1
+for i in 1 2; do rework_verdict p1 "p1-fail-$i" review.result fail >/dev/null || exit 1; done
+step_cmd add p2 --class general --plan "$TMP/steps.md#two" see plan >/dev/null
+eq 'another section of the plan under the same text is another step' "$?" 0
+denied 'the same section is the same step, whatever its text' 'add this one with --from p1' step_cmd add q1 --class general --plan "$TMP/steps.md#one" in other words
+step_cmd add w1 --class general --plan "$TMP/steps.md" see plan >/dev/null || exit 1
+for i in 1 2; do rework_verdict w1 "w1-fail-$i" review.result fail >/dev/null || exit 1; done
+step_cmd add w2 --class general --plan "$TMP/steps.md" see plan >/dev/null
+eq 'a plan named without a section does not say which step it is' "$?" 0
