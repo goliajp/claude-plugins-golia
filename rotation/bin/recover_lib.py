@@ -1279,7 +1279,9 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
         marks.append((f"process {w['process']} waited for", min(now, (w['ts'] or 0) + OPEN_WORKER_STALE)))
     # a job that still runs or queues, or is waited for as declared, is a sign of life however quiet it is
     marks += [(f"helper {h['name']} runs", now) for h in helpers]
-    marks += running_jobs(open_remotes(round_events, probe=False), w, live_processes(round_events), now, WORKER_WAIT_STALE)
+    quiet = now - max([floor] + [ts for _, ts in marks]) >= stale  # only then is a job's marker looked for
+    over = lambda o: quiet and marker_seen(REPO, GREP_CMD, o['log'], o['marker'], o['host'], o.get('logFrom'))  # noqa: E731
+    marks += running_jobs(open_remotes(round_events, probe=False), over, w, live_processes(round_events), round_events, now, WORKER_WAIT_STALE)
     what, last = max(marks, key=lambda m: m[1])
     ref = max(last, floor)
     idle = None if ex else idle_lane(agents, events, now)

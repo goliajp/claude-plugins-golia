@@ -211,6 +211,19 @@ def quiet_remote_job_with_a_live_launcher(lab):
 def declared_wait_of_three_hours(lab):
     here(lab)
     lab.executor(9000), lab.executor_end(8000)
+def a_launcher_that_hangs_after_its_jobs_marker(lab):
+    here(lab)
+    lab.executor(8000)
+    launcher = lab.session("launcher", lab.now - 7300).pid
+    lab.now += 7300
+    log = lab.project / "job.log"
+    log.write_text("DONE rc=0\n")
+    os.utime(log, (lab.now - 7000, lab.now - 7000))
+    lab.ev(7200, "remote.start", remote={"kind": "bench", "log": "job.log", "marker": "^DONE", "sha": "s", "launcher": launcher})
+    assert "STALE" in lab.hardev("watch", "--once", HARDEV_KERNEL="self").stdout
+    expect(lab.next(), "manager", "recover", pane="proj#7")
+
+
     lab.watch("add", "--owner", "proj#1")
     lab.watch("pause", "--until", "+10800", "--for", "reservation")
     lab.now += 10700

@@ -114,10 +114,10 @@ def registered(events, session):
 
 def remote_running(events, stale, now):
     """whether a remote job of the log still runs as far as this machine can tell: its launcher is alive and is the
-    process that was registered; with none on record, for an hour after its start, and under STALE for four hours
-    while its log is read and lacks the end marker"""
+    process that was registered, and its log, read under STALE, has no end marker; with none on record, for an hour
+    after its start, and under STALE for four hours while its log is read and lacks the end marker"""
     for o in recover_lib.open_remotes(events, probe=stale):
-        if o.get("abandoned"):
+        if o.get("abandoned") or o["terminal"] == "seen":
             continue
         pid, at = o.get("launcher"), o.get("startedTs") or 0
         if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1:

@@ -8,6 +8,7 @@ import kinds_lib
 from proc_lib import process_started, same_process, session_process
 from helper_lib import MarspotError, listed
 from manager_auth import current_manager
+from marker_lib import job_target
 from review_identity import fields
 from session_lib import process_gone
 from transcript_lib import find_transcript, open_tool_call
@@ -123,19 +124,45 @@ def awaited_process(state, pid, events):
 
 
 LONGEST = 43200  # seconds a job whose local launcher lives is a sign of life at most: a hung one is somebody's move
-UNMARKED = 14400  # the same for a declared wait whose log can be read and lacks the end marker
 
 
-def running_jobs(remotes, waiting, shells, now, bound):
+def waited_job(waiting, events):
+    """the last remote.start of the log a declared wait names, {} when none is on record; None when the job is over
+    without its marker: its launcher is gone, or its end was recorded after the declaration"""
+    root = os.environ['ROTATION_REPO']
+    target, job = job_target(root, waiting['remote']), {}
+    for e in events:
+        if e.get('kind') not in ('remote.start', 'remote.end', 'gate.end'):
+            continue
+        body = fields(e.get('gate') if e['kind'] == 'gate.end' else e.get('remote'))
+        if not body.get('log') or job_target(root, body) != target:
+            continue
+        if e['kind'] == 'remote.start':
+            job = dict(body, ts=e.get('ts') or 0)
+        elif (e.get('ts') or 0) >= (waiting['ts'] or 0):
+            job = None
+    if job and launcher_state(job.get('launcher')) != 'unrecorded' and not same_process(job['launcher'], job['ts']):
+        return None
+    return job
+
+
+def running_jobs(remotes, over, waiting, shells, events, now, bound):
     """(what, until when it is a sign of life) for what the round runs or waits for without writing an event: a remote
-    job whose launcher is the process registered, also while it queues for a lock; the log a declared wait names while
-    its end marker is missing, or for `bound` seconds when that cannot be checked here; a registered shell for `bound`"""
+    job whose launcher is the process registered, also while it queues for a lock, until its marker is seen (`over`);
+    the last write to a job's log on this machine; the log a declared wait names, for `bound` seconds, unless its job
+    is over (waited_job): nothing here can tell a silent job from one that died; a registered shell for `bound`"""
     marks = [(f"remote {o['log']} runs", min(now, o['startedTs'] + LONGEST)) for o in remotes
-             if o['local'] == 'alive' and o['startedTs'] and same_process(o['launcher'], o['startedTs'])]
+             if o['local'] == 'alive' and o['startedTs'] and same_process(o['launcher'], o['startedTs']) and not over(o)]
+    logs = [(o, o['startedTs'] or 0) for o in remotes if o['log']]
     w = waiting or {}
-    if w.get('remote') and w['pending'] and w['satisfied'] is not True:
-        held = UNMARKED if w['satisfied'] is False else bound
-        marks.append((f"remote {w['remote'].get('log')} waited for", min(now, (w['ts'] or 0) + held)))
+    if w.get('remote') and w['remote'].get('log') and w['pending']:
+        logs.append((w['remote'], w['ts'] or 0))
+        if w['satisfied'] is not True and waited_job(w, events) is not None:
+            marks.append((f"remote {w['remote']['log']} waited for", min(now, (w['ts'] or 0) + bound)))
+    for job, since in logs:
+        host, path = job_target(os.environ['ROTATION_REPO'], job)
+        if not host and os.path.isfile(path):
+            marks.append((f"log {job['log']} written", min(now, since + LONGEST, int(os.path.getmtime(path)))))
     return marks + [(f"process {p['pid']} runs", min(now, p['ts'] + bound)) for p in shells]
 
 
