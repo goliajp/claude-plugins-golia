@@ -29,7 +29,9 @@ In steps 3, 4 and 6 the move is the manager's while its pane is there. When it i
 
 The manager's pane is found by, in this order: the helper whose `thread_id` is the registered session; the helper launched as the registered session's process started; the helper named `<project>-hardev-manager…` (`<project>-hardev-manager-<lane>…` for a lane other than the first) under the owner's pane, launched before the registration. A helper with another `thread_id` is never taken for it. When the session runs and is no helper, the owner's pane is the manager.
 
-`--json` answers `actor`, `code`, `pane`, `waiting`, `manager`, `fingerprint` and `progress`. The fingerprint is a format version, the last event that is no declared wait, the lane's head, the actor and the code, so two equal ones mean that nothing happened in between.
+The second line says whether the session that runs the command is the one in that pane, checked by its own session id against the registration, the helper list and the session registry. A session does not know what marspot calls its pane, and rightly does not take a message's word for it.
+
+`--json` answers `actor`, `code`, `pane`, `waiting`, `manager`, `yours` (null when that cannot be told), `fingerprint` and `progress`. The fingerprint is a format version, the last event that is no declared wait, the lane's head, the actor and the code, so two equal ones mean that nothing happened in between.
 
 ## The watch list
 
