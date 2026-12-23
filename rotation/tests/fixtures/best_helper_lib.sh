@@ -3,10 +3,8 @@
 # helper self-tests. The sourcing test sets HERE.
 BIN="$(cd "$HERE/../bin" && pwd)"
 KDIR="$(dirname "$BIN")"
-# a project directory without a dot: helper launches refuse a dotted one
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/rotation-bh-XXXXXX") || exit 1
 TMP=$(cd "$TMP" && pwd -P) || exit 1
-case "$TMP" in *.*) echo "best_helper_lib: $TMP has a dot in it; set TMPDIR to a path without one" >&2; rmdir "$TMP"; exit 1 ;; esac
 trap 'rm -rf "${TMP:?}"' EXIT
 export HOME="$TMP/home" STANDIN="$TMP/standin"
 mkdir -p "$HOME/.local/bin" "$TMP/path" "$STANDIN"

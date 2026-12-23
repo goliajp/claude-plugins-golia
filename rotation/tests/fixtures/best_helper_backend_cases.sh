@@ -57,37 +57,11 @@ out=$(register d8 designer manager); rc=$?
 eq 'subagent: the designer subagent registers as before' "$rc $(py 'last("agent.start")["agent"]["name"]')" '0 d8-name'
 worker_backend helper "$TMP/path/marspot-peer"
 
-# a claude helper in a directory with a dot: marspot would not see it stop
+# a directory with a dot in its path is a directory like any other, a lane's tree under .claude/lanes among them
 fresh claude
 mkdir -p "$REPO/.tmp/worktrees/x"
-before=$(wc -l < "$EV")
-out=$(launch debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" 2>&1); rc=$?
-has 'claude, --worktree under .tmp/worktrees: refused with the reason' "$rc $(flat "$out")" \
-  "^2 agent launch: a claude helper cannot run in $REPO/.tmp/worktrees/x: the path has a dot in it.*--family codex"
-eq '…nothing recorded, nothing started' "$(wc -l < "$EV") $(grep -c . "$STANDIN/starts.jsonl" 2>/dev/null || echo 0)" "$before 0"
-started debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" --family codex
-has 'the same worktree with --family codex: started' "$rc $out" '^0 LAUNCHED .* family=codex '
-first=$ID
-out=$(launch debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" 2>&1); rc=$?
-has 'the same launch again without --family: EXISTS for the codex one, not the dot refusal' "$rc $(flat "$out")" \
-  "^0 EXISTS dispatch=$first .*wait: .*agent wait $first"
-# the check reads the real path: a link without a dot to a dotted directory is refused, the other way round is not
-ln -s "$REPO/.tmp/worktrees/x" "$TMP/xlink"
-out=$(launch debug --step s2 --try 1 --task-file "$TASK" --worktree "$TMP/xlink" 2>&1); rc=$?
-has 'claude, --worktree a link to a dotted directory: refused, naming the real path' "$rc $(flat "$out")" \
-  "^2 agent launch: a claude helper cannot run in $REPO/.tmp/worktrees/x: the path has a dot"
-mkdir -p "$TMP/plain"
-ln -s "$TMP/plain" "$TMP/x.link"
-started debug --step s3 --try 1 --task-file "$TASK" --worktree "$TMP/x.link"
-has 'claude, --worktree a dotted link to a directory without a dot: started' "$rc $out" '^0 LAUNCHED .* family=claude '
-fresh codex
-echo '["codex"]' > "$STANDIN/no_account"
-out=$(launch debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x" 2>&1); rc=$?
-has 'codex has no account, claude is tried in the dotted worktree: refused, exit 4' "$rc $(flat "$out")" \
-  '^4 .*gpt-6.3-astra.*a claude helper cannot run in .*the path has a dot in it'
-eq '…only the codex dispatch, ended; no claude start' \
-  "$(py '[(e["dispatch"]["family"]) for e in of("agent.dispatch")], len(of("agent.end"))') $(grep -c '"claude"' "$STANDIN/starts.jsonl")" \
-  "(['codex'], 1) 0"
+started debug --step s1 --try 1 --task-file "$TASK" --worktree "$REPO/.tmp/worktrees/x"
+has 'claude, --worktree under .tmp/worktrees: started' "$rc $out" '^0 LAUNCHED .* family=claude '
 DOTTED="$TMP/a.b/repo"
 mkdir -p "$DOTTED/.claude/rotation"
 git -C "$DOTTED" init -q -b develop
@@ -95,16 +69,8 @@ fresh claude
 REAL_REPO=$REPO
 REPO=$DOTTED
 run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
-out=$(launch designer --task-file "$TASK" 2>&1); rc=$?
-has 'claude, a project under a dotted directory, no --worktree: refused' "$rc $(flat "$out")" \
-  "^2 agent launch: a claude helper cannot run in $TMP/a.b/repo: the path has a dot"
-echo 'Make x appear.' > "$DOTTED/.claude/plan.md"
-started reviewer-plan --plan "$DOTTED/.claude/plan.md" --task-file "$TASK" --family codex
-has 'the plan of a dotted project with --family codex: started' "$rc $out" '^0 LAUNCHED .* family=codex '
-first=$ID
-out=$(launch reviewer-plan --plan "$DOTTED/.claude/plan.md" --task-file "$TASK" 2>&1); rc=$?
-has 'the same plan again without --family: EXISTS for the codex one, not the dot refusal' "$rc $(flat "$out")" \
-  "^0 EXISTS dispatch=$first "
+started designer --task-file "$TASK"
+has 'claude, a project under a dotted directory, no --worktree: started' "$rc $out" '^0 LAUNCHED .* family=claude '
 REPO=$REAL_REPO
 rm -rf "${REPO:?}/.tmp"
 
