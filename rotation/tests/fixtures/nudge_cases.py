@@ -483,6 +483,20 @@ def a_manager_that_is_unclear_for_one_pass_is_not_reported(lab):
     assert not [x for x in lab.log() if x.get("case") == "manager-unclear"]
 
 
+def an_unclear_manager_is_reported_however_far_apart_the_passes_are(lab):
+    owner_lane(lab)
+    lab.helper("proj#9", "h-1", task="manage: take over proj", parent="devops#1", thread_id=OTHER)
+    assert walk(lab, 240, step=20) == [(40, "devops#1")]
+
+
+def a_handover_that_tells_of_a_stopped_worker_is_not_the_end(lab):
+    owner_lane(lab)
+    lab.ev(0, "manager.stop", managerSession=SESSION,
+           manager={"reason": "handover: worker w3 was told to stop, next manager continues at s5"})
+    assert [who for _, who in walk(lab, 240)] == ["devops#1"]
+    assert '"case": "stop-unclear"' in lab.sends()[-1]["text"]
+
+
 def a_lane_at_work_is_not_reported_with_every_event(lab):
     conf = lab.project / ".claude/rotation/rotation.conf"
     plain = conf.read_text()

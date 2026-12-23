@@ -155,10 +155,9 @@ class Pass:
             self.state["reports"].append(item)
 
     def lasts(self, e):
-        """whether nobody could tell the manager for UNCLEAR seconds, in passes that follow one another"""
-        was = e.get("unclear") or {}
-        e["unclear"] = {"since": was["since"] if self.now - was.get("at", 0) <= GAP else self.now, "at": self.now}
-        return self.now - e["unclear"]["since"] >= UNCLEAR
+        """whether nobody could tell the manager for UNCLEAR seconds, however far apart the passes were: one that could
+        tell in between clears it (lane)"""
+        return self.now - e.setdefault("unclearSince", self.now) >= UNCLEAR
 
     def tell_parent(self, row, helper):
         """a helper that waits for something over (next_waits): told once for each time it fell silent, to the session
@@ -191,7 +190,7 @@ class Pass:
         if was := self.state["lanes"].get(key_of(row)):
             was.update(errors=0, reported=[c for c in was["reported"] if c != "not-judged"])
             if found["code"] != "manager-unclear":
-                was.pop("unclear", None)
+                was.pop("unclearSince", None)
         for helper in found["waits"]:
             self.tell_parent(row, helper)
         if found["actor"] == "none":
