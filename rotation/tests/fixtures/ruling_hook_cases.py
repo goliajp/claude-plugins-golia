@@ -57,6 +57,18 @@ refused = (
     "bash step.sh  rule held abandon --reason x > out.txt",
     "hardev --lane main event add step.ruling step.id=s1",
     "FOO=1 " + ruling,
+    "S=.claude/rotation/step.sh; bash $S rule s1 abandon --reason x",
+    'x=step.sh\nbash "$x" rule s1 split --into a,b --reason x',
+    "for s in step.sh; do bash .claude/rotation/$s rule s1 change-plan --plan p; done",
+    "h='hardev step'; $h rule s1 abandon --reason x",
+    "alias s='hardev step'; s rule s1 abandon --reason x",
+    's() { hardev step "$@"; }; s rule s1 abandon --reason x',
+    's() { bash .claude/rotation/step.sh "$@"; }; s rule s1 abandon --reason x',
+    "S=step; hardev $S rule s1 abandon --reason x",
+    'set -- hardev step; "$@" rule s1 abandon --reason x',
+    """python3 -c 'import subprocess; subprocess.run(["bash","step.sh"] + ["rule", "s1", "abandon"])'""",
+    """bash -c 'bash step.sh "$0" s1 abandon --reason x' rule""",
+    "printf 'hardev step %s s1 abandon --reason x' rule | sh",
     f'bash "{bin_dir}/step.sh" rule held abandon --reason x',
     "hardev step --lane=main rule held abandon --reason x",
     "true && " + ruling,
@@ -106,6 +118,8 @@ allowed = (
     "gh issue create --title 'the step rule text' --body \"$(cat body.md)\"",
     "hardev agent wait h-1 > out.txt; echo \"next step: read the rule\" >> notes.md",
     "bash step.sh done s1 abc > out.txt; echo 'a rule' >> notes.md",
+    "bash step.sh note s1 'split the file' > out.txt",
+    "hardev step fail s1 abandon the first idea > out.txt",
     "git grep 'step.ruling'",
     "git log --oneline -- step.ruling",
     "git show HEAD:step.ruling",
@@ -135,7 +149,6 @@ allowed = (
     "hardev step done s1 > out.txt; ls *",
 )
 indirect_limits = (
-    "S=step; hardev $S rule s1 abandon --reason x",
     "echo rule s1 abandon --reason x | xargs hardev step",
 )
 for command, denied in [(c, True) for c in refused] + [(c, False) for c in (*allowed, *indirect_limits, *former_bundle_denials)]:

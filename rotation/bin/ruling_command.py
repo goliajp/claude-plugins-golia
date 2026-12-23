@@ -7,10 +7,13 @@ import shlex
 import sys
 
 # the ruling as it is called, options between the words; `step rule` alone (the program in a variable) needs a ruling's
-# action after it, or the words of any sentence would do
+# action after it, or the words of any sentence would do; so does a program named apart from its verb, and one whose verb is none of its own (a parameter, stripped)
 OPTIONS = r"(?:\s+-[^\s]*(?:\s+[^\s-][^\s]*)?)*?"
 RULING = re.compile(rf"step\.ruling|step\.sh{OPTIONS}\s+rule\b|hardev{OPTIONS}\s+step{OPTIONS}\s+rule\b"
-                    r"|\bstep\s+rule\b[\s\S]*\b(?:split|abandon|change-plan)\b")
+                    r"|\bstep\s+rule\b[\s\S]*\b(?:split|abandon|change-plan)\b"
+                    r"|(?:step\.sh|hardev)[\s\S]*?\brule\s+\S+\s+(?:split|abandon|change-plan)\b"
+                    r"|(?:step\.sh|hardev\s+step)\s+(?!(?:add|start|retry|note|done|fail|replan|drop|list|next)\b)"
+                    r"\S+\s+\S+\s+(?:split|abandon|change-plan)\b")
 ANSI_QUOTED = re.compile(r"\$'((?:\\.|[^'\\])*)'", re.S)
 ANSI_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.)", re.S)
 ANSI_CONTROL = dict(zip("abeEfnrtv", "\a\b\x1b\x1b\f\n\r\t\v"))
