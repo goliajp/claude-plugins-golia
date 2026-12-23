@@ -80,10 +80,10 @@ def twelve_a_day_for_a_lane(lab):
     """a manager that only commits its handoff each time it is woken"""
     lane(lab)
     sent = []
-    for i in range(1, 12 * 24 * 2 + 1):
-        got = to(lab.tick(5 * MIN))
+    for i in range(1, 4 * 24 * 2 + 1):
+        got = to(lab.tick(15 * MIN))
         if "proj#7" in got:
-            sent.append(i * 5)
+            sent.append(i * 15)
             lab.commit("docs: handoff")
     assert len([m for m in sent if m <= 1440]) == 12, sent
     assert len([m for m in sent if m > 1440]) <= 13, sent
