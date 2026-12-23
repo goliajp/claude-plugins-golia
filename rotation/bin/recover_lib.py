@@ -89,7 +89,7 @@ from collect_lib import collect_commands, gate_collect_line, gate_collectable  #
 from helper_lib import uncollected  # noqa: E402
 from manager_auth import caller_session  # noqa: E402
 from marker_lib import last_start, marker_seen, remote_target  # noqa: E402
-from close_clock import close_overdue
+from close_clock import close_overdue  # noqa: E402
 from watch_lib import awaited_helpers, awaited_process, idle_lane, launcher_state, live_processes, manager_change, paused_on, pending_round_marker, print_helpers, print_scene_header, restart_reading, running_jobs, stale_told, transcript_state, worker_names, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
@@ -1110,10 +1110,9 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
                 continue
             running.append(f"dispatch {d.get('subagentType')} {d.get('toolUseId') or d.get('id')} (no check yet)")
     # a registered shell still running while the waiting it serves is not seen to hold: the executor's bounded
-    # local poll (a CI wait), whose end will notify it. Without such a waiting (the last one was for another thing)
-    # the shell alone says so, for less than 3 × ROTATION_WORKER_STALE since it was registered
-    for p in live_processes([e for e in events if (e.get('ts') or 0) >= rnd['ts']]):
-        if w and w.get('satisfied') is not True or now - p['ts'] < WORKER_WAIT_STALE:
+    # local poll (a CI wait), whose end will notify it
+    if w and w.get('satisfied') is not True:
+        for p in live_processes([e for e in events if (e.get('ts') or 0) >= rnd['ts']]):
             running.append(f"process {p['pid']}({p['what']})")
     if running:
         return None
