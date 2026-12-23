@@ -18,6 +18,7 @@ The project may be a git repository or a native alt repository (the nearest `.gi
 | [docs/bundles.md](docs/bundles.md) | plan → bundle → round plan: the commands, the round-plan format and its mechanical check, the control pages `hardev state` computes |
 | [docs/steps.md](docs/steps.md) | step classes, `step.sh` (`--class`, `fail`, `replan`, features), the arbiter's ladder and its budgets |
 | [docs/recovery.md](docs/recovery.md) | `recover.sh`, `watchdog.sh`, the hooks, the reaper, and the cross-session facts the protocol is written around |
+| [docs/watch.md](docs/watch.md) | `hardev next`, whose move it is on a lane, and `hardev watch pass`, the watch outside sessions that reminds an idle pane |
 | [docs/cli.md](docs/cli.md) | the `hardev` command: every noun and verb, the script it runs, `--json`, exit codes, the global options, how the project root is found, install |
 | [docs/configuration.md](docs/configuration.md) | every `rotation.conf` key and `project.sh` variable; the adapter command contract |
 | [docs/adoption.md](docs/adoption.md) | install → init → configure → doctor → observe mode → `stats.sh --suggest` → enforce; measuring with `stats.sh --effect` |

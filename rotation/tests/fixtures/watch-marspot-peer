@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""A stand-in for marspot-peer as `hardev watch pass` calls it. $STANDIN holds
+  helpers.json  the rows of `helper list`          panes.json  the rows of `pane list --json`
+  words         {pane: idle|busy|shell}, printed as `marspot-peer list` prints it
+  mode          old (no `send --json`, no `--quota`) or the state `send --json` answers
+  down          while it exists every call fails
+and takes every message sent into sends.jsonl, every call into calls."""
+import json
+import os
+import sys
+
+S, args = os.environ["STANDIN"], sys.argv[1:]
+
+
+def read(name, empty):
+    try:
+        with open(os.path.join(S, name), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return empty
+
+
+with open(os.path.join(S, "calls"), "a", encoding="utf-8") as f:
+    f.write(" ".join(args[:3]) + "\n")
+mode = read("mode", "old")
+if os.path.exists(os.path.join(S, "down")):
+    print("no marspot", file=sys.stderr)
+    sys.exit(5)
+if mode == "old" and "--quota" in args or mode == "old" and args[0] == "send" and "--json" in args:
+    print("marspot-peer: unknown option", file=sys.stderr)
+    sys.exit(1)
+if args[:2] == ["helper", "list"]:
+    print(json.dumps({"ok": True, "result": {"helpers": read("helpers.json", [])}}))
+elif args[:2] == ["pane", "list"]:
+    print(json.dumps({"ok": True, "result": {"panes": read("panes.json", [])}}))
+elif args == ["list"]:
+    print("Peer sessions:")
+    for name, word in read("words", {}).items():
+        print(f"  {name.split('#')[0]}  ·  codex  ·  {word}  ·  started 1h ago  ·  session a (title)  ({name})")
+elif args[0] == "send":
+    assert args[args.index("--from") + 1] == "hardev-watch" and args[-1] == "-"
+    with open(os.path.join(S, "sends.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"to": args[-2], "text": sys.stdin.read(), "mode": mode}) + "\n")
+    if mode == "exit3":
+        print("marspot-peer: no pane is named", file=sys.stderr)
+        sys.exit(3)
+    if mode == "old":
+        print("sent 1 to x")
+    else:
+        print(json.dumps({"state": mode, "reason_code": "queue_full" if mode == "refused" else None, "reason": None}))
+        sys.exit(3 if mode == "refused" else 0)
+else:
+    sys.exit(2)
