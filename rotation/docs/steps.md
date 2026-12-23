@@ -144,7 +144,15 @@ A second redesign for the same step and round waits for a manager ruling. Only `
 --reason <text>`, `step.sh rule <id> abandon --reason <text>`, or `step.sh rule <id> change-plan --plan <file>
 --reason <text>` resolves that hold. A split child is registered with `step.sh add <child> --from <id> ...` and starts
 under design review. In a bound round, a change-plan ruling needs a plan under a bound bundle with a matching
-final `rplan accept`. The revised design still needs review. A design pass alone does not release a manager hold.
+final `rplan accept`. With `ROTATION_BUNDLE_MODE` on, where nobody runs `rplan accept`, revise the round's own
+`r<n>.plan.md` in place and rule with it: the ruling runs the mechanical check, freezes the file and records the
+`rplan.accept` itself, and the round is judged by that version from then on. The revised design still needs review. A design pass alone does not release a manager hold.
+
+A step that does such a step again under another id keeps the hold. `step.sh add <new> --from <id>` takes the place of
+a step of this round that was dropped (`step.sh drop`) or ruled `abandon`, and starts under design review. Without
+`--from`, an add is refused when it has the text or the plan section of a step that was returned to design and not
+cleared since, or an id that extends that step's (`s27a` for `s27`). A step with another text and another id is taken
+as new work.
 
 A pending manager ruling stays out of the completed count and is carried into the handoff and the next round's
 queue. The kernel compares the caller with the current manager session and records the available session and agent
@@ -154,8 +162,9 @@ managed launcher supplies the subagent identifier.
 For subagents, the Bash hook searches both the original text and an ANSI-C-decoded copy. For each search it
 lowercases the text and retains only ASCII letters, digits, periods, underscores, slashes, hyphens and whitespace.
 It allows narrowly defined read-only commands and ordinary step operations. Read-only commands may use globs,
-discard stderr to `/dev/null`, or follow a literal `cd <dir> &&` prefix. Use an editing tool for documentation that
-mentions rulings inside here-documents. A malformed hook payload exits 1 without a denial, which Claude Code
+discard stderr to `/dev/null`, or follow a literal `cd <dir> &&` prefix. Text in which
+`hardev`, `step` and `rule` only occur apart from each other is no ruling. Use an editing tool for documentation that
+quotes a ruling command inside here-documents. A malformed hook payload exits 1 without a denial, which Claude Code
 treats as nonblocking.
 These checks guard against accidental invocation. An indirect command name or noun, including a glob in either
 position, may escape recognition. A ruling verb supplied through a variable, positional arguments, `xargs` or

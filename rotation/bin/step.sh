@@ -78,14 +78,16 @@ while [ "$#" -gt 0 ]; do
       case "$1" in
         --class) CLASS=$2 ;; --plan) PLAN=$2 ;; --by) BY=$2 ;; --as) AS=$2 ;; --branch) BRANCH=$2 ;;
         --worktree) WORKTREE=$2 ;;
-        --into) INTO=$2 ;; --from) FROM=$2 ;; --reason) REASON=$2 ;; --tier) TIER=$2 ;; --claim) CLAIMS+=("$2") ;;
+        --into) INTO=$2 ;; --from) FROM=$2 ;; --reason) REASON=$2 ;; --tier) TIER=$2 ;;
+        --claim) while IFS= read -r l; do [ -z "$l" ] || CLAIMS+=("$l"); done < <(printf '%s\n' "$2" | tr -s '[:space:]' '\n') ;;
       esac
       shift 2 ;;
     --final) FINAL=1; shift ;;
     # an option before the text begins is a call that means something else, not evidence; `--` ends the options
     --) shift; WORDS+=("$@"); break ;;
     --class=*|--plan=*|--by=*|--as=*|--branch=*|--worktree=*|--tier=*|--claim=*|--into=*|--from=*|--reason=*|--final=*)
-      case "$1" in *[[:space:]]*) WORDS+=("$1"); shift; continue ;; esac
+      # with a blank in it, it is a sentence about the option; a claim is refused all the same: it may list globs
+      case "$1" in --claim=*) ;; *[[:space:]]*) WORDS+=("$1"); shift; continue ;; esac
       echo "step.sh: '$1' is not read as an option, nothing recorded: write ${1%%=*} <value> (as text it goes after --)" >&2; exit 2 ;;
     -h|--help) [ "${#WORDS[@]}" -gt 0 ] || help; WORDS+=("$1"); shift ;;
     --[a-z]*) [ "${#WORDS[@]}" -gt 0 ] || case "$1" in *[!a-z0-9-]*) ;; *) echo "step.sh: unknown option '$1', nothing recorded (text that begins with one goes after --)" >&2; exit 2 ;; esac
