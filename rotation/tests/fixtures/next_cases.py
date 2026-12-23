@@ -48,14 +48,17 @@ HANDOVERS = (
 STOPS = (
     "no-work", "operator", "operator-stop", "operator-stop-claude-handoff", "operator-stop-switch-to-claude",
     "operator: pause development, hand over to codex", "R89 verified; no unblocked main queue item", "R90 verified, hot queue exhausted",
-    "jobs ended; no new work per devops", "机主叫停，已写 handoff", "机主说先停一下", "operator asked us to stop, handover written", "暂停", "stopped as asked, handoff written", "switch to codex",
-    "handover, told to stop", "交棒，按要求停止", "收到停止指令，已交接", "handover; stopping for today as requested", "作业没有停完，机主叫停")
+    "jobs ended; no new work per devops", "机主叫停，已写 handoff", "机主说先停一下", "operator asked us to stop, handover written", "暂停", "switch to codex",
+    "told to stop", "stopping for today as requested", "收到停止指令", "按要求停止", "handover, stopped by the operator", "作业没有停完，机主叫停")
 UNCLEAR = (
     None, "", "handoff-waiting-rfc-approval", "Offline batch verified; awaiting site entry handoff from devops", "dispatch h-1 finished",
     "manager 2688 done: both rounds closed, kernel 2.10.1", "Waiting for operator decision on B1S1-layout; current rotation remains open",
     "Development handed over to Claude at user request", "owner-approval-required-for-close", "round paused, handover to the next manager",
     "交棒，等待机主确认", "handover; waiting for the user to stop the job", "idle-after-quota-recovery",
-    "handover; user stopped responding", "交棒，机主没有叫停", "no work from the executor for 2h, restart needed", "handover, the operator has not told us to stop")
+    "handover; user stopped responding", "交棒，机主没有叫停", "no work from the executor for 2h, restart needed", "handover, the operator has not told us to stop",
+    "handover: worker w3 was told to stop, next manager continues at s5", "交接：上下文快满，已按流程要求停止派工，由下一棒经理继续",
+    "交接：停止通知已发给执行者，下一棒接手", "handover, told to stop", "交棒，按要求停止", "收到停止指令，已交接",
+    "handover; stopping for today as requested", "stopped as asked, handoff written")
 
 
 def every_reason_of_a_stop(lab):
@@ -208,9 +211,6 @@ def quiet_remote_job_with_a_live_launcher(lab):
     expect(lab.next(), "none", waiting="remote")
 
 
-def declared_wait_of_three_hours(lab):
-    here(lab)
-    lab.executor(9000), lab.executor_end(8000)
 def a_launcher_that_hangs_after_its_jobs_marker(lab):
     here(lab)
     lab.executor(8000)
@@ -224,6 +224,9 @@ def a_launcher_that_hangs_after_its_jobs_marker(lab):
     expect(lab.next(), "manager", "recover", pane="proj#7")
 
 
+def declared_wait_of_three_hours(lab):
+    here(lab)
+    lab.executor(9000), lab.executor_end(8000)
     lab.watch("add", "--owner", "proj#1")
     lab.watch("pause", "--until", "+10800", "--for", "reservation")
     lab.now += 10700

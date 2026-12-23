@@ -45,9 +45,12 @@ UNCLEAR_AFTER = 600  # seconds the next manager has to come up before a stop nob
 HANDOVER = re.compile(r"(^|[^a-z])hand(s|ed|ing)?[ -]?(over|off|to)([^a-z]|$)|next[ -]manager|manager[ -]window|"
                       r"交棒|交接|接棒|下一棒", re.I)
 STOPPED = re.compile(r"(operator|owner|user)\W{1,3}((said|says|asked|told|wants) (us |me )?(to )?)?(stop|paus|halt)|"
-                     r"(told|asked|ordered) to (stop|pause|halt)|"
-                     r"stop(ped|ping)?( for [a-z]+( [a-z]+)?)?[ -](as (asked|told|requested)|on request|by (the )?(operator|owner|user))|"
-                     r"^\W*operator\W*$|叫停|喊停|停止(指令|命令|通知)|(按|应)[^，。；,;]{0,4}要求[^，。；,;]{0,3}停|(机主|用户)[^，。；,;]{0,6}停", re.I)
+                     r"stop(ped|ping)?( for [a-z]+( [a-z]+)?)?[ -]by (the )?(operator|owner|user)|"
+                     r"^\W*operator\W*$|(机主|用户)[^，。；,;]{0,6}停", re.I)
+# a stop somebody ordered, with nothing on who ordered it or who was to stop: a handover may tell of a worker
+ORDERED = re.compile(r"(told|asked|ordered) to (stop|pause|halt)|"
+                     r"stop(ped|ping)?( for [a-z]+( [a-z]+)?)?[ -](as (asked|told|requested)|on request)|"
+                     r"叫停|喊停|停止(指令|命令|通知)|(按|应)[^，。；,;]{0,4}要求[^，。；,;]{0,3}停", re.I)
 # what looks like a stop order and is none: a denied one, and a person who no longer answers
 NO_STOP = re.compile(r"(^|[^a-z])(not|never|nobody|no one|without)( [a-z]+){0,2} (told|asked|ordered|stop(ped|ping)?|paused?)( to (stop|pause|halt))?([^a-z]|$)|"
                      r"(operator|owner|user) (has )?stopped (respond|answer|reply|writ)ing|"
@@ -84,13 +87,14 @@ YOURS = {
 
 def meaning(reason):
     """what the reason of a manager's stop says: ended, handover, or unclear when it says neither or both. Only a
-    plain stop by the operator outweighs the words of a handover"""
+    stop that names the operator outweighs the words of a handover"""
     text = reason if isinstance(reason, str) else ""
-    if STOPPED.search(NO_STOP.sub(" ", text)):
+    ordered = NO_STOP.sub(" ", text)
+    if STOPPED.search(ordered):
         return "ended"
     if HANDOVER.search(text):
-        return "unclear" if ENDED.search(text) or OPEN.search(text) else "handover"
-    return "ended" if ENDED.search(text) else "unclear"
+        return "unclear" if ORDERED.search(ordered) or ENDED.search(text) or OPEN.search(text) else "handover"
+    return "ended" if ORDERED.search(ordered) or ENDED.search(text) else "unclear"
 
 
 def last_stop(logged):
