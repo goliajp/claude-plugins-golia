@@ -64,7 +64,7 @@ Then report to the operator — the `ROTATION-CLOSED` line, the gate / sweep / a
 ### Interruptions
 
 - The executor hit a rate limit (the notification carries `resets <time>`): `bash .claude/rotation/event.sh quota.hit quota.resets=<HH:MM | ISO | epoch> quota.agent=<id>`; the watchdog's `QUOTA` says when
-- The manager itself stops (the operator says stop, the session is being replaced): `hardev manager stop <reason>`; the next session cannot continue this executor and will `RESPAWN`
+- The manager itself stops (the operator says stop, the session is being replaced): `hardev manager stop <reason>`; the reason starts with `handover`, `operator-stop` or `no-work` (the queue is done), and the watch reports any other one as unclear; the next session cannot continue this executor and will `RESPAWN`
 - The report's first line is `ROTATION-OPEN reason=…`: print it verbatim; `runner-down` is not restarted automatically; otherwise a new round from `leftover:`
 - A failed notification that is not a rate limit, or a first line that is not `ROTATION-*`: `SendMessage` "report status"; no answer → steps 1, 6, 7 above → new round, `leftover:` filled in
 - Operator interjections: about the current work → `SendMessage` the text to the executor verbatim; about later → append to `.claude/autorun-inbox.md`; "stop" → forward it and wait for `ROTATION-OPEN reason=operator-stop`
