@@ -499,9 +499,11 @@ def a_handover_that_tells_of_a_stopped_worker_is_not_the_end(lab):
 
 def a_stop_that_tells_of_stopped_workers_is_not_the_end(lab):
     owner_lane(lab)
-    lab.ev(0, "manager.stop", managerSession=SESSION, manager={"reason": "context 90% full; workers told to stop"})
-    assert [who for _, who in walk(lab, 240)] == ["devops#1"]
-    assert '"case": "stop-unclear"' in lab.sends()[-1]["text"]
+    for n, reason in enumerate(("context 90% full; workers told to stop", "context full; reviewer told to stop"), 1):
+        lab.ev(0, "manager.start", managerSession=SESSION)
+        lab.ev(0, "manager.stop", managerSession=SESSION, manager={"reason": reason})
+        assert [who for _, who in walk(lab, 240)] == ["devops#1"], reason
+        assert len(lab.sends()) == n and '"case": "stop-unclear"' in lab.sends()[-1]["text"], reason
 
 
 def a_lane_at_work_is_not_reported_with_every_event(lab):

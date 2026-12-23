@@ -163,14 +163,16 @@ managed launcher supplies the subagent identifier.
 For subagents, the Bash hook searches both the original text and an ANSI-C-decoded copy. For each search it
 lowercases the text and retains only ASCII letters, digits, periods, underscores, slashes, hyphens and whitespace.
 It allows narrowly defined read-only commands and ordinary step operations. Read-only commands may use globs,
-discard stderr to `/dev/null`, or follow a literal `cd <dir> &&` prefix. Text in which
-`hardev`, `step` and `rule` only occur apart from each other is no ruling. Use an editing tool for documentation that
-quotes a ruling command inside here-documents. A malformed hook payload exits 1 without a denial, which Claude Code
-treats as nonblocking.
+discard stderr to `/dev/null`, or follow a literal `cd <dir> &&` prefix. Any other command with `rule` somewhere after
+`step.sh` or `hardev … step`, or with `step rule`, is denied, unless the whole command has one of these forms and its
+text spells no ruling: `cat > <file> <<'DOC'`, `git commit -m <text>`, `gh issue create --title <text> --body "$(cat <file>)"`,
+and `hardev agent wait <id> > <file>; echo <text> >> <file>`, also with a `step.sh` verb other than `rule` in front. The
+files are `.md` or `.txt`; the text is one quoted string without `$`, backquote or backslash. Text that happens to use
+these words in another form is denied: write it to a file with an editing tool.
+A malformed hook payload exits 1 without a denial, which Claude Code treats as nonblocking.
 These checks guard against accidental invocation. An indirect command name or noun, including a glob in either
-position, may escape recognition; one with `step.sh` or `hardev` in a variable, an alias or a function is recognised
-when `rule <step> split|abandon|change-plan` follows, and one in a variable, or with a redirection before the verb,
-whenever `rule` comes right after it. A ruling put together from variables, `xargs` or stdin may
+position, may escape recognition; one with `step.sh` or `hardev step` in a variable, an alias or a function is
+recognised by the `rule` after it. A ruling put together from variables, `xargs` or stdin may
 escape as well. Rulings in another script and direct event-log writes require separate
 identity controls.
 

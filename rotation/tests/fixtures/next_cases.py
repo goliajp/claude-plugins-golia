@@ -47,9 +47,9 @@ HANDOVERS = (
     "helper 1519: round closed, no new executor before the handover at 14:09Z", "time limit 19:26 JST; no executor running; handoff written", "交棒给下一棒")
 STOPS = (
     "no-work", "operator", "operator-stop", "operator-stop-claude-handoff", "operator-stop-switch-to-claude",
-    "operator: pause development, hand over to codex", "R89 verified; no unblocked main queue item", "R90 verified, hot queue exhausted",
-    "jobs ended; no new work per devops", "机主叫停，已写 handoff", "机主说先停一下", "operator asked us to stop, handover written", "暂停", "switch to codex",
-    "told to stop", "stopping for today as requested", "收到停止指令", "按要求停止", "handover, stopped by the operator", "作业没有停完，机主叫停")
+    "operator: pause development, hand over to codex", "no-work: hot queue exhausted", "no work",
+    "机主叫停，已写 handoff", "机主说先停一下", "operator asked us to stop, handover written",
+    "handover, stopped by the operator", "作业没有停完，机主叫停")
 UNCLEAR = (
     None, "", "handoff-waiting-rfc-approval", "Offline batch verified; awaiting site entry handoff from devops", "dispatch h-1 finished",
     "manager 2688 done: both rounds closed, kernel 2.10.1", "Waiting for operator decision on B1S1-layout; current rotation remains open",
@@ -60,7 +60,12 @@ UNCLEAR = (
     "交接：停止通知已发给执行者，下一棒接手", "handover, told to stop", "交棒，按要求停止", "收到停止指令，已交接",
     "handover; stopping for today as requested", "stopped as asked, handoff written",
     "context 90% full; workers told to stop", "time limit; both executors were asked to stop, round open",
-    "上下文快满，停止通知已发给执行者", "time limit, helper h-1 told to stop", "已按要求停止派工，上下文快满")
+    "上下文快满，停止通知已发给执行者", "time limit, helper h-1 told to stop", "已按要求停止派工，上下文快满",
+    "R89 verified; no unblocked main queue item", "R90 verified, hot queue exhausted", "jobs ended; no new work per devops",
+    "暂停", "switch to codex", "told to stop", "stopping for today as requested", "收到停止指令", "按要求停止",
+    "context full; reviewer told to stop", "w3 told to stop, context full", "all lanes told to stop, context 90%",
+    "上下文快满，已通知子代理停止，停止指令已发", "已叫停 w3，上下文快满", "w3 paused, context full", "no work left for w3, two jobs run",
+    "no-worker-left")
 
 
 def every_reason_of_a_stop(lab):

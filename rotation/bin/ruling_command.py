@@ -6,14 +6,23 @@ import re
 import shlex
 import sys
 
-# the ruling as it is called, options between the words; `step rule` alone (the program in a variable) needs a ruling's
-# action after it, or the words of any sentence would do; so does a program named apart from its verb, and one whose verb is none of its own (a parameter, stripped)
-OPTIONS = r"(?:\s+-[^\s]*(?:\s+[^\s-][^\s]*)?)*?"
-RULING = re.compile(rf"step\.ruling|step\.sh{OPTIONS}\s+rule\b|hardev{OPTIONS}\s+step{OPTIONS}\s+rule\b"
-                    r"|\bstep\s+rule\b[\s\S]*\b(?:split|abandon|change-plan)\b"
-                    r"|(?:step\.sh|hardev)[\s\S]*?\brule\s+\S+\s+(?:split|abandon|change-plan)\b"
-                    r"|(?:step\.sh|hardev\s+step)\s+(?!(?:add|start|retry|note|done|fail|replan|drop|list|next)\b)"
-                    r"\S+\s+\S+\s+(?:split|abandon|change-plan)\b")
+# any command that names the program and has `rule` somewhere after it, or `step rule` alone: what is no ruling is let
+# through by the whole form of its command (permitted, writes_text), never by what is missing here
+RULING = re.compile(r"step\.ruling|step\.sh[\s\S]*?\brule\b|hardev[\s\S]*?\bstep\b[\s\S]*?\brule\b|\bstep\s+rule\b"
+                    r"|hardev[\s\S]*?\brule\s+\S+\s+(?:split|abandon|change-plan)\b")
+# the commands that only write a text down: one quoted text without an expansion, or a quoted here-document, into a
+# commit message, an issue title, or a .md or .txt file, alone or after one plain command
+QUOTED = r"""(?:'[^'\\]*'|"[^"$`\\]*")"""
+NOTE = r"[\w./-]+\.(?:md|txt)"
+WRITES = [re.compile(form) for form in (
+    rf"cat >>? ?{NOTE} <<'(\w+)'\n(?P<text>(?:(?!\1(?:\n|$))[^\n\\$`]*\n)*)\1\n?",
+    rf"git commit -m (?P<text>{QUOTED})",
+    rf"gh issue create --title (?P<text>{QUOTED}) --body \"\$\(cat {NOTE}\)\"",
+    rf"(?:hardev agent wait [\w-]+|(?:bash )?(?:[\w./-]+/)?step\.sh (?:add|start|retry|note|done|fail|replan|drop) [\w-]+(?: [\w-]+)?)"
+    rf" > {NOTE}; echo (?P<text>{QUOTED}) >> {NOTE}")]
+# a text that has a ruling itself may be run later
+RULING_TEXT = re.compile(r"step\.ruling|hardev[^\n]*\bstep(?:\s+-\S+)*\s+rule\b|step\.sh[^\n]*\s+rule\b"
+                         r"|\brule\b[^\n]*\b(?:split|abandon|change-plan)\b")
 ANSI_QUOTED = re.compile(r"\$'((?:\\.|[^'\\])*)'", re.S)
 ANSI_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.)", re.S)
 ANSI_CONTROL = dict(zip("abeEfnrtv", "\a\b\x1b\x1b\f\n\r\t\v"))
@@ -79,27 +88,21 @@ def written_verbs(command):
                     break
 
 
-def ruling_verb(command):
-    """a verb position that says rule, or that only the shell can read"""
-    return any("$" in verb or "`" in verb or verb.rstrip(")`;") == "rule" for verb in written_verbs(command))
-
-
-# `rule` where a program's first argument stands, after a variable, a quoted one or a redirection: $S rule, "$H" step rule
-APART = re.compile(r"""(?:\$\{?\w+\}?["']?|\$@["']?|[<>]&?\s*\S+)(?:\s+step)?\s+["']?rule\b""")
-
-
-def ruling_apart(command):
-    """the program is named somewhere in the command and `rule` follows what stands for it, whatever comes after"""
-    return bool(re.search(r"step\.sh|hardev", command, re.I) and APART.search(command))
+def nonliteral_verb(command):
+    return any("$" in verb or "`" in verb for verb in written_verbs(command))
 
 
 def mentions_ruling(command):
-    if ruling_apart(command):
-        return True
-    if RULING.search(RULING_CHARS.sub("", command.lower())) or ruling_verb(command):
+    if RULING.search(RULING_CHARS.sub("", command.lower())) or nonliteral_verb(command):
         return True
     decoded = ANSI_QUOTED.sub(lambda match: ANSI_ESCAPE.sub(ansi_escape, match[1]), command)
     return bool(RULING.search(RULING_CHARS.sub("", decoded.lower()))) or glob_ruling(command)
+
+
+def writes_text(command):
+    """the whole command, as written, is one of WRITES and its text has no ruling"""
+    whole = next(filter(None, (form.fullmatch(command) for form in WRITES)), None)
+    return bool(whole) and not RULING_TEXT.search(RULING_CHARS.sub("", whole["text"].lower()))
 
 
 def step_verb(words):
@@ -217,15 +220,18 @@ def permitted(command):
         return False
 
 
+def denied(command):
+    joined = re.sub(r"\\\r?\n", "", command)
+    return mentions_ruling(joined) and not permitted(joined) and not writes_text(command)
+
+
 if __name__ == "__main__":
     call = json.load(sys.stdin)
     tool_input = call.get("tool_input") if isinstance(call, dict) else None
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         sys.exit(1)
-    if call.get("agent_id"):
-        command = re.sub(r"\\\r?\n", "", command)
-        if mentions_ruling(command) and not permitted(command):
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                              "permissionDecision": "deny",
-                              "permissionDecisionReason": "step rulings belong to the manager session"}}))
+    if call.get("agent_id") and denied(command):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                          "permissionDecision": "deny",
+                          "permissionDecisionReason": "step rulings belong to the manager session"}}))

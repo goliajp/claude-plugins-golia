@@ -28,9 +28,9 @@ What the reason of a stop says:
 
 | Reason | Read as |
 |---|---|
-| a stop that names the operator (`operator-stop`, `stopped by the owner`, 机主叫停), whatever else it says; or, without the words of a handover, a stop somebody ordered (`told to stop`, `stopped as asked`, 按要求停止) without a word of a worker, an executor, a helper or an agent, no work left, a pause, a switch to another agent family | the lane is over: nobody is asked |
-| the words of a handover (`handover`, `hands over`, `handed to`, `next manager`, `manager window`, 交棒, 下一棒), and none of the row above or of a wait, an approval, a decision, the operator, the owner or a user | a handover: the owner starts the next manager |
-| anything else, no reason included | unclear: reported |
+| a stop that names the operator (`operator-stop`, `stopped by the owner`, 机主叫停), whatever else it says; or, without the words of a handover, a reason that starts with `no-work` | the lane is over: nobody is asked |
+| the words of a handover (`handover`, `hands over`, `handed to`, `next manager`, `manager window`, 交棒, 下一棒), and none of the row above, of a stop somebody ordered, of an empty queue, of a pause or of a wait, an approval, a decision, the operator, the owner or a user | a handover: the owner starts the next manager |
+| anything else, no reason included; also a stop that does not say who ordered it (`told to stop`, 按要求停止), an empty queue and a pause | unclear: reported once |
 
 Give `manager_log.sh stop` a reason that says one of the first two.
 

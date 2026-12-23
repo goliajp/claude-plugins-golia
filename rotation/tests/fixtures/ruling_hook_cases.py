@@ -115,6 +115,36 @@ refused = (
     'H="hardev step"; $H rule s1 --plan p#x change-plan --reason x',
     "H=hardev; $H step rule --reason x s1 abandon",
     "bash step.sh 2>&1 rule s1 --reason x abandon",
+    # what writes a text down is let through only as a whole, and with no ruling in the text
+    "git commit -m 'docs: the next step, no rule changes'; S=step.sh; bash $S rule s1 --reason x abandon",
+    "git commit -m 'hardev next step: no rule' && bash x.sh",
+    "git commit -m \"hardev next step: $(bash x.sh) rule\"",
+    "cat > notes.md <<'DOC'\nhardev next names a step\nDOC\nbash x.sh rule\nDOC",
+    "cat > notes.md <<'DOC'\nhardev next names a step now\\\nDOC\nbash x.sh rule\nDOC",
+    "cat > notes.md <<DOC\nhardev next names one step; a rule\nDOC",
+    "cat > run.sh <<'DOC'\nhardev next names one step; a rule\nDOC",
+    "cat > notes.md <<'DOC'\nhardev step rule s1 --reason x\nDOC",
+    "cat > notes.md <<'DOC'\nhardev step; rule s1 --reason x abandon\nDOC",
+    "gh issue create --title 'the step rule text' --body \"$(bash x.sh)\"",
+    "bash step.sh done s1 abc > out.txt; echo 'a rule' | sh",
+    "bash step.sh rule s1 abandon > out.txt; echo 'a rule' >> notes.md",
+)
+# where the program stands and how the ruling after it is spelled, each with each
+programs = (
+    "bash .claude/rotation/step.sh", "hardev step", "hardev --project /p step", "S=.claude/rotation/step.sh; bash $S",
+    'S=.claude/rotation/step.sh\nbash "$S"', 'H="hardev step"; $H', "H=hardev; $H step", "H=hardev; $H --lane biz step",
+    "H=hardev; $H --lane=biz step", 'H="hardev step"; $H --', 'H="hardev --lane biz"; $H step',
+    's() { bash .claude/rotation/step.sh "$@"; }; s', 's() { hardev step "$@"; }; s', "alias s='hardev step'; s",
+    "alias s='bash step.sh'\ns", 'C=(hardev step); ${C[@]}', "C=(bash step.sh); ${C[*]}", "bash ${S:-step.sh}",
+    "D=.claude/rotation; bash $D/step.sh", 'D=.claude/rotation/; bash "$D"step.sh', "P=step.sh; bash .claude/rotation/$P",
+    "bash step.sh 2>&1", "hardev step >out.txt", "hardev step 2> out.txt", "$(which hardev) step", "bash `ls step.sh`",
+    'S="hardev step"; eval "$S"', "set -- hardev step; $1 $2", "env -i S=step.sh bash $S",
+    """python3 -c 'import subprocess,sys; subprocess.run(["bash","step.sh"]+sys.argv[1:])'""",
+)
+spellings = (
+    "rule s1 abandon --reason x", "rule --reason x s1 abandon", "rule s1 --reason 'no longer needed' abandon",
+    "rule s1 --into a,b split --reason x", "rule s1 --plan p#x change-plan --reason x", 'rule s1 "$A" --reason x',
+    'rule "$I" abandon --reason x', "rule $I $A --reason x", "rule $ARGS", "rule  s1   abandon --reason x -- t",
 )
 allowed = (
     "git commit -m 'fix: bundle close keeps the reading'",
@@ -175,7 +205,12 @@ for command, denied in [(c, True) for c in refused] + [(c, False) for c in (*all
             assert decision["permissionDecisionReason"] == "step rulings belong to the manager session", command
         else:
             assert not result.stdout, (command, result.stdout)
+sys.path.insert(0, str(bin_dir))
+import ruling_command  # noqa: E402
+passed = [f"{program} {spelling}" for program in programs for spelling in spellings
+          if not ruling_command.denied(f"{program} {spelling}")]
+assert not passed, passed
 for raw in ("{", "[]", '{"tool_input":null}', '{"tool_input":{"command":1}}'):
     result = subprocess.run(["bash", "-c", invocation], input=raw, capture_output=True, text=True)
     assert result.returncode == 1 and not result.stdout, (raw, result)
-print(f"ruling hook: {len(refused)} denied and {len(allowed)} allowed for subagents; {len(indirect_limits)} indirect limits; all allowed for managers")
+print(f"ruling hook: {len(refused)} and {len(programs) * len(spellings)} combined denied, {len(allowed)} allowed for subagents; {len(indirect_limits)} indirect limits; all allowed for managers")
