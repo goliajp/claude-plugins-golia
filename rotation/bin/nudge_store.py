@@ -99,7 +99,7 @@ def pause_of(row, now):
 
 
 def hardev_path():
-    """this kernel's hardev as it was called: through the `current` link it stays right after the next release"""
+    """this kernel's own hardev: the release that runs, so it must stay installed as long as its reminders are read"""
     return os.environ.get("ROTATION_WATCH_HARDEV") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "hardev")
 
 

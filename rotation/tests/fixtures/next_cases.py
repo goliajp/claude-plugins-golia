@@ -40,7 +40,7 @@ def stopped_by_the_manager(lab):
 
 
 HANDOVERS = (
-    "handover", "handover-1584", "helper-budget-handoff-r161-open", "claude-handoff", "dispatch h-1 done, handed to the next manager",
+    "handover", "handover-1584", "handover to coin#4563", "helper-budget-handoff-r161-open", "claude-handoff", "dispatch h-1 done, handed to the next manager",
     "manager window ends 15:45 JST; R161 closed and verified, kernel switched to 2.10.3 by devops; next round r-1 left for the next manager",
     "manager 2673 hands over: round OPEN no-git-deliverable", "handover of manager 1751 by order of devops, rounds open",
     "budget handover: account near its stop line; both executors reported ROTATION-OPEN, no remote jobs",
@@ -48,12 +48,12 @@ HANDOVERS = (
 STOPS = (
     "no-work", "operator", "operator-stop", "operator-stop-claude-handoff", "operator-stop-switch-to-claude",
     "operator: pause development, hand over to codex", "R89 verified; no unblocked main queue item", "R90 verified, hot queue exhausted",
-    "jobs ended; no new work per devops", "机主叫停，已写 handoff", "机主说先停一下", "暂停", "stopped as asked, handoff written", "switch to codex")
+    "jobs ended; no new work per devops", "机主叫停，已写 handoff", "机主说先停一下", "operator asked us to stop, handover written", "暂停", "stopped as asked, handoff written", "switch to codex")
 UNCLEAR = (
     None, "", "handoff-waiting-rfc-approval", "Offline batch verified; awaiting site entry handoff from devops", "dispatch h-1 finished",
     "manager 2688 done: both rounds closed, kernel 2.10.1", "Waiting for operator decision on B1S1-layout; current rotation remains open",
     "Development handed over to Claude at user request", "owner-approval-required-for-close", "round paused, handover to the next manager",
-    "交棒，等待机主确认", "idle-after-quota-recovery")
+    "交棒，等待机主确认", "handover; waiting for the user to stop the job", "idle-after-quota-recovery")
 
 
 def every_reason_of_a_stop(lab):

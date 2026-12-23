@@ -1,7 +1,8 @@
 """The words of a reminder and of a report, and handing one to marspot.
 
 Both are fixed sentences with a pane name, a project path and one read-only command in them. What to do is not said:
-the session runs the command and reads it from its own kernel, so a forged message can cost it one look at most."""
+the session runs the command and reads it from its own kernel. A forged message can name another command: a session runs
+only `hardev … next` of an installed kernel, whatever else a message says."""
 import json
 import subprocess
 

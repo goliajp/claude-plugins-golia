@@ -43,9 +43,9 @@ WAITING_KINDS = ("operator.ask", "manager.waiting")
 UNCLEAR_AFTER = 600  # seconds the next manager has to come up before a stop nobody can read is told
 HANDOVER = re.compile(r"(^|[^a-z])hand(s|ed|ing)?[ -]?(over|off|to)([^a-z]|$)|next[ -]manager|manager[ -]window|"
                       r"交棒|交接|接棒|下一棒", re.I)
-STOPPED = re.compile(r"(operator|owner|user)\W{1,3}((said|says|asked|told|wants|us|to) ){0,3}(stop|paus|halt)|"
+STOPPED = re.compile(r"(operator|owner|user)\W{1,3}((said|says|asked|told|wants) (us |me )?(to )?)?(stop|paus|halt)|"
                      r"stop(ped)?[ -](as (asked|told|requested)|on request|by (the )?(operator|owner|user))|"
-                     r"^\W*operator\W*$|叫停|喊停|(机主|用户)[^，。；,;]{0,6}(停|暂停)", re.I)
+                     r"^\W*operator\W*$|叫停|喊停|(机主|用户)[^，。；,;]{0,6}停", re.I)
 ENDED = re.compile(r"no[ -]((more|further|new) )?(work|tasks?)([^a-z]|$)|no unblocked|queue (is )?(empty|exhausted)|"
                    r"nothing (left )?to do|(^|[^a-z])paused?([^a-z]|$)|switch(ed|ing)?[ -]to[ -](claude|codex|gemini|kimi)|"
                    r"暂停|没活|没有(工作|任务)", re.I)
