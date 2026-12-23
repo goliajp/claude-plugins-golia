@@ -675,10 +675,10 @@ def waiting_state(events, probe=True):
             state['refTs'] = max([state['refTs'] or 0] + [e.get('ts') or 0 for e in latest.values()])
     elif remote:
         state['pending'] = all(ended_job(e) for e in after)
-        seen = (marker_seen(REPO, GREP_CMD, remote.get('log'), remote.get('marker'), remote.get('host'), last_start(REPO, events, remote))
-                if probe and state['pending'] else None)
-        state['satisfied'] = seen
-    else:
+    if remote and state.get('satisfied', True):  # given with workers, both are waited for
+        state['satisfied'] = (marker_seen(REPO, GREP_CMD, remote.get('log'), remote.get('marker'), remote.get('host'), last_start(REPO, events, remote))
+                              if probe and state['pending'] else None)
+    if not (workers or remote):
         state['pending'] = all(ended_job(e) for e in after) if (window or manager or process) else not after
         state['satisfied'] = True if manager else None
     if window:

@@ -192,6 +192,18 @@ out=$(watch_in 2400 1800)
 expect_eq "running: a declared wait whose log lacks the marker is no STALE after 40 min" "${out##*$'\n'}" "rc=0"
 expect_has "running: …it is after 4 h" "$(watch_in 16300 1800)" "STALE no event"
 
+# waited for together with a worker, both have to be over
+fresh
+sweep >/dev/null
+ev 200 agent.start '"agent":{"name":"w-a","role":"worker","model":"m","id":"ag-wa"}'
+event executor.waiting workers=list:w-a "remote.log=$LOG" "remote.marker=$MARK" >/dev/null
+event agent.end 'agent=raw:{"name":"w-a","role":"worker","model":"m","id":"ag-wa","status":"ok"}' >/dev/null
+event agent.stop 'agent=raw:{"name":"rotation-1","role":"rotation","id":"ag-ex"}' >/dev/null
+out=$(watch_in 1000)
+expect_eq "running: the worker ended, the job it is waited for with has not: no WAKE" "${out##*$'\n'}" "rc=0"
+echo "DONE segment=sweep rc=0" >> "$REPO/$LOG"
+expect_has "running: …the marker written: WAKE" "$(watch_in 1000)" "WAKE workers=w-a remote=$LOG is done"
+
 # ── machine ─────────────────────────────────────────────────────────────
 fresh
 event remote.start remote.kind=close.lint remote.sha=$SHA remote.log=/r/lint.log >/dev/null

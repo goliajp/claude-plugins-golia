@@ -8,7 +8,8 @@
 # usage: watchdog.sh [--all] [--interval 60] [--stale 1800] [--wake 300] [--stopped <wake>] [--dirty 600] [--once]
 #
 #   WAKE           (exit 10)  what the last executor.waiting waits for has happened (its remote
-#                             marker is in the log, or every listed worker has an agent.end),
+#                             marker is in the log, or every listed worker has an agent.end; both when
+#                             a waiting names both),
 #                             the executor has recorded nothing since, and --wake seconds passed
 #                             — or the round's last remote.end was followed by no executor event and
 #                             no commit for --wake seconds (a manager.resume restarts that clock), unless
