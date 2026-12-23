@@ -18,7 +18,8 @@
 #                     remote.rc 75 or 124 (a wait that ran out, `timeout`'s code) with remote.status=ok is not
 #                     recorded as ok: the status is written as timeout and a line on stderr says so.
 #                     no-result: no check of the job failed, and at least one had no runner or lost it. Only the
-#                     job's own script knows that, so it is never derived from remote.rc
+#                     job's own script knows that; derived from remote.rc in one case: a close.<segment> with
+#                     remote.rc 75 and status fail got no machine. Any other status is recorded with a warning
 #   remote.lost       remote.kind= remote.log= remote.reason=ssh-255|no-marker  [remote.sha= remote.marker= remote.host=
 #                     remote.pid=int: remote.platform= remote.rc=int:]  — adapter_run.sh gate: the job's end was not
 #                     obtained; it is not an end, and `adapter_run.sh gate --collect <sha>` records the end

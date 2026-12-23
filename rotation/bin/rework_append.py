@@ -31,11 +31,36 @@ def split_children(events, rid):
     return children
 
 
-def bound_plan_problem(events, ledger, plan):
-    bundles = {(e.get("rplan") or {}).get("bundle") for e in ledger.events if e.get("kind") == "rplan.start"}
-    bundles.discard(None)
-    if not bundles:
-        return None
+def accept_revised(record, start, path, editable):
+    """(problem, rplan.accept record): under bundle protocol 2 nobody accepts a round plan by hand, so the ruling
+    checks and freezes the revised plan file of the round and accepts it in the same write"""
+    import plan_check
+    from bundle_page import freeze_bytes
+
+    if path != editable:
+        return f"change-plan takes the round's own plan file, {editable.name}, revised in place", None
+    try:
+        data = path.read_bytes()
+        plan_check.VCS_BIN = os.environ.get("AUTORUN_EVENT_VCS") or "git"
+        findings = plan_check.check(data.decode("utf-8"), os.environ["AUTORUN_EVENT_PROJECT"], record.get("head"), bundle_v2=True)
+        if findings:
+            return "the revised plan fails the mechanical check: " + "; ".join(findings), None
+        digest, frozen = freeze_bytes(path, data)
+    except (OSError, ValueError) as error:
+        return f"the revised plan cannot be frozen: {error}", None
+    bound = start["rplan"]
+    body = {"bundle": bound["bundle"], "n": bound["n"], "sha256": digest, "version": digest[:8],
+            "file": str(Path(bound["file"]).with_name(frozen.name)), "stage": "final", "head": record.get("head"),
+            "bundleVersion": bound.get("bundleVersion"), "revises": bound["sha256"]}
+    return None, ancillary(record, "rplan.accept", "rplan", body)
+
+
+def bound_plan(record, events, ledger, plan):
+    """(problem, the rplan.accept this ruling makes, if any) for the plan a change-plan ruling names"""
+    starts = {e["rplan"]["bundle"]: e for e in ledger.events
+              if e.get("kind") == "rplan.start" and fields(e.get("rplan")).get("bundle")}
+    if not starts:
+        return None, None
     project = Path(os.environ["AUTORUN_EVENT_PROJECT"])
     path = (project / plan.partition("#")[0]).resolve()
     root = (project / ".claude" / "bundles").resolve()
@@ -43,24 +68,64 @@ def bound_plan_problem(events, ledger, plan):
     try:
         lane, bundle, *_ = path.relative_to(root).parts
     except ValueError:
-        return outside
-    if bundle not in bundles:
-        return outside
+        return outside, None
+    if bundle not in starts:
+        return outside, None
     not_accepted = "change-plan requires an accepted round plan (rplan accept)"
     try:
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
-        return not_accepted
+        return not_accepted, None
+    revised = starts[bundle].get("bundleProtocol") == 2
     for e in reversed(events):
         accepted = fields(e.get("rplan"))
-        if (e.get("kind") != "rplan.accept" or accepted.get("stage") != "final" or accepted.get("bundle") != bundle
-                or not accepted.get("file") or accepted.get("sha256") != digest):
+        if e.get("kind") != "rplan.accept" or accepted.get("stage") != "final" or accepted.get("bundle") != bundle:
+            continue
+        if not accepted.get("file") or accepted.get("sha256") != digest:
+            if revised:
+                break  # the round is judged by its last acceptance
             continue
         frozen = (project / accepted["file"]).resolve()
         editable = root / lane / bundle / f'r{accepted.get("n")}.plan.md'
         if frozen == editable.with_name(f"{editable.stem}.{digest[:8]}.md") and path in (frozen, editable):
-            return None
-    return not_accepted
+            return None, None
+    if revised:
+        return accept_revised(record, starts[bundle], path, root / lane / bundle / f'r{starts[bundle]["rplan"]["n"]}.plan.md')
+    return not_accepted, None
+
+
+def source_problem(ledger, source):
+    """why a new step cannot take the place of step `source` of this round, or None"""
+    row = steps(ledger.events, ledger.rid).get((ledger.rid, source))
+    if row is None:
+        return f"no manager split authorizes this step, and the round has no step {source}"
+    ruling = next((e["step"].get("action") for e in reversed(ledger.events) if e.get("kind") == "step.ruling"
+                   and fields(e.get("step")).get("id") == source), None)
+    if ruling == "split":
+        return "no manager split authorizes this step"
+    if row["state"] == "dropped":
+        return None
+    way = ("the manager rules it (step rule … abandon)" if calculate(ledger, source).status == "manager-hold"
+           else "drop it (step drop)")
+    return f"step {source} is still {row['state']}: {way} before a step takes its place"
+
+
+def replaced_step(ledger, step):
+    """the step of this round a new one does again: returned to design, not cleared since, with an id the new one extends
+    (s27 → s27b or s27-redo; not s2 → s27, and s2 → s2-docs only once s2 has ended), or the same plan section, or the
+    same text when one of them names no plan: steps that each have a plan may all be called `see plan`, and those of one file may share its version"""
+    text = " ".join((step.get("text") or "").split())
+    split = {e["step"]["id"] for e in ledger.events if e.get("kind") == "step.ruling" and e["step"].get("action") == "split"}
+    for (_, ident), row in steps(ledger.events, ledger.rid).items():
+        if step.get("plan") and row.get("plan"):
+            alike = "#" in step["plan"] and (step["plan"], step.get("planVersion")) == (row["plan"], row.get("planVersion"))
+        else:
+            alike = text and text == " ".join((row.get("text") or "").split())
+        suffix = r"\D.*" if row["state"] == "dropped" else r"[a-z]|[-._](v|r|try)?\d+|(v|r|try)\d+|[-._]?(redo|again|retry|bis)"
+        same = alike or re.fullmatch(re.escape(ident) + f"(?:{suffix})", step["id"])
+        if same and ident not in split and calculate(ledger, ident).status != "clear":
+            return ident
+    return None
 
 
 def ruled_records(record, events, ledger, state):
@@ -79,10 +144,12 @@ def ruled_records(record, events, ledger, state):
     ident = body["id"]
     current = steps(ledger.events, ledger.rid)
     plan = current.get((ledger.rid, ident), {})
+    accepted = None
     if action == "change-plan":
         if not isinstance(body.get("plan"), str) or not body["plan"] or not body.get("to") or body["to"] == plan.get("planVersion"):
             return reject(record, state, "change-plan requires a different plan version")
-        if problem := bound_plan_problem(events, ledger, body["plan"]):
+        problem, accepted = bound_plan(record, events, ledger, body["plan"])
+        if problem:
             return reject(record, state, problem)
         change = {"id": ident, "from": plan.get("planVersion"), "to": body["to"], "plan": body["plan"]}
         extension = ancillary(record, "step.replan", "step", change)
@@ -99,7 +166,7 @@ def ruled_records(record, events, ledger, state):
     else:
         return reject(record, state, "the ruling must be split, abandon or change-plan")
     body.update(ordinal=state.count, reviews=state.failures)
-    return [record, extension], 0
+    return [row for row in (record, accepted, extension) if row], 0
 
 
 def checked_step(record, path, rid):
@@ -123,8 +190,12 @@ def checked_step(record, path, rid):
         parent = split_children(events, rid).get(step["id"])
         if parent and not step.get("from"):
             return reject(record, state, f"this split child requires --from {parent}")
-        if step.get("from") != parent:
-            return reject(record, state, "no manager split authorizes this step")
+        source = step.get("from")
+        if source and source != parent and (problem := parent and "no manager split authorizes this step" or source_problem(ledger, source)):
+            return reject(record, state, problem)
+        if not source and (held := replaced_step(ledger, step)):
+            return reject(record, state, f"it does step {held} again, which was returned to design and has no passing design review since: "
+                                         f"end {held} (step drop, or the manager's step rule {held} abandon) and add this one with --from {held}")
         if parent and (rid, step["id"]) in steps(ledger.events, rid):
             return reject(record, state, "this split child has already been added")
     if kind == "step.done":

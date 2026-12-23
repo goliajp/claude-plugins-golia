@@ -8,7 +8,8 @@
 # usage: watchdog.sh [--all] [--interval 60] [--stale 1800] [--wake 300] [--stopped <wake>] [--dirty 600] [--once]
 #
 #   WAKE           (exit 10)  what the last executor.waiting waits for has happened (its remote
-#                             marker is in the log, or every listed worker has an agent.end),
+#                             marker is in the log, or every listed worker has an agent.end; both when
+#                             a waiting names both),
 #                             the executor has recorded nothing since, and --wake seconds passed
 #                             — or the round's last remote.end was followed by no executor event and
 #                             no commit for --wake seconds (a manager.resume restarts that clock), unless
@@ -44,7 +45,9 @@
 #                             this watchdog's start). While a worker / reviewer / research agent of this
 #                             round has an agent.start and no agent.end (the executor waits on it in a
 #                             foreground call), not before ROTATION_OPEN_WORKER_STALE (default 7200 s) after
-#                             the oldest one's start; the line then reads `STALE <role> <name> open for …`
+#                             the oldest one's start; the line then reads `STALE <role> <name> open for …`.
+#                             A remote job whose registered launcher lives counts for up to 12 hours, and a declared
+#                             wait for a remote log, while its marker is not seen, for 3 × ROTATION_WORKER_STALE.
 #                             A lane with no executor is reported once by --all without --once: the report is
 #                             recorded (stale.reported), and the next --all watches the other lanes on without
 #                             repeating it until an event follows in that lane, or for ROTATION_IDLE_LANE_MAX seconds
@@ -68,7 +71,7 @@
 #                             MULTI-EXECUTOR; read only when rotation.conf sets ROTATION_DISPATCH_MODE=enforce (in
 #                             observe the deviation is an event and nothing more). The manager reports the line to the
 #                             operator as is and re-arms
-#   CLOSE-OVERDUE  (exit 18)  the round's latest close.plan is ROTATION_CLOSE_LIMIT_SEC (rotation.conf, default 3600;
+#   CLOSE-OVERDUE  (exit 18)  the round's latest close.plan is ROTATION_CLOSE_LIMIT_SEC (rotation.conf, default 10800;
 #                             0 = never) old and the round has not ended, and no gate on a commit past the plan's head
 #                             (a batch landed after a refused trigger) followed it; printing the line records close.overdue, so
 #                             the next one comes another limit later. Checked after WINDOW-OVERDUE, before WAKE. The

@@ -156,7 +156,7 @@ if [ "$SHIM_MODE" = none ]; then
 elif [ -e "$DEST/lib.sh" ] && [ "$FORCE" -eq 0 ] && ! grep -q 'kernel.path' "$DEST/lib.sh" 2>/dev/null; then
   echo "init: $DEST/lib.sh exists and is not a shim; left alone (--force replaces it)"
 else
-  printf '_rotation_shim_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n: "${ROTATION_PROJECT_DIR:=$(cd "$_rotation_shim_dir/%s" && pwd)}"\nexport ROTATION_PROJECT_DIR\n'"$LANE_EXPORT"'. "$(cat "%s")/bin/lib.sh"\n' "$ROOT_UP" "${KPATH//\$d/\$_rotation_shim_dir}" > "$DEST/lib.sh"
+  printf '_rotation_self="${BASH_SOURCE[0]:-}"\n[ -n "$_rotation_self" ] || eval '"'"'_rotation_self=${(%%):-%%x}'"'"'  # zsh has no BASH_SOURCE\n_rotation_shim_dir="$(cd "$(dirname "$_rotation_self")" && pwd)"\n: "${ROTATION_PROJECT_DIR:=$(cd "$_rotation_shim_dir/%s" && pwd)}"\nexport ROTATION_PROJECT_DIR\n'"$LANE_EXPORT"'. "$(cat "%s")/bin/lib.sh"\n' "$ROOT_UP" "${KPATH//\$d/\$_rotation_shim_dir}" > "$DEST/lib.sh"
   written=$((written + 1))
 fi
 if [ "$SHIM_MODE" = legacy ]; then echo "init: $written shims in $DEST"; else echo "init: $written shims ($SHIM_MODE) in $DEST"; fi

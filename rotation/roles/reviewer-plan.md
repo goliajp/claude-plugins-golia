@@ -13,7 +13,7 @@ You review a plan in a rotation round before work starts on it, or a whole round
 2. **The steps reach the goal.** Followed exactly, they produce what the task asks, with nothing left to an unstated "then wire it up". Name the gap.
 3. **Scope.** Nothing in the plan lies outside the stated goal; nothing the goal needs is deferred or dropped without the plan saying so and who decided it.
 4. **Order.** A step does not depend on a later one. The tree builds and its checks pass after every step that is committed, not only at the end. Steps planned in parallel do not touch the same files.
-5. **Classification.** Each step is marked mechanical, ordinary or hard; check the mark.
+5. **Classification.** Each step is marked mechanical, ordinary or hard (in a plan file `class: mech`, `general` or `hard`); check the mark.
    - mechanical: one pattern applied to a known list, no decision per item (a rename, formatting, the same edit per entry, a test in an existing shape). A step marked mechanical that needs a judgement per item, changes behaviour, or has an open list is misclassified.
    - hard: a new design decision, a change across several components, concurrency, a data format or a public interface, or a cause not yet known. A step marked ordinary that contains one of these is misclassified.
    - ordinary: the rest. A step marked hard that is one pattern over a list is misclassified too.

@@ -89,7 +89,8 @@ from collect_lib import collect_commands, gate_collect_line, gate_collectable  #
 from helper_lib import uncollected  # noqa: E402
 from manager_auth import caller_session  # noqa: E402
 from marker_lib import last_start, marker_seen, remote_target  # noqa: E402
-from watch_lib import awaited_process, idle_lane, launcher_state, live_processes, manager_change, paused_on, pending_round_marker, print_helpers, print_scene_header, restart_reading, stale_told, transcript_state, worker_remote  # noqa: E402,F401
+from close_clock import close_overdue  # noqa: E402
+from watch_lib import awaited_helpers, awaited_process, idle_lane, launcher_state, live_processes, manager_change, paused_on, pending_round_marker, print_helpers, print_scene_header, restart_reading, running_jobs, stale_told, transcript_state, worker_names, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -100,7 +101,7 @@ ROTATIONS = os.environ['ROTATION_ROTATIONS_LOG']
 PROBE_CMD = os.environ.get('ROTATION_REMOTE_PROBE_CMD', '')
 GREP_CMD = os.environ.get('ROTATION_REMOTE_GREP_CMD', '')
 WORKER_STALE = int(os.environ.get('ROTATION_WORKER_STALE') or 1200)
-CLOSE_LIMIT = int(os.environ.get('ROTATION_CLOSE_LIMIT_SEC') or 3600)
+CLOSE_LIMIT = int(os.environ.get('ROTATION_CLOSE_LIMIT_SEC') or 10800)
 
 
 def clock():
@@ -638,7 +639,7 @@ def waiting_state(events, probe=True):
     w = acts[i]
     spec = w.get('waiting') or {}
     remote = w.get('remote') or spec.get('remote')
-    workers = w.get('workers') or spec.get('workers')
+    workers = worker_names(w.get('workers') or spec.get('workers'), events)
     # waiting.manager=true: the executor ended its reply to wait for the manager's answer; nothing else will answer it
     manager = bool(spec.get('manager') or w.get('manager') is True)
     # the SubagentStop hook's agent.stop is the executor ending the reply in which it declared the waiting,
@@ -662,19 +663,22 @@ def waiting_state(events, probe=True):
     if workers:
         ended = lambda e: e.get('kind') == 'agent.end' and (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('name') in workers
         state['pending'] = all(ended(e) or ended_job(e) for e in after)
+        # over every event: a designer is waited for like a worker, and its events are the manager's
         latest = {}
-        for e in acts:
+        for e in events:
             if e.get('kind') in ('agent.start', 'agent.end') and (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('name') in workers:
-                latest[e['agent']['name']] = e['kind']
-        state['satisfied'] = all(latest.get(n) == 'agent.end' for n in workers)
+                latest[e['agent']['name']] = e
+        state['satisfied'] = all(n in latest and latest[n]['kind'] == 'agent.end' for n in workers)
         if after:
             state['refTs'] = after[-1].get('ts')
+        if state['satisfied']:
+            state['refTs'] = max([state['refTs'] or 0] + [e.get('ts') or 0 for e in latest.values()])
     elif remote:
         state['pending'] = all(ended_job(e) for e in after)
-        seen = (marker_seen(REPO, GREP_CMD, remote.get('log'), remote.get('marker'), remote.get('host'), last_start(REPO, events, remote))
-                if probe and state['pending'] else None)
-        state['satisfied'] = seen
-    else:
+    if remote and state.get('satisfied', True):  # given with workers, both are waited for
+        state['satisfied'] = (marker_seen(REPO, GREP_CMD, remote.get('log'), remote.get('marker'), remote.get('host'), last_start(REPO, events, remote))
+                              if probe and state['pending'] else None)
+    if not (workers or remote):
         state['pending'] = all(ended_job(e) for e in after) if (window or manager or process) else not after
         state['satisfied'] = True if manager else None
     if window:
@@ -1047,7 +1051,7 @@ def held_remote(w, events, rnd, now):
     return f"remote marker {remote.get('marker')} in {remote['log']} (cannot be checked here)"
 
 
-def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=()):
+def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=(), helpers=()):
     """the executor's reply ended (or cannot be seen and it recorded nothing) and nothing of this round that could
     still answer it is running: no registered agent writing its transcript within `stopped` seconds or sitting in an
     unanswered tool call, none the hook ended that writes again, no remote job of the round whose local launcher is
@@ -1068,7 +1072,7 @@ def stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records=
         # a foreground call: polling a job, or a session that died inside the call; the latter only shows by length
         if now - turn['ts'] < WORKER_WAIT_STALE:
             return None
-    running = []
+    running = [h['name'] for h in helpers]
     for a in workers:
         t = a['transcript']
         if t.get('restarted'):
@@ -1130,44 +1134,6 @@ def unreported_deviations(records, round_ts):
             and ((e.get('check') or {}).get('dispatch') if isinstance(e.get('check'), dict) else None) not in reported]
 
 
-def gate_past(plan, events):
-    """a gate started or ended after this close.plan on a commit past the head it was planned at: the round landed
-    another batch (its trigger refused the close), so that close is no longer pending"""
-    head = plan.get('head')
-    after = events[events.index(plan) + 1:]
-    for e in after:
-        if e.get('kind') == 'gate.end':
-            sha = (e.get('gate') or {}).get('sha') if isinstance(e.get('gate'), dict) else None
-        elif e.get('kind') == 'remote.start' and isinstance(e.get('remote'), dict) and e['remote'].get('kind') == 'gate':
-            sha = e['remote'].get('sha')
-        else:
-            continue
-        if sha and head and not (sha.startswith(head) or head.startswith(sha)) \
-                and git('merge-base', '--is-ancestor', head, sha) is not None:
-            return True
-    return False
-
-
-def close_overdue(events, records, rnd, now):
-    """the round's close has run past ROTATION_CLOSE_LIMIT_SEC since its latest close.plan, and as long again since
-    each close.overdue watchdog.sh recorded for it after that plan; None when not (or the limit is 0), and while a
-    gate past the planned head followed that plan (gate_past) until the next close.plan"""
-    rid = rnd.get('rotationId')
-    if CLOSE_LIMIT <= 0 or not rid:
-        return None
-    rid_of = lambda e, key: (e.get(key) or {}).get('rid') if isinstance(e.get(key), dict) else None  # noqa: E731
-    plans = [e for e in events if e.get('kind') == 'close.plan' and (rid_of(e, 'plan') or e.get('rotationId')) == rid]
-    if not plans or gate_past(plans[-1], events):
-        return None
-    plan_ts = plans[-1].get('ts') or 0
-    reports = [e for e in records if e.get('kind') == 'close.overdue' and rid_of(e, 'close') == rid and (e.get('ts') or 0) >= plan_ts]
-    if now - max([plan_ts] + [e.get('ts') or 0 for e in reports]) < CLOSE_LIMIT:
-        return None
-    results = [e.get('result') for e in events if e.get('kind') == 'close.result' and rid_of(e, 'result') == rid]
-    return {'rid': rid, 'planAt': plans[-1].get('at'), 'openSec': now - plan_ts,
-            'report': len(reports) + 1, 'result': results[-1] if results else None}
-
-
 def watch(stale, wake, dirty_age, floor, stopped=None):
     stopped = wake if stopped is None else stopped
     now = clock()
@@ -1214,7 +1180,7 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
 
     # the close is the round's last stretch and has a limit: past it the manager hears it once per limit, and the
     # operator gets the line (a close waiting on a red cell can otherwise run for days on WAKEs alone)
-    c = close_overdue(events, records, rnd, now)
+    c = close_overdue(events, records, rnd, now, CLOSE_LIMIT, git)
     if c:
         r = c['result'] or {}
         last = f"red={r.get('red')} amber={r.get('amber')}" if c['result'] else 'none'
@@ -1231,6 +1197,9 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
     live = [a for a in workers if a['transcript']['age'] is not None and a['transcript']['age'] < wake and not a['transcript'].get('restarted')]
 
     w = waiting_state(events)
+    round_events = [e for e in events if (e.get('ts') or 0) >= rnd['ts']]
+    helpers = awaited_helpers(agents, w, live_processes(round_events), now)
+    live += helpers
     if w and w['pending'] and w['satisfied'] and not live and now - (w['refTs'] or 0) >= wake:
         what = ' '.join(x for x in (f"workers={','.join(w['workers'])}" if w.get('workers') else '',
                                     f"remote={w['remote'].get('log')}" if w.get('remote') else '',
@@ -1271,7 +1240,7 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
 
     # the executor's reply ended and nothing of the round that could answer it is running: only the manager can
     # move it now. needs no executor.waiting, and no event after its reply counts as it having moved
-    st = stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records) if ex else None
+    st = stop_state(ex, agents, workers, events, rnd, w, wins, now, stopped, records, helpers) if ex else None
     if st:
         t = st['turn']
         last = st['lastEvent']
@@ -1308,6 +1277,11 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
         marks.append((f"window {ws['name']} open until {ws['untilAt']}", min(now, ws['until'] if ws['until'] is not None else now)))
     if w and w['pending'] and w.get('processAlive'):  # declared and alive: a sign of life, for as long as an open worker is
         marks.append((f"process {w['process']} waited for", min(now, (w['ts'] or 0) + OPEN_WORKER_STALE)))
+    # a job that still runs or queues, or is waited for as declared, is a sign of life however quiet it is
+    marks += [(f"helper {h['name']} runs", now) for h in helpers]
+    quiet = now - max([floor] + [ts for _, ts in marks]) >= stale  # only then is a job's marker looked for
+    over = lambda o: quiet and marker_seen(REPO, GREP_CMD, o['log'], o['marker'], o['host'], o.get('logFrom'))  # noqa: E731
+    marks += running_jobs(open_remotes(round_events, probe=False), over, w, live_processes(round_events), round_events, now, WORKER_WAIT_STALE)
     what, last = max(marks, key=lambda m: m[1])
     ref = max(last, floor)
     idle = None if ex else idle_lane(agents, events, now)

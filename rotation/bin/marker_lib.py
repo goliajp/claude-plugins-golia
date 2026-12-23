@@ -23,7 +23,8 @@ def remote_target(root, log, host):
     return host or None, log
 
 
-def _target(root, job):
+def job_target(root, job):
+    """(host, path) of the log a remote record names, the same for every way to write it"""
     host, log = remote_target(root, job.get('log'), job.get('host'))
     return host, log if host else os.path.normpath(os.path.join(root, log or ''))
 
@@ -42,16 +43,16 @@ def run_start(root, events, job):
     """remote.logFrom for the remote.start of `job` about to be recorded: where its local log ends now when an
     earlier run of that log has ended or was given up; the open run's own when it is registered again; None for a log's
     first run"""
-    target = _target(root, job)
+    target = job_target(root, job)
     if target[0] or not job.get('log'):
         return None
     last, ended = None, False
     for e in events:
         k, r = e.get('kind'), _job(e)
-        if k == 'remote.start' and r.get('log') and _target(root, r) == target:
+        if k == 'remote.start' and r.get('log') and job_target(root, r) == target:
             last, ended = r, False
         elif last and k in ('remote.end', 'gate.end', 'remote.abandon'):
-            if _target(root, r) == target if r.get('log') else (r.get('kind'), r.get('sha')) == (last.get('kind'), last.get('sha')):
+            if job_target(root, r) == target if r.get('log') else (r.get('kind'), r.get('sha')) == (last.get('kind'), last.get('sha')):
                 ended = True
     if last and not ended:
         return last.get('logFrom')
@@ -64,9 +65,9 @@ def run_start(root, events, job):
 
 def last_start(root, events, job):
     """the remote.logFrom of the last remote.start of the log `job` names, or None"""
-    target = _target(root, job)
+    target = job_target(root, job)
     for e in reversed(events):
-        if e.get('kind') == 'remote.start' and _job(e).get('log') and _target(root, _job(e)) == target:
+        if e.get('kind') == 'remote.start' and _job(e).get('log') and job_target(root, _job(e)) == target:
             return _job(e).get('logFrom')
     return None
 

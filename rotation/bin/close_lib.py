@@ -34,6 +34,7 @@ import subprocess
 import sys
 
 import caseset_lib
+from close_range import resolve_range, same_sha
 from close_results import RESULTS_BEGIN, RESULTS_END, render as render_close_results
 from review_accounting import Reviews
 from regress_lib import each_up, num, regress_spec_error
@@ -250,10 +251,6 @@ def read_jsonl(path):
     return out
 
 
-def same_sha(a, b):
-    return bool(a and b) and (a.startswith(b) or b.startswith(a))
-
-
 # ── rules ──────────────────────────────────────────────────────────────
 def glob_re(pat):
     """a path glob as a regex: `**` crosses `/`, `*` and `?` do not"""
@@ -353,35 +350,6 @@ def load_rules():
 # ── the rotation and its range ─────────────────────────────────────────
 def rotation_rows():
     return [r for r in read_jsonl(ROTATIONS_LOG) if r.get("rotationId")]
-
-
-def resolve_range(prev, head, rid):
-    """the rid a range belongs to is the row whose prevHead opened it: the id the rotation ran under, which is
-    the rotationId its events carry. with no shas given the range is the open rotation's: last row's prevHead..HEAD"""
-    rows = rotation_rows()
-    head = git("rev-parse", head or "HEAD")
-    if not head:
-        die("cannot resolve HEAD")
-    if not prev:
-        if not rows:
-            die("no rotations.jsonl row and no <prev-sha> given")
-        last = rows[-1]
-        if same_sha(last["prevHead"], head) and len(rows) > 1:
-            # the close trigger has already written the next row at this head: the closed rotation is the one before
-            prev = rows[-2]["prevHead"]
-            rid = rid or rows[-2]["rotationId"]
-        else:
-            prev = last["prevHead"]
-            rid = rid or last["rotationId"]
-    prev_full = git("rev-parse", prev + "^{commit}")
-    if not prev_full:
-        die(f"prev sha {prev} is not a commit in {REPO}")
-    if not rid:
-        row = next((r for r in reversed(rows) if same_sha(r["prevHead"], prev_full)), None)
-        rid = row["rotationId"] if row else None
-    if not rid:
-        die("cannot determine the rotation id: pass --rid")
-    return prev_full, head, rid
 
 
 def commits_in(prev, head):
@@ -853,7 +821,7 @@ def main():
             i += 1
         if len(pos) > 2:
             die("usage: close_plan.sh [<prev-sha> [<head-sha>]] [--rid <rid>] [--explain] [--force]")
-        prev, head, rid = resolve_range(pos[0] if pos else None, pos[1] if len(pos) > 1 else None, rid)
+        prev, head, rid = resolve_range(pos[0] if pos else None, pos[1] if len(pos) > 1 else None, rid, rotation_rows(), read_jsonl(EVENTS_LOG), git, die)
         plan(prev, head, rid, explain, force)
     elif cmd == "fill":
         if len(argv) != 1:

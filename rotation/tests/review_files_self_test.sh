@@ -60,7 +60,7 @@ denied() {
   out=$("$@" 2>&1); rc=$?
   case "$rc:$out" in 2:*"$want"*) eq "$label" yes yes ;; *) eq "$label" "$rc:$out" "2:$want" ;; esac
 }
-new_step() { step_cmd add "$1" --class general work >/dev/null && step_cmd start "$1" >/dev/null || eq "$BACKEND: step $1" fail ok; }
+new_step() { step_cmd add "$1" --class general "work on $1" >/dev/null && step_cmd start "$1" >/dev/null || eq "$BACKEND: step $1" fail ok; }
 . "$HERE/fixtures/review_files_cases.sh"
 
 ONLY=${1:-}

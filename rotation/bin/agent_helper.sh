@@ -21,10 +21,9 @@
 #           wait is run again with the same id.
 #
 # Needs this machine's worker implementation to be helper (~/.config/rotation/worker-backend) and the marspot-peer it
-# names, else one on PATH; there is no fallback to a subagent. A claude helper is refused in a directory with a dot.
+# names, else one on PATH; there is no fallback to a subagent.
 #
-# exit, launch: 0 started, queued, or EXISTS · 1 marspot could not start it · 2 usage, configuration, a table error, a
-#               claude helper in a directory with a dot,
+# exit, launch: 0 started, queued, or EXISTS · 1 marspot could not start it · 2 usage, configuration, a table error,
 #               CONFLICT, a lower or cancelled rev, a --work of a plan review · 3 refused (the caller is not of this
 #               round, or a hold) · 4 neither family has an account for its model, or the dispatch was cancelled or
 #               replaced as it started · 6 marspot did not answer in time, the helper may be running (the wait command

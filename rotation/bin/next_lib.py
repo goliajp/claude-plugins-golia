@@ -23,6 +23,7 @@ import sys
 
 sys.dont_write_bytecode = True
 import recover_lib  # noqa: E402
+import next_waits  # noqa: E402
 from helper_lib import MarspotError, uncollected  # noqa: E402
 from manager_auth import manager_session  # noqa: E402
 from next_panes import Panes, clock, find_manager, load_snapshot, raw_id  # noqa: E402
@@ -44,9 +45,18 @@ UNCLEAR_AFTER = 600  # seconds the next manager has to come up before a stop nob
 HANDOVER = re.compile(r"(^|[^a-z])hand(s|ed|ing)?[ -]?(over|off|to)([^a-z]|$)|next[ -]manager|manager[ -]window|"
                       r"交棒|交接|接棒|下一棒", re.I)
 STOPPED = re.compile(r"(operator|owner|user)\W{1,3}((said|says|asked|told|wants) (us |me )?(to )?)?(stop|paus|halt)|"
-                     r"stop(ped)?[ -](as (asked|told|requested)|on request|by (the )?(operator|owner|user))|"
-                     r"^\W*operator\W*$|叫停|喊停|(机主|用户)[^，。；,;]{0,6}停", re.I)
-ENDED = re.compile(r"no[ -]((more|further|new) )?(work|tasks?)([^a-z]|$)|no unblocked|queue (is )?(empty|exhausted)|"
+                     r"stop(ped|ping)?( for [a-z]+( [a-z]+)?)?[ -]by (the )?(operator|owner|user)|"
+                     r"^\W*operator\W*$|(机主|用户)[^，。；,;]{0,6}停", re.I)
+NO_WORK = re.compile(r"^\W*no-work(?![a-z-])|^\W*no work\W*$", re.I)
+# the next two only make a handover doubtful: a stop with nothing on who ordered it or who was to stop, and an end
+ORDERED = re.compile(r"(told|asked|ordered) to (stop|pause|halt)|"
+                     r"stop(ped|ping)?( for [a-z]+( [a-z]+)?)?[ -](as (asked|told|requested)|on request)|"
+                     r"叫停|喊停|停止(指令|命令|通知)|(按|应)[^，。；,;]{0,4}要求[^，。；,;]{0,3}停", re.I)
+# what looks like a stop order and is none: a denied one, and a person who no longer answers
+NO_STOP = re.compile(r"(^|[^a-z])(not|never|nobody|no one|without)( [a-z]+){0,2} (told|asked|ordered|stop(ped|ping)?|paused?)( to (stop|pause|halt))?([^a-z]|$)|"
+                     r"(operator|owner|user) (has )?stopped (respond|answer|reply|writ)ing|"
+                     r"(没有?|未|不是|并非)(人|被)?(机主|用户)?(叫|喊|说|让|要求)?[^，。；,;]{0,2}停", re.I)
+ENDED = re.compile(r"no[ -]((more|further|new) )?(work|tasks?)(?! from )([^a-z]|$)|no unblocked|queue (is )?(empty|exhausted)|"
                    r"nothing (left )?to do|(^|[^a-z])paused?([^a-z]|$)|switch(ed|ing)?[ -]to[ -](claude|codex|gemini|kimi)|"
                    r"暂停|没活|没有(工作|任务)", re.I)
 OPEN = re.compile(r"wait|approv|decision|decide|operator|owner|(^|[^a-z])user([^a-z]|$)|机主|用户|等待|审批|批准|确认|决定", re.I)
@@ -77,14 +87,15 @@ YOURS = {
 
 
 def meaning(reason):
-    """what the reason of a manager's stop says: ended, handover, or unclear when it says neither or both. Only a
-    plain stop by the operator outweighs the words of a handover"""
+    """what the reason of a manager's stop says: ended, handover, or unclear when it says neither or both. Nobody
+    is asked about a lane that ended, so only the operator's stop and `no-work` say so; all else is told once"""
     text = reason if isinstance(reason, str) else ""
-    if STOPPED.search(text):
+    ordered = NO_STOP.sub(" ", text)
+    if STOPPED.search(ordered):
         return "ended"
     if HANDOVER.search(text):
-        return "unclear" if ENDED.search(text) or OPEN.search(text) else "handover"
-    return "ended" if ENDED.search(text) else "unclear"
+        return "unclear" if ORDERED.search(ordered) or ENDED.search(text) or OPEN.search(text) else "handover"
+    return "ended" if NO_WORK.search(text) else "unclear"
 
 
 def last_stop(logged):
@@ -108,10 +119,10 @@ def registered(events, session):
 
 def remote_running(events, stale, now):
     """whether a remote job of the log still runs as far as this machine can tell: its launcher is alive and is the
-    process that was registered; with none on record, for an hour after its start, and under STALE for four hours
-    while its log is read and lacks the end marker"""
+    process that was registered, and its log, read under STALE, has no end marker; with none on record, for an hour
+    after its start, and under STALE for four hours while its log is read and lacks the end marker"""
     for o in recover_lib.open_remotes(events, probe=stale):
-        if o.get("abandoned"):
+        if o.get("abandoned") or o["terminal"] == "seen":
             continue
         pid, at = o.get("launcher"), o.get("startedTs") or 0
         if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1:
@@ -184,7 +195,8 @@ def judge(events, logged, panes, reg, now):
     if said == "ended":
         return answer("none", waiting="stopped")
     session = manager_session(events)
-    at = find_manager(panes, reg, session, registered(events, session), now)
+    left = (stop[1].get("ts") or 0) if said == "handover" else None
+    at = find_manager(panes, reg, session, registered(events, session), now, left)
     if at["where"] == "registering":
         return answer("none", waiting="next-manager", manager=at)
     if said == "unclear":
@@ -240,6 +252,7 @@ def is_asker(found, session, panes):
 
 
 def evaluate(reg, now, snap=None):
+    waits = []
     logged = recover_lib.read_jsonl(recover_lib.EVENTS)
     events, _ = recover_lib.split_records(logged)
     if reg is None:
@@ -250,7 +263,8 @@ def evaluate(reg, now, snap=None):
         panes = Panes(snap or load_snapshot())
         found = judge(events, logged, panes, reg, now)
         found["yours"] = is_asker(found, manager_session(events), panes)
-    return {**found, "fingerprint": fingerprint(logged, found["actor"], found["code"]), "progress": progress(logged)}
+        waits = next_waits.over(logged, panes, None if found["waiting"] else (found["manager"] or {}).get("pane"), now)
+    return {**found, "waits": waits, "fingerprint": fingerprint(logged, found["actor"], found["code"]), "progress": progress(logged)}
 
 
 def page(found, reg):

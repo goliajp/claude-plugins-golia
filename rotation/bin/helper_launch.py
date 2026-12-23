@@ -106,17 +106,6 @@ def helper_cwd(a):
     return os.path.realpath(a.worktree or os.environ["ROTATION_PROJECT_DIR"])
 
 
-def dotted_cwd(a):
-    """why a claude helper cannot start here: marspot does not see a claude helper stop when any part of its working
-    directory's path has a dot, so `hardev agent wait` would never return; the whole path counts, not only .tmp/"""
-    cwd = helper_cwd(a)
-    if "." not in cwd:
-        return None
-    return (f"a claude helper cannot run in {cwd}: the path has a dot in it, and marspot does not see such a helper "
-            f"stop, so `hardev agent wait` would never return. Launch with --family codex, or from a directory "
-            f"whose path has no dot")
-
-
 def start(a, role, row, ident, title, text):
     words = ["helper", "start", "--agent", row["family"], "--model", row["model"], "--effort", row["effort"],
              "--budget", str(BUDGET.get(a.type, DEFAULT_BUDGET)), "--name", ident, "--title", title,
@@ -301,14 +290,6 @@ def main(argv):
         held = holds(events, round_id, a.type, a.step)
         refusals = []
         for fam in (family, *(f for f in FAMILIES if f != family)):
-            if fam == "claude" and (dotted := dotted_cwd(a)):
-                # the same launch run again for work started with --family codex finds it, as it would elsewhere
-                work, compared = work_lib.work_of(a, round_id, None)
-                if compared:
-                    judged(a, log, work, a.plan["sha256"] if a.plan else work_lib.sha_of(a.task_file))
-                if refusals:
-                    die(" | ".join(refusals) + f"; and {dotted}. Nothing is running", 4)
-                die(dotted)
             done, why = launch(a, tables, fam, caller, held, round_id, task, log, state_dir)
             if done:
                 break

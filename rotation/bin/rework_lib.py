@@ -83,7 +83,17 @@ def count_design(state, kind, body, ident, launch, at, step, limit):
                                       "ordinal": ordinal, "fails": limit, "reviews": list(state.design_failures)})
 
 
-def calculate(ledger, step, ordered=None):
+def replaced_count(ledger, source, at, ordered):
+    """how often the step a new one takes the place of (step.add --from) had been returned to design by then; a split
+    is the manager's own and starts anew"""
+    if any(e["kind"] == "step.ruling" and e["step"].get("id") == source and e["step"].get("action") == "split"
+           for e in ledger.events[:at]):
+        return 0
+    return calculate(ledger, source, ordered, before=at).count
+
+
+def calculate(ledger, step, ordered=None, before=None):
+    """the state of `step`; with `before`, as the events up to that index leave it"""
     limit = design_review_limit()
     events = ledger.events
     plan_version = None
@@ -97,6 +107,8 @@ def calculate(ledger, step, ordered=None):
                     if e["kind"] in ("step.add", "step.carry", "step.replan", "step.ruling")
                     and fields(e.get("step")).get("id") == step)
     for at, submitted, launch, event, counted_only in sorted(relevant):
+        if before is not None and at >= before:
+            break
         kind = event["kind"]
         body = fields(event.get("review") or event.get("design") or event.get("step"))
         if limit:
@@ -112,6 +124,7 @@ def calculate(ledger, step, ordered=None):
             plan_version = body.get("planVersion")
             if body.get("from"):
                 state.status, state.entered = "design-required", at
+                state.count = replaced_count(ledger, body["from"], at, ordered)
         elif kind == "step.replan":
             plan_version = body.get("to")
         elif kind == "step.ruling":

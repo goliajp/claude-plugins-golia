@@ -98,7 +98,7 @@ def checked_event(*args):
 
 
 def second_failure_before_done():
-    checked_event("step.add", f"step.id={step}", "step.class=general", "step.text=race")
+    checked_event("step.add", f"step.id={step}", "step.class=general", f"step.text=race {without_lock}")
     checked_event("step.start", f"step.id={step}")
     first = generation + "-first"
     for ident in (first, generation):

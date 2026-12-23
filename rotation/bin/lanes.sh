@@ -36,9 +36,11 @@ if [ "${1:-}" = --one ]; then
   last=$(tail -1 "$EVENTS_LOG" 2>/dev/null)
   manager=false
   [ -f "$MANAGER_ACTIVE_FILE" ] && manager=true
-  python3 - "$2" "$ROTATION_LANE" "${ROTATION_BASE_BRANCH:-}" "$(autorun_current_rotation_id)" "$(autorun_git_head)" "$last" "$scene" "$manager" <<'PY'
+  python3 - "$2" "$ROTATION_LANE" "${ROTATION_BASE_BRANCH:-}" "$(autorun_current_rotation_id)" "$(autorun_git_head)" "$manager" 3< <(printf '%s\n' "$last") 4< <(printf '%s\n' "$scene") <<'PY'
 import json, sys
-name, value, branch, rid, head, last, scene, manager = sys.argv[1:9]
+name, value, branch, rid, head, manager = sys.argv[1:7]
+# a scene passes the size one argument may have
+last, scene = (open(fd, encoding="utf-8").read().strip() for fd in (3, 4))
 try:
     ev = json.loads(last) if last else None
 except json.JSONDecodeError:
@@ -52,7 +54,7 @@ print(json.dumps({"lane": name, "value": value, "branch": branch or None, "rid":
                   "lastEvent": {"kind": ev.get("kind"), "at": ev.get("at")} if isinstance(ev, dict) else None,
                   "executors": executors, "managerActive": manager == "true"}, ensure_ascii=False))
 PY
-  exit 0
+  exit
 fi
 
 JSON=0
@@ -68,7 +70,7 @@ rows=""
 while IFS='|' read -r -u 3 val name; do
   row=$(env -u ROTATION_STATE_DIR -u ROTATION_CONF -u ROTATION_PROJECT_SH -u ROTATION_EVENTS_LOG -u ROTATION_ROTATIONS_LOG \
     -u HARDEV_EVENTS_LOG -u HARDEV_ROTATIONS_LOG -u ROTATION_MANAGER_ACTIVE -u ROTATION_REPO \
-    ROTATION_LANE="$val" ROTATION_PROJECT_DIR="$PROJECT_DIR" bash "$SCRIPT_DIR/lanes.sh" --one "$name" </dev/null)
+    ROTATION_LANE="$val" ROTATION_PROJECT_DIR="$PROJECT_DIR" bash "$SCRIPT_DIR/lanes.sh" --one "$name" </dev/null) || { echo "lanes.sh: lane $name cannot be read" >&2; exit 1; }
   rows="$rows$row
 "
 done 3< <(autorun_lanes)
