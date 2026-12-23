@@ -20,7 +20,7 @@ def gate_past(plan, events, git):
 
 
 def close_overdue(events, records, rnd, now, limit, git):
-    """the round's close has run past ROTATION_limit_SEC since its latest close.plan, and as long again since
+    """the round's close has run past ROTATION_CLOSE_LIMIT_SEC since its latest close.plan, and as long again since
     each close.overdue watchdog.sh recorded for it after that plan; None when not (or the limit is 0), and while a
     gate past the planned head followed that plan (gate_past) until the next close.plan"""
     rid = rnd.get('rotationId')
