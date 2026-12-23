@@ -164,8 +164,8 @@ def window_overdue(lab):
 
 def close_overdue(lab):
     here(lab)
-    lab.executor(6000)
-    lab.ev(4000, "close.plan", plan={"rid": "r-1"})
+    lab.executor(12000)
+    lab.ev(11000, "close.plan", plan={"rid": "r-1"})
     expect(lab.next(), "manager", "watchdog", pane="proj#7")
 
 
@@ -204,7 +204,7 @@ def quiet_remote_job_with_a_live_launcher(lab):
     lab.now += 7300
     lab.ev(7200, "remote.start", remote={"kind": "bench", "log": "/x", "sha": "s", "host": "h", "launcher": launcher})
     lab.ev(7190, "executor.waiting", remote={"log": "/x", "host": "h", "marker": "DONE"})
-    assert "STALE" in lab.hardev("watch", "--once", HARDEV_KERNEL="self").stdout
+    assert "STALE" not in lab.hardev("watch", "--once", HARDEV_KERNEL="self").stdout
     expect(lab.next(), "none", waiting="remote")
 
 

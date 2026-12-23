@@ -13,6 +13,9 @@ from session_lib import process_gone
 from transcript_lib import find_transcript, open_tool_call
 
 
+HELPER_IDLE = 600  # seconds after which a stopped helper nobody collected no longer counts as running
+
+
 def launcher_state(pid):
     """the local process that held the job's ssh (remote.launcher): alive / gone / unrecorded; a pid this machine
     has since given to another process reads as alive, which only ever withholds the orphan mark"""
@@ -117,6 +120,48 @@ def awaited_process(state, pid, events):
         if not (state['workers'] or state['remote'] or state['window']):
             state['satisfied'] = True
     return state
+
+
+LONGEST = 43200  # seconds a job whose local launcher lives is a sign of life at most: a hung one is somebody's move
+UNMARKED = 14400  # the same for a declared wait whose log can be read and lacks the end marker
+
+
+def running_jobs(remotes, waiting, shells, now, bound):
+    """(what, until when it is a sign of life) for what the round runs or waits for without writing an event: a remote
+    job whose launcher is the process registered, also while it queues for a lock; the log a declared wait names while
+    its end marker is missing, or for `bound` seconds when that cannot be checked here; a registered shell for `bound`"""
+    marks = [(f"remote {o['log']} runs", min(now, o['startedTs'] + LONGEST)) for o in remotes
+             if o['local'] == 'alive' and o['startedTs'] and same_process(o['launcher'], o['startedTs'])]
+    w = waiting or {}
+    if w.get('remote') and w['pending'] and w['satisfied'] is not True:
+        held = UNMARKED if w['satisfied'] is False else bound
+        marks.append((f"remote {w['remote'].get('log')} waited for", min(now, (w['ts'] or 0) + held)))
+    return marks + [(f"process {p['pid']} runs", min(now, p['ts'] + bound)) for p in shells]
+
+
+def worker_names(named, events):
+    """the workers an executor.waiting names, a helper named by its dispatch id under its agent's name"""
+    if not isinstance(named, list):
+        return named
+    known = {fields(e.get('dispatch')).get('id'): fields(e.get('agent')).get('name') for e in events if e.get('kind') == 'agent.start'}
+    return [known.get(n) or n for n in named]
+
+
+def awaited_helpers(agents, waiting, shells, now):
+    """the running helpers registered under `manager` (a designer) that the executor waits for: its last
+    executor.waiting names one, or the `hardev agent wait` of one runs. One the manager launched for itself is none"""
+    named = (waiting or {}).get('workers') or [] if (waiting or {}).get('pending') else []
+    whats = [p['what'] for p in shells]
+    out = []
+    for a in agents:
+        if a['role'] != 'manager' or a['status'] != 'running' or not a['inRound'] or not (a.get('id') or '').startswith('marspot-'):
+            continue
+        ident = 'h-' + a['name'].rpartition('-h-')[2]
+        if a['name'] in named or any(what.split()[-1:] == [ident] for what in whats):
+            state = helper_state(a['id'], now, HELPER_IDLE)
+            if state['state'] == 'alive':
+                out.append(dict(a, transcript=state))
+    return out
 
 
 def worker_remote(o, now, bound):

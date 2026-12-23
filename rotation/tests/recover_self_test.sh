@@ -1316,7 +1316,8 @@ expect_eq "…nothing appended" "$(grep -c . "$EV")" "$n0"
 out=$(run "$BIN/event.sh" executor.waiting workers=list:w5 waiting.window=bnech 2>&1); rc=$?
 expect_eq "event.sh: the same with workers named too is refused (2)" "$rc" "2"
 
-# ── CLOSE-OVERDUE: the close has a limit (ROTATION_CLOSE_LIMIT_SEC, default 3600) from its latest close.plan ──
+# ── CLOSE-OVERDUE: the close has a limit (ROTATION_CLOSE_LIMIT_SEC, default 10800) from its latest close.plan ──
+printf 'ROTATION_CONF_KERNEL=2\nROTATION_CLOSE_LIMIT_SEC=3600\n' > "$TMP/close-hour.conf"
 ROT_SAVED=$(cat "$ROT")
 export ROTATION_NOW="$NOW"
 printf '{"rotationId":"r-test","at":"x","ts":%s,"project":"repo","trigger":"self","prevHead":"%s"}\n' "$((NOW - 9000))" "$C0" > "$ROT"
@@ -1325,6 +1326,15 @@ close_round() {
   ev 9500 rotation.end '"trigger":"self"'
   ev 8000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
 }
+close_round
+ev 8700 close.plan '"plan":{"rid":"r-test"}'
+ev 100 close.result '"result":{"rid":"r-test","red":1,"amber":0}'
+watch >/dev/null; expect_eq "a close open for 145 min is within the default" "$?" "0"
+close_round
+ev 10900 close.plan '"plan":{"rid":"r-test"}'
+ev 100 close.result '"result":{"rid":"r-test","red":1,"amber":0}'
+watch >/dev/null; expect_eq "…one open for over 180 min is not" "$?" "18"
+CONF="$TMP/close-hour.conf"
 close_round
 ev 1000 close.plan '"plan":{"rid":"r-test"}'
 ev 100 close.result '"result":{"rid":"r-test","red":1,"amber":0}'
@@ -1378,6 +1388,7 @@ ev 4000 close.plan "\"head\":\"$CN\",\"plan\":{\"rid\":\"r-test\"}"
 ev 3000 remote.start "\"remote\":{\"kind\":\"gate\",\"sha\":\"$CP\",\"log\":\"$TMP/bisect-gate.log\"}"
 ev 100 close.result '"result":{"rid":"r-test","red":1,"amber":0}'
 watch >/dev/null; expect_eq "a gate of an earlier commit after close.plan (a bisect) does not stop the clock: CLOSE-OVERDUE" "$?" "18"
+unset CONF
 printf '%s\n' "$ROT_SAVED" > "$ROT"
 unset ROTATION_NOW
 

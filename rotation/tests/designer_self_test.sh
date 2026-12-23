@@ -120,6 +120,40 @@ tx ag-ex sess-A 700
 out=$(watch --stale 100000)
 expect_has "designer: its end after the executor's waiting is no executor activity" "$out" "WAKE workers=w-a is done"
 
+# a designer helper the executor waits for, by the dispatch id `hardev agent launch` printed or in a running `agent wait`
+export STANDIN="$TMP/standin"; mkdir -p "$STANDIN"
+worker_backend helper
+hid=h-1234567890abcdef
+helper_lane() {  # helper_lane <state> <quiet_s>
+  fresh
+  printf '[{"id":77,"name":"repo#9","label":"%s","state":"%s","quiet_s":%s,"agent_alive":true}]\n' "$hid" "$1" "$2" > "$STANDIN/helpers.json"
+  ev 3000 agent.start "$(agent rotation-1 rotation '"id":"ag-ex"'),\"managerSession\":\"sess-A\""
+  tx ag-ex sess-A 2400
+  ev 2500 agent.start "$(agent "designer-$hid" manager '"id":"marspot-77"'),\"dispatch\":{\"id\":\"$hid\"}"
+}
+helper_lane running 0
+ev 2450 executor.waiting "\"workers\":[\"$hid\"]"
+out=$(watch --stale 1800)
+expect_has "designer helper: the executor waits for its dispatch id: no WAKE, no STALE" "$out" "rc=0"
+helper_lane running 0
+out=$(watch --stale 100000)
+expect_has "designer helper: one nobody says it waits for does not hold the WAKE" "$out" "WAKE executor stopped"
+sleep 300 & waiter=$!
+NOW=$(date +%s)
+helper_lane running 0
+ev 0 process.start "\"process\":{\"pid\":$waiter,\"what\":\"helper wait $hid\"}"
+out=$(ROTATION_NOW=$((NOW + 5000)) watch --stale 1800)
+expect_has "designer helper: its agent wait runs: no WAKE, no STALE" "$out" "rc=0"
+kill "$waiter"; wait "$waiter" 2>/dev/null
+helper_lane stopped 700
+ev 2450 executor.waiting "\"workers\":[\"$hid\"]"
+out=$(watch --stale 100000)
+expect_has "designer helper: stopped and not collected for over 10 minutes: WAKE" "$out" "WAKE executor stopped"
+ev 1000 agent.end "$(agent "designer-$hid" manager '"id":"marspot-77","status":"ok"')"
+out=$(watch --stale 100000)
+expect_has "designer helper: ended, the executor silent: WAKE names it" "$out" "WAKE workers=designer-$hid is done"
+worker_backend subagent
+
 # ── agent_log: a start without the id is warned about ─────────────────────────────────
 for role in worker reviewer research; do
   : > "$EV"
