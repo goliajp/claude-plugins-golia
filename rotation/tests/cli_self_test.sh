@@ -51,6 +51,14 @@ claim add crates/a --reason x|$BIN/claim.sh add crates/a --reason x
 claim drop crates/a|$BIN/claim.sh drop crates/a
 claim list|$BIN/claim.sh list
 event add foo k=v|$BIN/event.sh foo k=v
+watch add --owner p#1|$BIN/nudge.sh add --owner p#1
+watch rm|$BIN/nudge.sh rm
+watch pause --until +60|$BIN/nudge.sh pause --until +60
+watch resume|$BIN/nudge.sh resume
+watch list|$BIN/nudge.sh list
+watch report-to p#1|$BIN/nudge.sh report-to p#1
+watch pass --dry-run|$BIN/nudge.sh pass --dry-run
+next --owner p#1|$BIN/next.sh --owner p#1
 agent brief designer|$BIN/agent_brief.sh designer
 agent codex-model fable|$BIN/codex_model.sh fable
 agent launch debug --task-file t|$BIN/agent_helper.sh launch debug --task-file t
@@ -128,7 +136,7 @@ plan revise --basis w t|$BIN/bundle.sh plan revise --basis w t
 account switch to 3|$BIN/bundle.sh account switch to 3
 arbiter --step s1|$BIN/arbiter.sh --step s1
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "98"
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "106"
 
 # ── 2. global options ───────────────────────────────────────────────────
 out=$(dry lane close --lane plat)
@@ -209,7 +217,7 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "98"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "106"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
 ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge laneaccept lanereturn lanewithdraw lanemove-return lanedeliver "

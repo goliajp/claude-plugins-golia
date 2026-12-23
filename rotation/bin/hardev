@@ -5,8 +5,8 @@
 # Every noun + verb is a row of commands.tsv beside this file, and is exec'd to the kernel script the
 # row names, with the row's fixed arguments first and the caller's after them; the script's exit code is
 # hardev's. Inside a wired project the launcher hands the original arguments to its pinned
-# kernel before validating the target's command syntax. Init, SessionStart and launcher
-# installation use the invoked kernel. HARDEV_KERNEL=self selects it for any command.
+# kernel before validating the target's command syntax. Init, SessionStart, launcher installation, `next` and
+# the watch list's verbs use the invoked kernel. HARDEV_KERNEL=self selects it for any command.
 #
 # Global options, accepted anywhere before a `--`:
 #   --lane NAME      the lane (exports ROTATION_LANE; for init and onboard check: passed as --lane NAME)
@@ -104,6 +104,8 @@ project_root=${PROJECT_OPT:-${ROTATION_PROJECT_DIR:-}}
 handoff=1
 case "$NOUN:${POS[0]:-${RAW[0]:-}}" in
   init:*|hook:session-start|self:install|self:uninstall) handoff=0 ;;
+  # the watch outside sessions runs from the kernel it was called in, over projects pinned to any other
+  next:*|watch:add|watch:rm|watch:pause|watch:resume|watch:list|watch:report-to|watch:pass) handoff=0 ;;
 esac
 [ "${HARDEV_KERNEL:-}" != self ] || handoff=0
 if [ "$handoff" -eq 1 ]; then

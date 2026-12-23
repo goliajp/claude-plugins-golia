@@ -78,6 +78,9 @@ For every command marked `conf` below, in this order:
 | `trigger check` | `[RID]` | `check.sh` | — | conf | 0 · 1 · 2 |
 | `reap` | | `kill_stray_shells.sh` | — | conf | 0 (`REUSED` and `REFUSED` lines name registrations left alone) · 1 no Claude Code ancestor found · 3 the check could not run (`REAP CHECK FAILED`), nothing ended |
 | `watch` | `[--all] [--interval S] [--stale S] [--wake S] [--dirty S] [--once]` | `watchdog.sh` | — | conf | 10–17 the reason · 0 only with `--once` · 1 · 2 usage |
+| `watch add` · `rm` · `pause` · `resume` · `list` · `report-to` | [watch.md](watch.md#the-watch-list) | `nudge.sh <verb>` | `list` | conf | 0 · 1 the lane is not on the list · 2 usage |
+| `watch pass` | `[--dry-run]` | `nudge.sh pass` | — | conf | 0 · 1 marspot does not answer, or a lane could not be judged · 2 usage |
+| `next` | `[--owner PANE] [--manager PANE]` | `next.sh` | yes | conf | 0 · 1 marspot does not answer · 2 usage |
 | `recover` | `[--all] [--no-probe]` | `recover.sh` | yes | conf | 0 · 2 usage |
 | `log` | `[--tail N]` | `log.sh` | yes | conf | 0 · 2 usage |
 | `stats` | `[--tail N] [-- --project NAME]` | `stats.sh` | — | conf | 0 · 2 |
@@ -114,7 +117,7 @@ The root is computed from the shim's location in every mode (an exported `ROTATI
 
 `hardev self install` links `bin/hardev` to `~/.local/bin/hardev` (no sudo). A link that is already there and points elsewhere, or a file, is left alone (exit 1) unless `--force`. When `~/.local/bin` is not on the `PATH` it prints one line saying so; it never edits a shell rc file. `hardev self uninstall` removes the link when it is this hardev's.
 
-Inside a project, the launcher reads its `kernel.path` and forwards the original command to that kernel before looking up the command name. `--project` selects the project explicitly. The first line of the pin must be an absolute path with no surrounding whitespace. Repair an invalid pin with `hardev init --force` or `hardev hook session-start` in the project. When the pin is invalid, `hardev help` shows the launcher's table. `hardev self path` prints the selected kernel root, and `hardev self version` prints its version. Set `HARDEV_KERNEL=self` to inspect or test the invoked launcher directly.
+Inside a project, the launcher reads its `kernel.path` and forwards the original command to that kernel before looking up the command name. `--project` selects the project explicitly. The first line of the pin must be an absolute path with no surrounding whitespace. Repair an invalid pin with `hardev init --force` or `hardev hook session-start` in the project. When the pin is invalid, `hardev help` shows the launcher's table. `hardev self path` prints the selected kernel root, and `hardev self version` prints its version. `next` and the `watch` verbs of the watch list run in the launcher you invoked, whatever the pin. Set `HARDEV_KERNEL=self` to inspect or test the invoked launcher directly.
 
 After `claude plugin update rotation`, run `self install --force` from the new plugin directory. Install and uninstall operate on the launcher you invoked, including when the working directory belongs to a pinned project.
 

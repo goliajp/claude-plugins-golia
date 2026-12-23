@@ -18,6 +18,7 @@ The project may be a git repository or a native alt repository (the nearest `.gi
 | [docs/bundles.md](docs/bundles.md) | plan → bundle → round plan: the commands, the round-plan format and its mechanical check, the control pages `hardev state` computes |
 | [docs/steps.md](docs/steps.md) | step classes, `step.sh` (`--class`, `fail`, `replan`, features), the arbiter's ladder and its budgets |
 | [docs/recovery.md](docs/recovery.md) | `recover.sh`, `watchdog.sh`, the hooks, the reaper, and the cross-session facts the protocol is written around |
+| [docs/watch.md](docs/watch.md) | `hardev next`, whose move it is on a lane, and `hardev watch pass`, the watch outside sessions that reminds an idle pane |
 | [docs/cli.md](docs/cli.md) | the `hardev` command: every noun and verb, the script it runs, `--json`, exit codes, the global options, how the project root is found, install |
 | [docs/configuration.md](docs/configuration.md) | every `rotation.conf` key and `project.sh` variable; the adapter command contract |
 | [docs/adoption.md](docs/adoption.md) | install → init → configure → doctor → observe mode → `stats.sh --suggest` → enforce; measuring with `stats.sh --effect` |
@@ -144,6 +145,12 @@ claude plugin uninstall rotation
 
 ## Changelog
 
+- **2.10.5** — `hardev next` says whose move it is on a lane, and `hardev watch pass`, a short program for launchd to start every 5 minutes, reminds the pane whose move it is once it has been idle ([watch.md](docs/watch.md)). `rotation.conf` needs no change, and nothing is watched until `watch add` puts a lane on the list. Both run in the kernel they are called in, also over a project pinned to an older one. What a project has to know:
+  - The reason of `hardev manager stop <reason>` starts with `handover`, `operator-stop` or `no-work`: after a handover the owner is asked to start the next manager, after the other two nobody is. A reason that says none of these is reported as unclear, and so is a handover that also speaks of a wait, an approval, a decision, the operator or a user
+  - When the operator says stop on a watched lane, run `hardev --project DIR [--lane L] watch pause` first, then stop the work: no reminder is sent from the moment it returns until `watch resume`
+  - `watch add --owner PANE` only records the reminders it would send; `--send` sends them. Read `log.jsonl` for a while before adding it
+  - A project with two top-level panes that run an agent, and a manager that is no helper, needs `watch add --manager PANE`: nothing else says which of the two is the manager, and the lane is reported instead of reminded
+  - `watch pass --dry-run` prints what the next pass would do, and sends, counts and writes nothing
 - **2.10.4** — Fixes found by running 2.10.3 in projects, and one optional key, `ROTATION_EVENT_KINDS`; an existing `rotation.conf` needs no change. Upgrade at a round boundary. What a project has to know:
   - `event.sh` still records an event kind that `kinds.tsv` does not have; its warning on stderr now names the nearest kind it knows. It refuses one (exit 2) only in a project whose `rotation.conf` sets `ROTATION_EVENT_KINDS`, also to nothing: list the project's own kinds there first, blank-separated, each exact or `<prefix>.*`, in every lane's conf. Write the value without quotes; `doctor.sh` fails a quoted one ([configuration.md](docs/configuration.md#rotationconf))
   - `remote.end` takes `remote.status=no-result`: no check of the job failed, and at least one had no runner or lost it. The arbiter takes it as the environment's. Only the job's own script can say so; the kernel never derives it from an exit code, and a job recorded as `fail` stays `fail`. A script that returns the highest code of its checks must not turn 3 into `no-result`, as that would hide a real failure ([data.md](docs/data.md#eventsjsonl))
