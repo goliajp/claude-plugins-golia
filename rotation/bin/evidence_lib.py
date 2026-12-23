@@ -46,7 +46,7 @@ def check_of(events, tr, repo):
             st = r.get('status')
             if st == 'fail':
                 res = ('fail', f"remote.end:fail({r.get('rc')})")
-            elif st in ('timeout', 'abandoned'):
+            elif st in ('timeout', 'abandoned', 'no-result'):
                 res = ('env', f"remote.end:{st}({r.get('rc')})")
             else:
                 continue

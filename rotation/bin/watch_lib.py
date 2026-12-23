@@ -57,6 +57,10 @@ def worked_since(e):
     return kinds_lib.is_activity(k)
 
 
+def idle_max():
+    return int(os.environ.get('ROTATION_IDLE_LANE_MAX') or 14400)
+
+
 def idle_lane(agents, events, now):
     """a lane the manager left idle: no executor running; after the last executor's agent.end a manager.verify with
     result pass, and since that verify nobody working on it (worked_since); no agent of the round still registered as
@@ -85,8 +89,34 @@ def idle_lane(agents, events, now):
             logs.remove(r.get('log'))
     if logs or live_processes(since):
         return None
-    cap = int(os.environ.get('ROTATION_IDLE_LANE_MAX') or 14400)
-    return {'name': marks[-1][2], 'at': v[-1].get('at'), 'for': now - vts, 'over': now - vts >= cap}
+    return {'name': marks[-1][2], 'at': v[-1].get('at'), 'for': now - vts, 'over': now - vts >= idle_max()}
+
+
+def stale_told(records, events, now):
+    """when `watchdog.sh --all` last reported a lane without an executor as STALE (stale.reported), if no event
+    but a record followed in it, for up to ROTATION_IDLE_LANE_MAX; else None: the manager was told, and one lane nobody
+    works on must not keep ending the watch over the others. A commit is no sign here: another lane's counts as well"""
+    told = next((e for e in reversed(records) if e.get('kind') == 'stale.reported'), None)
+    if not told or (events and (events[-1].get('ts') or 0) > (told.get('ts') or 0)) or now - (told.get('ts') or 0) >= idle_max():
+        return None
+    return told.get('at')
+
+
+def awaited_process(state, pid, events):
+    """waiting.process=<pid>: `state` (recover_lib.waiting_state) not satisfied while the registered shell runs; its end
+    satisfies it, together with the other conditions, and the --wake clock runs from its process.end when there is one"""
+    own = [e for e in events if isinstance(e.get('process'), dict) and e['process'].get('pid') == pid]
+    start = next((e.get('ts') or 0 for e in reversed(own) if e['kind'] == 'process.start'), 0)
+    ended = next((e.get('ts') for e in own if e['kind'] == 'process.end' and (e.get('ts') or 0) >= start), None)
+    alive = ended is None and bool(same_process(pid, start))
+    state.update(process=pid, processAlive=alive)
+    if alive:
+        state['satisfied'] = False
+    else:
+        state['refTs'] = max(state['refTs'] or 0, ended or 0)
+        if not (state['workers'] or state['remote'] or state['window']):
+            state['satisfied'] = True
+    return state
 
 
 def worker_remote(o, now, bound):

@@ -200,6 +200,20 @@ out=$(run bash "$BIN/agent_log.sh" start seg manager m "t" 2>&1); rc=$?
 expect_eq "a manager segment needs no id" "$rc" "0"
 out=$(run bash "$BIN/agent_log.sh" end x-worker 2>&1); rc=$?
 expect_eq "an end needs no id" "$rc" "0"
+# the type as the Agent call names it, rotation:<type>, in the variable or in place of the role
+started() { python3 -c 'import json,sys; a=[e["agent"] for e in map(json.loads, open(sys.argv[1])) if "agent" in e][-1]; print(a["name"], a["role"], a.get("type"))' "$EV"; }
+for t in reviewer:reviewer worker:worker worker-mech:worker research:research; do
+  out=$(ROTATION_AGENT_ID=ag-2 ROTATION_AGENT_TYPE=rotation:${t%:*} run bash "$BIN/agent_log.sh" start x-typed "${t#*:}" m "t" 2>&1); rc=$?
+  expect_eq "agent_log start with ROTATION_AGENT_TYPE=rotation:${t%:*}" "$rc $(started)" "0 x-typed ${t#*:} ${t%:*}"
+  out=$(ROTATION_AGENT_ID=ag-3 run bash "$BIN/agent_log.sh" start x-named "rotation:${t%:*}" m "t" 2>&1); rc=$?
+  expect_eq "agent_log start … rotation:${t%:*}" "$rc $(started)" "0 x-named ${t#*:} ${t%:*}"
+  out=$(run bash "$BIN/agent_log.sh" end x-named "rotation:${t%:*}" m 2>&1); rc=$?
+  expect_eq "agent_log end … rotation:${t%:*}" "$rc $(started)" "0 x-named ${t#*:} None"
+done
+for call in start end; do
+  out=$(ROTATION_AGENT_ID=ag-4 run bash "$BIN/agent_log.sh" $call x-odd rotation:nope m "t" 2>&1); rc=$?
+  expect_eq "agent_log $call … rotation:nope: refused" "$rc" "2"
+done
 
 # ── deviation: reported once, from the round's start ────────────────────
 fresh

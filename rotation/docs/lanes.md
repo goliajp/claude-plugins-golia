@@ -66,7 +66,7 @@ bash .claude/rotation/recover.sh --all [--json] [--no-probe]
 bash .claude/rotation/watchdog.sh --all [--interval …] [--stale …] [--wake …] [--dirty …] [--once]
 ```
 
-`watchdog.sh --all` is one process for every lane: each pass checks every lane in that lane's environment against one start floor, and the first pass with a hit prints `== lane <name> ==` and the line for each lane that hit, then exits with the highest of their codes. The manager reads the header to know which lane's executor to wake. Lanes are listed first lane first (under its `ROTATION_LANE_NAME`, else `main`), then `.claude/rotation-lanes/*` in name order.
+`watchdog.sh --all` is one process for every lane: each pass checks every lane in that lane's environment against one start floor, and the first pass with a hit prints `== lane <name> ==` and the line for each lane that hit, then exits with the highest of their codes. A lane without an executor is reported as `STALE` once, not by every later `--all` ([recovery.md](recovery.md)). The manager reads the header to know which lane's executor to wake. Lanes are listed first lane first (under its `ROTATION_LANE_NAME`, else `main`), then `.claude/rotation-lanes/*` in name order.
 
 ## How the lanes meet
 

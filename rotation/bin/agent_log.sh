@@ -8,7 +8,9 @@
 # usage:
 #   [ROTATION_AGENT_ID=<id> ROTATION_AGENT_TYPE=<type>] agent_log.sh start <name> <role> <model> [task] [report]
 #   agent_log.sh end   <name> <role> <model> [task] [report]
-#     role   : rotation | worker | reviewer | research (a read-only study agent, no commits)
+#     role   : a type of roles.tsv as the Agent call names it, rotation:<type> (the type, unless ROTATION_AGENT_TYPE
+#              names it), or the kernel role: rotation | worker | reviewer | research (a read-only study agent, no
+#              commits)
 #              | manager (a segment the manager session did itself, or an agent on the manager's side of the
 #                round, such as a designer: never counted as the round's agent or as the executor's activity)
 #     end    : ROTATION_AGENT_STATUS=ok|fail|abandoned (default ok)
@@ -27,11 +29,12 @@
 #                              one it cannot tell a running worker from a stopped one). Dispatch the
 #                              agent in the background (its completion notice comes back to the
 #                              session that dispatched it) and register it the moment the call returns
-#     ROTATION_AGENT_TYPE      the role type from roles.tsv; derives the kernel role on start, and the model is compared
-#                              with that type's tier. Without it the model is compared with every tier the kernel role
-#                              allows, and one in none of them is recorded as agent.deviation with inferred true and type
-#                              null; a hint on stderr asks for the type. A manager registration without it is neither
-#                              compared nor hinted at. A model of no known family is not compared
+#     ROTATION_AGENT_TYPE      the role type from roles.tsv, with or without the plugin's `rotation:`; derives the
+#                              kernel role on start, and the model is compared with that type's tier. Without it the
+#                              model is compared with every tier the kernel role allows, and one in none of them is
+#                              recorded as agent.deviation with inferred true and type null; a hint on stderr asks for
+#                              the type. A manager registration without it is neither compared nor hinted at. A model
+#                              of no known family is not compared
 #     ROTATION_AGENT_STEP      <step>#<try>, the step and try the agent works on (agent.step, agent.attempt);
 #                              with ROTATION_DISPATCH_STEP=require a Codex session's start of anything but a reviewer
 #                              or a manager segment registered without ROTATION_AGENT_TYPE without it is recorded
@@ -85,13 +88,23 @@ case "$PHASE" in
   *) echo "agent_log.sh: phase must be start or end, got '$PHASE'" >&2; exit 2 ;;
 esac
 agent_type=""
+named_type=""
+case "$ROLE" in rotation:*) named_type=${ROLE#rotation:} ;; esac
+if [ "$PHASE" = end ] && [ -n "$named_type" ]; then
+  # a start takes its role from the type below
+  ROLE=$(python3 -B -c 'import sys
+sys.path.insert(0, sys.argv[1])
+from tables_lib import ROLE_COLUMNS, read
+print(next((r["kernel_role"] for r in read(sys.argv[1] + "/..", "roles.tsv", ROLE_COLUMNS)[0] if r["type"] == sys.argv[2]), "rotation:" + sys.argv[2]))' "$SCRIPT_DIR" "$named_type")
+fi
 agent_bundle=""
 agent_family=""
 off_tier=""
 inferred_tier=0
 type_hint=0
 if [ "$PHASE" = start ]; then
-  agent_type=${ROTATION_AGENT_TYPE:-}
+  agent_type=${ROTATION_AGENT_TYPE:-$named_type}
+  agent_type=${agent_type#rotation:}
   agent_bundle=${ROTATION_AGENT_BUNDLE:-}
   case "$MODEL" in
     claude-*|opus|sonnet|haiku|fable) agent_family=claude ;;

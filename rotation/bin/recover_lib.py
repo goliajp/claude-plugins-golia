@@ -88,7 +88,8 @@ import kinds_lib  # noqa: E402
 from collect_lib import collect_commands, gate_collect_line, gate_collectable  # noqa: E402
 from helper_lib import uncollected  # noqa: E402
 from manager_auth import caller_session  # noqa: E402
-from watch_lib import idle_lane, launcher_state, live_processes, manager_change, paused_on, pending_round_marker, print_helpers, print_scene_header, restart_reading, transcript_state, worker_remote  # noqa: E402,F401
+from marker_lib import last_start, marker_seen, remote_target  # noqa: E402
+from watch_lib import awaited_process, idle_lane, launcher_state, live_processes, manager_change, paused_on, pending_round_marker, print_helpers, print_scene_header, restart_reading, stale_told, transcript_state, worker_remote  # noqa: E402,F401
 
 REPO = os.environ['ROTATION_REPO']
 # git, or alt taking git's arguments (vcs.sh); the list of parallel trees is the one subcommand that differs
@@ -358,39 +359,6 @@ def agents_of(events, round_ts):
     return rows
 
 
-def remote_target(log, host):
-    """(host, path) of a recorded log: `host:path` with no host recorded is a log on that host, unless a local file
-    of that name exists (a relative local log may hold a colon)"""
-    scp = re.fullmatch(r'([A-Za-z0-9._@-]+):(.+)', log or '') if not host else None
-    if scp and not os.path.exists(os.path.join(REPO, log)):
-        return scp.group(1), scp.group(2)
-    return host or None, log
-
-
-def marker_seen(log, marker, host):
-    """True / False / None (no probe configured, nothing to look for, or the probe itself failed); a job without
-    a host is local, and its log is read here (no log file yet = not seen). a relative local log is the project
-    root's, not the working directory's: the watchdog runs wherever the manager started it"""
-    if not log or not marker:
-        return None
-    host, log = remote_target(log, host)
-    if not host:
-        log = os.path.join(REPO, log)
-        try:
-            with open(log) as f:
-                return any(re.search(marker, line) for line in f)
-        except OSError:
-            return False
-    if not GREP_CMD:
-        return None
-    try:
-        r = subprocess.run(['bash', '-c', GREP_CMD + ' "$@"', 'remote-grep', log, marker, host or ''],
-                           capture_output=True, text=True, timeout=30)
-    except subprocess.TimeoutExpired:
-        return None
-    return True if r.returncode == 0 else False if r.returncode == 1 else None
-
-
 def open_remotes(events, probe):
     """remote.start rows with no later remote.end (or gate.end) for the same log; a job whose marker is already in
     its log carries the commands that collect it (`collect`). a remote.lost (the adapter did not obtain the job's
@@ -416,7 +384,7 @@ def open_remotes(events, probe):
             opened.append({'kind': r.get('kind'), 'sha': r.get('sha'), 'log': r.get('log'), 'marker': r.get('marker'),
                            'host': r.get('host'), 'startedTs': e.get('ts'), 'startedAt': iso(e.get('ts')), 'rotationId': e.get('rotationId'),
                            'pid': r.get('pid'), 'pidStart': r.get('pidStart'), 'launcher': r.get('launcher'), 'by': r.get('by'),
-                           'run': e.get('run'), 'wrapped': r.get('wrapped')})
+                           'run': e.get('run'), 'wrapped': r.get('wrapped'), **({'logFrom': r['logFrom']} if r.get('logFrom') else {})})
         elif k in ('remote.end', 'gate.end'):
             r = e.get('remote') or e.get('gate') or {}
             if r.get('log'):
@@ -425,7 +393,7 @@ def open_remotes(events, probe):
                 opened = [o for o in opened if (o['kind'], o['sha']) != (r.get('kind'), r.get('sha'))]
     opened = opened[-10:]
     for o in opened:
-        seen = marker_seen(o['log'], o['marker'], o['host']) if probe else None
+        seen = marker_seen(REPO, GREP_CMD, o['log'], o['marker'], o['host'], o.get('logFrom')) if probe else None
         o['terminal'] = {True: 'seen', False: 'not-seen', None: 'unknown'}[seen]
         o['collect'] = collect_commands(KERNEL_DIR, o) if seen else []
         if o.get('lost') and seen is None and gate_collectable(o):
@@ -468,7 +436,8 @@ def remote_end_state(events, round_ts):
     if not moved and ct and int(ct) >= (ref or 0):
         moved_by = 'commit on the main tree'
     r = end.get('remote') or {}
-    return {'at': iso(end.get('ts')), 'ts': end.get('ts'), 'kind': r.get('kind'), 'sha': r.get('sha'), 'log': r.get('log'),
+    none = {'noResult': f" status=no-result rc={r.get('rc')}"} if r.get('status') == 'no-result' else {}
+    return {**none, 'at': iso(end.get('ts')), 'ts': end.get('ts'), 'kind': r.get('kind'), 'sha': r.get('sha'), 'log': r.get('log'),
             'pending': moved_by is None, 'movedBy': moved_by, 'resumed': bool(resumes), 'refTs': ref,
             'open': sum(1 for o in open_remotes(events, False) if (o['startedTs'] or 0) >= round_ts)}
 
@@ -688,6 +657,7 @@ def waiting_state(events, probe=True):
     ended_job = lambda e: e.get('kind') in ('remote.end', 'gate.end') or (e.get('kind') or '').startswith('window.')
     state = {'at': iso(w.get('ts')), 'ts': w.get('ts'), 'remote': remote, 'workers': workers, 'window': window,
              'manager': manager, 'refTs': w.get('ts')}
+    process = spec.get('process')
     if workers:
         ended = lambda e: e.get('kind') == 'agent.end' and (e.get('agent') if isinstance(e.get('agent'), dict) else {}).get('name') in workers
         state['pending'] = all(ended(e) or ended_job(e) for e in after)
@@ -700,10 +670,11 @@ def waiting_state(events, probe=True):
             state['refTs'] = after[-1].get('ts')
     elif remote:
         state['pending'] = all(ended_job(e) for e in after)
-        seen = marker_seen(remote.get('log'), remote.get('marker'), remote.get('host')) if (probe and state['pending']) else None
+        seen = (marker_seen(REPO, GREP_CMD, remote.get('log'), remote.get('marker'), remote.get('host'), last_start(REPO, events, remote))
+                if probe and state['pending'] else None)
         state['satisfied'] = seen
     else:
-        state['pending'] = all(ended_job(e) for e in after) if (window or manager) else not after
+        state['pending'] = all(ended_job(e) for e in after) if (window or manager or process) else not after
         state['satisfied'] = True if manager else None
     if window:
         ws = window_states(clock()).get(window)
@@ -716,7 +687,7 @@ def waiting_state(events, probe=True):
                 state['refTs'] = closed
             if not (workers or remote):
                 state['satisfied'] = True
-    return state
+    return awaited_process(state, process, acts) if process else state
 
 
 def quota_state(events, now):
@@ -1009,7 +980,7 @@ def print_scene(s):
             p(f"    end it: {o['cleanupNote']}")
     re_ = s.get('remoteEnd')
     if re_:
-        p(f"last remote.end: {re_['at']} kind={re_['kind']} sha={re_['sha']} · executor moved since={'no' if re_['pending'] else 'yes (' + re_['movedBy'] + ')'}"
+        p(f"last remote.end: {re_['at']} kind={re_['kind']} sha={re_['sha']}{re_.get('noResult', '')} · executor moved since={'no' if re_['pending'] else 'yes (' + re_['movedBy'] + ')'}"
           + (f" · clock restarted by manager.resume {iso(re_['refTs'])}" if re_['resumed'] else '')
           + (f" · {re_['open']} other job{'s' if re_['open'] > 1 else ''} of this round still running" if re_.get('open') else ''))
     else:
@@ -1019,6 +990,8 @@ def print_scene(s):
         what = f"workers {','.join(w['workers'])}" if w.get('workers') else f"remote {json.dumps(w.get('remote'), ensure_ascii=False)}" if w.get('remote') else ''
         if w.get('window'):
             what = (what + ' and ' if what else '') + f"window {w['window']} ({'open' if w.get('windowOpen') else 'closed'})"
+        if w.get('process'):
+            what = (what + ' and ' if what else '') + f"process {w['process']} ({'running' if w['processAlive'] else 'ended'})"
         sat = {True: 'yes', False: 'no', None: 'unknown'}[w['satisfied']]
         p(f"executor.waiting: {w['at']} for {what} · still waiting={'yes' if w['pending'] else 'no'} · satisfied={sat}")
     else:
@@ -1064,11 +1037,11 @@ def held_remote(w, events, rnd, now):
         return None
     if (w.get('ts') or 0) < rnd['ts'] or now - (w.get('ts') or 0) >= WORKER_WAIT_STALE:
         return None
-    target = remote_target(remote['log'], remote.get('host'))
+    target = remote_target(REPO, remote['log'], remote.get('host'))
     for e in events:
         job = e.get('remote') or e.get('gate') if e.get('kind') in ('remote.end', 'gate.end') else None
         if isinstance(job, dict) and job.get('log') and (e.get('ts') or 0) >= (w.get('ts') or 0) \
-                and remote_target(job['log'], job.get('host')) == target:
+                and remote_target(REPO, job['log'], job.get('host')) == target:
             return None
     return f"remote marker {remote.get('marker')} in {remote['log']} (cannot be checked here)"
 
@@ -1260,7 +1233,8 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
     if w and w['pending'] and w['satisfied'] and not live and now - (w['refTs'] or 0) >= wake:
         what = ' '.join(x for x in (f"workers={','.join(w['workers'])}" if w.get('workers') else '',
                                     f"remote={w['remote'].get('log')}" if w.get('remote') else '',
-                                    f"window={w['window']}" if w.get('window') else '') if x)
+                                    f"window={w['window']}" if w.get('window') else '',
+                                    f"process={w['process']}" if w.get('process') else '') if x)
         if w.get('manager') and not what:
             return 'WAKE', (f"WAKE the executor is waiting for the manager's answer since {w['at']}, silent {now - w['refTs']} s "
                             f"· answer it (SendMessage) · agent={who}")
@@ -1275,7 +1249,7 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
     re_ = remote_end_state(events, rnd['ts'])
     if re_ and re_['pending'] and not re_['open'] and not held and not live and now - (re_['refTs'] or 0) >= wake:
         since = f"manager.resume {iso(re_['refTs'])}" if re_['resumed'] else f"remote.end {re_['at']}"
-        return 'WAKE', (f"WAKE remote.end kind={re_['kind']} sha={re_['sha']} log={re_['log']} is on record and no executor event followed "
+        return 'WAKE', (f"WAKE remote.end kind={re_['kind']} sha={re_['sha']} log={re_['log']}{re_.get('noResult', '')} is on record and no executor event followed "
                         f"for {now - re_['refTs']} s since {since} · agent={who}")
 
     # a worker the executor is waiting on whose transcript stopped: the executor would wait for it forever
@@ -1331,6 +1305,8 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
     ws = wins.get(w['window']) if w and w['pending'] and w.get('windowOpen') else None
     if ws:
         marks.append((f"window {ws['name']} open until {ws['untilAt']}", min(now, ws['until'] if ws['until'] is not None else now)))
+    if w and w['pending'] and w.get('processAlive'):  # declared and alive: a sign of life, for as long as an open worker is
+        marks.append((f"process {w['process']} waited for", min(now, (w['ts'] or 0) + OPEN_WORKER_STALE)))
     what, last = max(marks, key=lambda m: m[1])
     ref = max(last, floor)
     idle = None if ex else idle_lane(agents, events, now)
@@ -1355,9 +1331,14 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
                              f"{iso(a['startedTs'])} with no agent.end; no event and no commit for {now - ref} s "
                              f"(last: {what if last >= floor else 'watchdog start'} at {iso(ref)}) · agent={who}")
         what = what if last >= floor else 'watchdog start'
+        told = None if ex else stale_told(records, events, now)
+        if told and os.environ.get('ROTATION_WATCH_ALL'):
+            return None, f"OK {iso(now)} no executor; STALE reported at {told} and nothing recorded since · agent=—"
         return 'STALE', (f"STALE no event and no commit for {now - ref} s (last: {what} at {iso(ref)})"
                          + (f" · idle since the manager verified {idle['name']} at {idle['at']}, {idle['for']} s ago (over "
-                            f"ROTATION_IDLE_LANE_MAX)" if idle else '') + f" · agent={who}")
+                            f"ROTATION_IDLE_LANE_MAX)" if idle else '') + f" · agent={who}"
+                         # second line, with no executor: what watchdog.sh --all records so as not to repeat it
+                         + ('' if ex else '\n' + json.dumps({'last': iso(ref), 'forSec': now - ref}, separators=(',', ':'))))
     turn = executor_turn(ex, events) if ex else None
     return None, (f"OK {iso(now)} last_activity={iso(last) if last else None}" + (f" live_workers={','.join(a['name'] for a in live)}" if live else '')
                   + (f" executor_reply=unseen(id {ex.get('id')})" if turn and turn['state'] == 'unknown' else ''))

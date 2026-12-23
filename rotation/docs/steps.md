@@ -22,6 +22,8 @@ step.sh done s3 <sha>
   needs `--plan`, and both commands require the file to lie under one of the bound bundles' directories. The
   worker-sonnet plan identity is lane / bundle / `r<n>`. The current round matches failures by step ID.
   An earlier round matches when any `add` or `replan` for that step used the same plan identity.
+- `-h` or `--help` in place of the id or the text prints the usage and records nothing; another unknown option there is
+  refused (exit 2). Text that begins with an option goes after `--`.
 - `start` records the base commit, and the branch and worktree (given, or the working directory's when it is a linked
   worktree). The step's last checkpoint is its branch head: `step.sh list` prints it with how many commits the branch
   is ahead and how many files are uncommitted. No event is written per checkpoint.
