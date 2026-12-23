@@ -115,6 +115,17 @@ waiting = doc.get('waiting') if isinstance(doc.get('waiting'), dict) else {}
 if kind == 'remote.end' and remote.get('status') == 'ok' and str(remote.get('rc')).strip() in ('75', '124'):
     print(f"event.sh: remote.end with remote.rc={remote['rc']} is a timeout, not ok; recorded as remote.status=timeout", file=sys.stderr)
     remote['status'] = 'timeout'
+if kind == 'remote.end' and remote.get('status') == 'fail' and str(remote.get('rc')).strip() == '75':
+    # 75 is a wait for a machine that ran out: the segment ran nothing, so it did not fail
+    from dispatch_audit import read_events
+    job = remote.get('kind') or next((r.get('kind') for e in reversed(read_events(events_log)) if e.get('kind') == 'remote.start'
+                                      and isinstance(r := e.get('remote'), dict) and r.get('log') == remote.get('log')), None)
+    if isinstance(job, str) and job.startswith('close.'):
+        print(f"event.sh: {job} ended with remote.rc=75: it got no machine and is recorded as remote.status=no-result, not fail", file=sys.stderr)
+        remote['status'] = 'no-result'
+if kind == 'remote.end' and remote.get('status') not in (None, 'ok', 'fail', 'abandoned', 'timeout', 'no-result'):
+    print(f"event.sh: warning: remote.status={str(remote['status'])[:80]!r} is none of ok, fail, abandoned, timeout, no-result; recorded as it is, "
+          "and nothing reads it as a result", file=sys.stderr)
 if kind == 'executor.waiting' and 'process' in waiting:
     from dispatch_audit import read_events
     from proc_lib import same_process
