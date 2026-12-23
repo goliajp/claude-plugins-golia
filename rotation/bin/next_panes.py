@@ -220,6 +220,8 @@ def find_manager(panes, reg, session, started, now):
         return found("unclear", fresh[0])
     others = [r for r in panes.alive if looks_like_manager(r, reg["name"]) and r["name"] != owner
               and not other_lanes_manager(r, reg)]
+    if any(now - launched(r) < HANDOVER_GRACE for r in others):
+        return found("registering", max(others, key=launched), "its task speaks of a manager")
     return found("unclear", others[0]) if others else found("gone")
 
 

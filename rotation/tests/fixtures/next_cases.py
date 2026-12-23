@@ -313,6 +313,14 @@ def something_like_a_manager_runs(lab):
     expect(lab.next(), "devops", "manager-unclear")
 
 
+def a_new_manager_under_another_name(lab):
+    """its name does not say so, its task does: it gets the time to register before anybody is told"""
+    lab.helper("proj#9", "", task="You are the rotation manager of proj", agent="codex", thread_id=OTHER, launched=10)
+    expect(lab.next(), "none", waiting="next-manager")
+    lab.now += 900
+    expect(lab.next(), "devops", "manager-unclear")
+
+
 def two_lanes_two_managers(lab):
     lab.wire("biz")
     manager(lab), manager(lab, session=OTHER, lane="biz")
