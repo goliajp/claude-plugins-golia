@@ -1,6 +1,7 @@
 """`hardev next`: one case per branch, per watchdog word, and per kind of not knowing."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -393,6 +394,30 @@ def runs_over_an_older_pin(lab):
     expect(lab.next(), "manager", "recover", pane="proj#7")
     done = subprocess.run([HARDEV, "watch", "list"], cwd=lab.project, env=lab.env(), capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def dozens_of_trees_cost_no_git_call_each(lab):
+    """a project may have hundreds of worktrees, and the watch asks every few minutes"""
+    here(lab)
+    calls, real = lab.dir / "git-calls", shutil.which("git")
+    fake = lab.dir / "path/git"
+    fake.parent.mkdir()
+    fake.write_text(f"#!/bin/sh\necho \"$*\" >> '{calls}'\nexec '{real}' \"$@\"\n")
+    fake.chmod(0o755)
+
+    def count():
+        calls.write_text("")
+        lab.next(PATH=f"{fake.parent}:{os.environ['PATH']}")
+        return calls.read_text().splitlines()
+    none = count()
+    assert none, "the calls are counted"
+    for i in range(12):
+        lab.git("worktree", "add", "-q", "-b", f"b{i}", str(lab.dir / f"trees/{i}"))
+        if i % 2:
+            lab.commit(f"moves on {i}")
+    many = count()
+    assert len(many) <= len(none) + 1, many
+    assert sum("status" in c for c in many) <= 1, many
 
 
 def marspot_does_not_answer(lab):

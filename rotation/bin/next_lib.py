@@ -13,6 +13,7 @@ gone too, or when a helper may be the manager and nothing says so.
 
 Every action is one of the fixed codes below. No text of the project's (a handoff, an event, a watchdog line) is in
 the answer."""
+import functools
 import json
 import os
 import re
@@ -27,6 +28,8 @@ from next_panes import Panes, clock, find_manager, load_snapshot  # noqa: E402
 from nudge_store import command, pause_of, read_watch, row_for  # noqa: E402
 from proc_lib import same_process  # noqa: E402
 from review_identity import fields  # noqa: E402
+
+recover_lib.read_jsonl = functools.lru_cache(maxsize=None)(recover_lib.read_jsonl)  # one reading for the whole answer
 
 FORMAT = 1  # of the fingerprint: raise it when a code below changes its meaning
 WATCHDOG = {"stale": 1800, "wake": 300, "dirty": 600, "stopped": 300}  # watchdog.sh's defaults
