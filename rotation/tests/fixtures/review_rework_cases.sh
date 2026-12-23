@@ -80,27 +80,6 @@ run bash "$BIN/manager_log.sh" start >/dev/null || exit 1
 printf '%s\n' '{"kind":"rplan.start","rotationId":"r-rework","rplan":{"bundle":"bound-bundle"}}' >> "$EV"
 printf '# unrelated plan\n' > "$TMP/unbound.md"
 denied 'a change-plan ruling must use a bound bundle' 'this round is bound to' step_cmd rule held change-plan --plan "$TMP/unbound.md" --reason denied
-step_cmd add again --class general return a value >/dev/null || exit 1
-for i in 1 2; do rework_verdict again "again-fail-$i" review.result fail >/dev/null || exit 1; done
-denied 'a step returned to design is not done again under another id' 'add this one with --from again' step_cmd add other --class general 'return a  value'
-denied 'an id that extends it is the same step' 'add this one with --from again' step_cmd add againb --class general in other words
-denied 'it ends before another takes its place' 'drop it (step drop)' step_cmd add again2 --class general --from again return a value
-step_cmd add unrelated --class general something else >/dev/null
-eq 'an unrelated step is added as before' "$?" 0
-step_cmd drop again 'replaced by again2' >/dev/null || exit 1
-denied 'dropping it does not clear it' 'add this one with --from again' step_cmd add again2 --class general return a value
-step_cmd add again2 --class general --from again return a value >/dev/null
-eq 'a dropped step is replaced with --from' "$?" 0
-denied 'and the new one starts under design review' 'held for design-required' step_cmd done again2 HEAD
-step_cmd add ruled --class general rule me out >/dev/null || exit 1
-for i in 1 2; do rework_verdict ruled "ruled-fail-$i" review.result fail >/dev/null || exit 1; done
-rework_verdict ruled ruled-clear design.review pass >/dev/null || exit 1
-for i in 3 4; do rework_verdict ruled "ruled-fail-$i" review.result fail >/dev/null || exit 1; done
-denied 'a step the manager holds is not replaced before the ruling' 'the manager rules it' step_cmd add ruled2 --class general --from ruled rule me out
-step_cmd rule ruled abandon --reason 'another way' >/dev/null || exit 1
-step_cmd add ruled2 --class general --from ruled rule me out >/dev/null
-eq 'a step ruled abandon is replaced with --from' "$?" 0
-denied 'and that one starts under design review too' 'held for design-required' step_cmd done ruled2 HEAD
 python3 "$HERE/fixtures/ruling_hook_cases.py" "$BIN"
 eq 'configured Bash handlers deny ordinary subagent ruling commands' "$?" 0
 event_ok rotation.end next=r-after-hold trigger=hook
@@ -165,7 +144,7 @@ for derived in step.redesign step.rejected step.carry step.reopen; do
 done
 
 for terminal in dropped failed; do
-  step_cmd add "terminal-$terminal" --class general verify >/dev/null || exit 1
+  step_cmd add "terminal-$terminal" --class general "verify $terminal" >/dev/null || exit 1
   step_cmd start "terminal-$terminal" >/dev/null || exit 1
   rework_verdict "terminal-$terminal" "$terminal-first" review.result fail >/dev/null || exit 1
   rework_verdict "terminal-$terminal" "$terminal-second" review.result fail >/dev/null || exit 1
@@ -184,3 +163,4 @@ printf 'r-split-later\n' > "$STATE/rotation.current"
 step_cmd add held-b --class general --from held second >/dev/null || exit 1
 denied 'a carried child enters design review when added' 'held for design-required' step_cmd done held-b HEAD
 . "$HERE/fixtures/review_plan_ruling_cases.sh"
+. "$HERE/fixtures/review_replace_cases.sh"
