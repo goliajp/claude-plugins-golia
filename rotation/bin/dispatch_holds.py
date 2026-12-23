@@ -4,7 +4,8 @@
   committers  a committing worker (kernel type worker, worker-mech or worker-sonnet) while ROTATION_MAX_COMMITTERS (default 3; 0 =
               no cap) committing workers of the round are still running. A dispatch runs from its allowed
               agent.dispatch until an agent.end names it, or a check event answers it and the agent of that check
-              is not registered or has an agent.end after its registration (a worker paused on its own task runs on),
+              has an agent.end after its registration (a worker paused on its own task runs on) or is not registered
+              and was not paused on a task of its own then (unregistered_runs),
               or its worker was recorded as abandoned (an end with the agent's id or name only: no stop hook ran for a
               worker its session took down). An abandoned end frees the slot only on evidence that the worker has
               stopped (silent_since); a worker that cannot be told to have stopped keeps it, until whoever knows that
@@ -93,9 +94,22 @@ def woken(dispatch, aid, gone):
     return bool(path) and not silent_since(path, *gone[aid][1:])
 
 
+def unregistered_runs(check):
+    """whether the never registered agent of this check event still runs: the check is made at its first stop, which
+    may be a pause on its own task. No later stop of it is on record, so its transcript says the rest: it has stopped
+    when it wrote a finished reply after the check, was stopped by hand or with TaskStop, or its process is gone"""
+    path = check["check"].get("transcript")
+    if not path or not os.path.isfile(path) or not own_running_tasks(path, check.get("backgroundTasks")):
+        return False
+    path = newest_copy(path)
+    written = os.path.getmtime(path)
+    replied = written > (check.get("ts") or 0) + 5 and bool((final_text(path) or "").strip())
+    return not (replied or interrupted(path) or task_stopped(path, written) or process_gone(path, written))
+
+
 def running_committers(events, rid):
     ended = set()      # dispatch ids an agent.end names
-    checked = {}       # dispatch id → the agent id of its first check
+    checked = {}       # dispatch id → its first check event
     started = {}       # agent id → (index, name) of its last agent.start
     ends = []          # (index, agent id, agent name, abandoned) of every agent.end
     for i, e in enumerate(events):
@@ -107,7 +121,7 @@ def running_committers(events, rid):
         elif k == "agent.start" and a.get("id"):
             started[a["id"]] = (i, a.get("name"))
         elif k in CHECK_KINDS and isinstance(e.get("check"), dict) and e["check"].get("dispatch"):
-            checked.setdefault(e["check"]["dispatch"], e["check"].get("agentId"))
+            checked.setdefault(e["check"]["dispatch"], e)
 
     gone = abandoned_agents(events, rid)
 
@@ -117,9 +131,9 @@ def running_committers(events, rid):
             return True
         if did not in checked:
             return given_up(d, called, gone)
-        aid = checked[did]
+        aid = checked[did]["check"].get("agentId")
         if aid not in started:
-            return True
+            return not unregistered_runs(checked[did])
         at, name = started[aid]
         since = [abandoned for i, eid, ename, abandoned in ends if i > at and (eid == aid or ename == name)]
         return bool(since) and not (all(since) and aid in gone and woken(d, aid, gone))

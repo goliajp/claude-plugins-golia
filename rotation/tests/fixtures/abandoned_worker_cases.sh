@@ -196,7 +196,7 @@ AB_B7='[{"id":"b7","type":"shell","status":"running"}]'
 ab_live() {  # ab_live <name> [entry before its open call]: dispatched, registered and recorded abandoned inside a call
   rm -rf "${HOME:?}/.claude/projects"; mkdir -p "$AB_DIR"; fresh "$1"
   pre "$AB_FIRST" rotation:worker 's1#1 live' >/dev/null
-  henv env ROTATION_AGENT_ID=$AB_ID1 bash "$KBIN/agent_log.sh" start live worker opus >/dev/null
+  [ -n "${AB_UNREG:-}" ] || henv env ROTATION_AGENT_ID=$AB_ID1 bash "$KBIN/agent_log.sh" start live worker opus >/dev/null
   AB_AT=$(date +%s); ab_first "${2:+$2
 }$AB_CALL"
   [ -n "${AB_RUNNING:-}" ] || henv env ROTATION_AGENT_STATUS=abandoned bash "$KBIN/agent_log.sh" end live >/dev/null
@@ -227,6 +227,15 @@ ab_live resumed-task "$AB_TASK"; ab_finish -x-other '' "$AB_B7"
 ab_keeps "it ended its reply there, paused on a task it started before /resume"
 AB_RUNNING=1 ab_live resumed-running-task "$AB_TASK"; ab_finish -x-other '' "$AB_B7"
 ab_keeps "the same, never recorded abandoned"
+# never registered: only the check of its first stop is on record
+AB_RUNNING=1 AB_UNREG=1 ab_live unregistered; ab_finish -x-other; ab_frees "never registered, it finished"
+AB_RUNNING=1 AB_UNREG=1 ab_live unregistered-task "$AB_TASK"; ab_finish -x-other '' "$AB_B7"
+ab_keeps "never registered, paused on its own task after /resume"
+AB_UNREG_AT="$HOME/.claude/projects/-x-other/s2/subagents/agent-$AB_ID1.jsonl"
+ab_later "$AB_CALL" "$AB_UNREG_AT"; ab_keeps "…woken by it and inside a call"
+ab_later "$AB_DONE" "$AB_UNREG_AT"; ab_frees "…its reply finished later"
+AB_RUNNING=1 AB_UNREG=1 ab_live unregistered-stopped "$AB_TASK"; ab_finish -x-other '' "$AB_B7"
+ab_taskstop "$HOME/.claude/projects/-x-other/s2.jsonl" $AB_ID1 $(($(date +%s) + 2)); ab_frees "never registered, stopped with TaskStop while paused"
 ab_live resumed-unlike; mkdir -p "$HOME/.claude/projects/-x-third/s3/subagents"
 echo '{"toolUseId":"toolu_other"}' > "$HOME/.claude/projects/-x-third/s3/subagents/agent-$AB_ID1.meta.json"
 ab_finish -x-other; ab_keeps "it finished there, but its earlier sessions name different calls"

@@ -73,7 +73,7 @@ PY
 
   # step.sh resolves a done step's first word with the same command; one read as an option is no commit
   (cd "$repo" && run bash "$BIN/step.sh" add d1 first >/dev/null 2>&1 && run bash "$BIN/step.sh" add d2 second >/dev/null 2>&1)
-  (cd "$repo" && run bash "$BIN/step.sh" done d1 -h >/dev/null 2>&1)
+  (cd "$repo" && run bash "$BIN/step.sh" done d1 -- -h >/dev/null 2>&1)
   (cd "$repo" && run bash "$BIN/step.sh" done d2 "$short" >/dev/null 2>&1)
   (cd "$repo" && run bash "$BIN/step.sh" add d4 fourth >/dev/null 2>&1 && run bash "$BIN/step.sh" done d4 "^$short" >/dev/null 2>&1)
   eq "$label: step done with a negated commit records no step.sha" "$(done_sha "$state" d4)" ""
