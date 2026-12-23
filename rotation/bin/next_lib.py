@@ -23,6 +23,7 @@ import sys
 
 sys.dont_write_bytecode = True
 import recover_lib  # noqa: E402
+import next_waits  # noqa: E402
 from helper_lib import MarspotError, uncollected  # noqa: E402
 from manager_auth import manager_session  # noqa: E402
 from next_panes import Panes, clock, find_manager, load_snapshot, raw_id  # noqa: E402
@@ -246,6 +247,7 @@ def is_asker(found, session, panes):
 
 
 def evaluate(reg, now, snap=None):
+    waits = []
     logged = recover_lib.read_jsonl(recover_lib.EVENTS)
     events, _ = recover_lib.split_records(logged)
     if reg is None:
@@ -256,7 +258,8 @@ def evaluate(reg, now, snap=None):
         panes = Panes(snap or load_snapshot())
         found = judge(events, logged, panes, reg, now)
         found["yours"] = is_asker(found, manager_session(events), panes)
-    return {**found, "fingerprint": fingerprint(logged, found["actor"], found["code"]), "progress": progress(logged)}
+        waits = next_waits.over(logged, panes, None if found["waiting"] else (found["manager"] or {}).get("pane"), now)
+    return {**found, "waits": waits, "fingerprint": fingerprint(logged, found["actor"], found["code"]), "progress": progress(logged)}
 
 
 def page(found, reg):

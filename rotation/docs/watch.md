@@ -63,7 +63,8 @@ One pass over the list, for launchd to start every 5 minutes; a second one start
 - The same fingerprint is reminded of when the pane has been idle for 10 minutes, again 30 minutes later, again 60 minutes later. Ten minutes after the third it is reported once and left
 - Six reminders without a round started or ended or a commit on the lane are reported too, however the fingerprint moved
 - At most 4 reminders an hour for a lane and 6 for a pane, and 12 in 24 hours for a lane; reaching the 12 is reported at most once in 24 hours. Lanes of one pane share a message
-- What is wrong with the lane or its pane (nobody to ask, a manager that cannot be told, a pane that cannot be read, no quota, a limit reached) is reported once, and again only after it was away for an hour
+- What is wrong with the lane or its pane (nobody to ask, a manager that cannot be told, a pane that cannot be read, no quota, a limit reached) is reported once, and again only after it was away for an hour. A manager that cannot be told is reported from the second pass that cannot tell it
+- A helper of the lane (its manager, or one `hardev agent launch` started) whose turn is over while a background command of its own runs is reported as `helper-waits` when nothing was written for 30 minutes, the lane recorded nothing for as long, and every remote job registered since the helper started has ended: its loop may wait for something that is over, such as a line in a log that was deleted. It is told once, to the session that launched the helper, and nothing else is done; without a pane of that session it goes with the other reports. A job nobody registered with `remote.start` is not seen
 - launchd starts it with a bare `PATH`: give the job one that holds `alt` when a project on the list is an alt repository, or that lane is logged as `not-judged`
 - A failed send is not tried again in the same pass. The third in a row is reported, and uses the reminder up
 

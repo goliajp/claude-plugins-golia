@@ -160,6 +160,24 @@ class Pass:
         e["unclear"] = {"since": was["since"] if self.now - was.get("at", 0) <= GAP else self.now, "at": self.now}
         return self.now - e["unclear"]["since"] >= UNCLEAR
 
+    def tell_parent(self, row, helper):
+        """a helper that waits for something over (next_waits): told once for each time it fell silent, to the session
+        that launched it, or with the other reports when that session has no pane any more"""
+        told = self.state.setdefault("waiters", {})
+        if told.get(helper["pane"]) == helper["written"]:
+            return
+        item = {"project": row["project"], "lane": row["lane"], "case": "helper-waits", "pane": helper["pane"], "at": self.now}
+        parent = helper["parent"] if helper["parent"] and self.panes.exists(helper["parent"]) else None
+        real = row["send"] and not self.dry
+        result = send(parent, report_text([item])) if real and parent else {}
+        if result.get("state") in ("refused", "failed"):
+            self.log(what="report-failed", to=parent, **item, **result)
+            return
+        told[helper["pane"]] = helper["written"]
+        self.log(what="report" if real else "would-report", to=parent, **item, **result)
+        if real and not parent:
+            self.state["reports"].append(item)
+
     def lane(self, row, snap_path):
         found, why = judged(row, snap_path)
         if found is None:
@@ -174,6 +192,8 @@ class Pass:
             was.update(errors=0, reported=[c for c in was["reported"] if c != "not-judged"])
             if found["code"] != "manager-unclear":
                 was.pop("unclear", None)
+        for helper in found["waits"]:
+            self.tell_parent(row, helper)
         if found["actor"] == "none":
             return
         e = self.entry_for(row, found)
@@ -283,6 +303,9 @@ class Pass:
             self.remind(pane, lanes)
         self.waits(watch)
         self.deliver_reports(watch["reportTo"])
+        waiters = self.state.get("waiters", {})
+        for name in [n for n in waiters if not self.panes.exists(n)]:
+            del waiters[name]
         gone = set(self.state["lanes"]) - {key_of(r) for r in watch["lanes"]}
         for key in gone:
             del self.state["lanes"][key]

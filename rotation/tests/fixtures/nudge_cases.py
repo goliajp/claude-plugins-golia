@@ -525,6 +525,31 @@ def marspot_down(lab):
     assert to(lab.tick(5 * MIN)) == ["proj#7"]
 
 
+def a_helper_that_waits_for_jobs_that_ended_is_told_to_its_parent(lab):
+    lane(lab, idle=2400)
+    lab.words["boss#3"] = "idle"
+    lab.helper("proj#9", "h-77", launched=6000, idle=2400, liveness="waiting_background", parent="boss#3")
+    lab.ev(6000, "agent.dispatch", dispatch={"id": "h-77", "type": "debug"})
+    lab.ev(5000, "remote.start", remote={"kind": "test", "log": "/x", "sha": "s"})
+    assert "boss#3" not in to(lab.tick())
+    lab.ev(1900, "remote.end", remote={"kind": "test", "log": "/x", "sha": "s", "status": "ok"})
+    got = [m for m in lab.tick(5 * MIN) if m["to"] == "boss#3"]
+    assert len(got) == 1 and '"case": "helper-waits", "pane": "proj#9"' in got[0]["text"], got
+    assert "boss#3" not in [who for _, who in walk(lab, 60)]
+
+
+def a_helper_that_may_still_wait_for_something_is_left(lab):
+    lane(lab, idle=2400)
+    lab.words["boss#3"] = "idle"
+    lab.helper("proj#9", "h-77", launched=6000, idle=2400, liveness="waiting_background", parent="boss#3")
+    lab.ev(6000, "agent.dispatch", dispatch={"id": "h-77", "type": "debug"})
+    assert "boss#3" not in to(lab.tick())  # it registered no job
+    lab.ev(5000, "remote.start", remote={"kind": "test", "log": "/x", "sha": "s"})
+    lab.ev(2000, "remote.end", remote={"kind": "test", "log": "/x", "sha": "s", "status": "ok"})
+    lab.ev(1000, "executor.note", note={"text": "on"})
+    assert "boss#3" not in to(lab.tick())  # the lane moved
+
+
 def two_lanes_reach_their_own_managers(lab):
     lab.wire("biz")
     lab.ev(7000, "manager.start", managerSession=SESSION), lab.ev(7000, "manager.start", "biz", managerSession=OTHER)
