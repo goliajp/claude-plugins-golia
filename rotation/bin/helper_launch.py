@@ -45,9 +45,9 @@ def arguments(argv):
     p.add_argument("--family", choices=FAMILIES)
     p.add_argument("--worktree")
     p.add_argument("--work")
-    p.add_argument("--rev", type=int, default=1)
+    p.add_argument("--rev", type=int)
     a = p.parse_args(argv)
-    if a.work is not None and not work_lib.WORK.fullmatch(a.work) or a.rev < 1:
+    if a.work is not None and not work_lib.WORK.fullmatch(a.work) or a.rev is not None and a.rev < 1:
         die("--work is a work id ([A-Za-z0-9._-]), --rev a positive number")
     if (a.step is None) != (a.attempt is None):
         die("--step and --try go together")
@@ -188,6 +188,11 @@ def enroll(a, role, row, ident, round_id, title, started):
 def judged(a, log, work, sha):
     """the work_lib verdict on this launch; prints EXISTS and exits 0 when the work runs already"""
     events = read_events(log)
+    if a.rev is None:
+        a.rev = work_lib.top_rev(events, work)
+        if old := work_lib.lower_rev_of(events, work, sha):
+            return "refuse", (f"this task file is rev {old} of {work}, whose highest is rev {a.rev}: launch the task file of "
+                              f"rev {a.rev}, or name the rev this one is with --rev")
     verdict, found = work_lib.judge(plan_review.not_cancelled(events, a.since) if a.plan else events, work, a.rev, a.attempt, sha)
     if verdict == "exists":
         print(f"EXISTS dispatch={found['id']} work={work} rev={a.rev}")
@@ -226,12 +231,13 @@ def launch(a, tables, family, caller, held, round_id, task, log, state_dir):
            "projectType": False, "mismatch": [], "held": held, "tables": tables.shas,
            **dispatch_step.tries(read_events(log), round_id, a.type, a.step, a.attempt)}
     work, compared = work_lib.work_of(a, round_id, ident)
-    doc.update(work=work, rev=a.rev, contentSha=a.plan["sha256"] if a.plan else work_lib.sha_of(a.task_file))
+    doc.update(work=work, rev=a.rev or 1, contentSha=a.plan["sha256"] if a.plan else work_lib.sha_of(a.task_file))
     if a.plan:
         doc["plan"] = a.plan
     with work_lib.locked(state_dir) if compared else contextlib.nullcontext():
         if compared and not refused:
             claim(a, log, state_dir, work, doc["contentSha"])
+            doc["rev"] = a.rev
         if record("agent.dispatch", round_id, dispatch=doc) != 0:
             die("the dispatch could not be recorded; nothing was started", 1)
     if refused:
@@ -314,11 +320,11 @@ def main(argv):
         die(e)
     ident, agent, row = done
     if agent is None:
-        print(f"QUEUED dispatch={ident} family={row['family']} model={row['model']}: marspot starts it when it has room")
+        print(f"QUEUED dispatch={ident} family={row['family']} model={row['model']} rev={a.rev or 1}: marspot starts it when it has room")
         print(f"wait: {shlex.join(hardev('agent', 'wait', ident))}")
         return 0
     print(f"LAUNCHED dispatch={ident} helper={agent['helper']['name']} agent={agent['name']} id={agent['id']} "
-          f"family={row['family']} model={row['model']} effort={row['effort']}")
+          f"family={row['family']} model={row['model']} effort={row['effort']} rev={a.rev or 1}")
     if agent["role"] == "reviewer" and not a.step and not a.plan:
         print("note: without --step and --try this review's verdict is advisory; read it in the result")
     print(f"wait: {shlex.join(hardev('agent', 'wait', ident))}")

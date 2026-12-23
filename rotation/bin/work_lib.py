@@ -49,6 +49,18 @@ def dispatches(events, work):
             and e["dispatch"].get("decision") == "allow" and e["dispatch"].get("work") == work]
 
 
+def top_rev(events, work):
+    """the rev of a launch that names none: the work's highest so far, so a new try of a revised step needs no count"""
+    return max((d.get("rev") or 1 for d in dispatches(events, work)), default=1)
+
+
+def lower_rev_of(events, work, sha):
+    """the rev below the work's highest that has this task file, when the highest has not: a launch that names no rev
+    would put the old requirement's verdict under the new one. None when there is none"""
+    revs = {d.get("rev") or 1 for d in dispatches(events, work) if d.get("contentSha") == sha}
+    return max(revs) if revs and top_rev(events, work) not in revs else None
+
+
 def judge(events, work, rev, attempt, sha):
     """what a launch of this work, rev, try and content does: (go | exists | conflict | refuse | stale, detail)"""
     known = dispatches(events, work)

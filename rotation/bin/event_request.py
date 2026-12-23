@@ -1,6 +1,6 @@
 """Validate and encode one event.sh request."""
 
-import json, os, re, subprocess, sys
+import difflib, json, os, re, subprocess, sys
 roles_tsv, events_log, kind, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(roles_tsv), 'bin'))
@@ -43,6 +43,8 @@ if isinstance(doc.get("bundle"), dict) and "auto" in doc["bundle"]:
 if isinstance(doc.get("manager"), dict) and {"replaces", "threadKind", "warning"} & doc["manager"].keys():
     fail("manager.replaces, manager.threadKind and manager.warning are assigned by the kernel")
 remote = doc.get('remote') if isinstance(doc.get('remote'), dict) else {}
+if 'logFrom' in remote:
+    fail('remote.logFrom is assigned by the kernel')
 for key in ('agent', 'note'):
     if key in doc and not isinstance(doc[key], dict):
         fail(f"{key}= must be an object (write {key}.name=... / {key}.text=...), not a bare value: readers of the log take it as one")
@@ -67,6 +69,11 @@ if kind == 'remote.start' and 'platforms' in remote:
     if not isinstance(pl, list) or not pl or not all(isinstance(p, str) and re.fullmatch(r'[A-Za-z0-9._-]+', p) for p in pl):
         fail('remote.platforms= is a non-empty list of platform names ([A-Za-z0-9._-]+): remote.platforms=list:<p>,<p>')
     remote['platforms'] = pl
+if kind == 'remote.start':
+    from dispatch_audit import read_events
+    from marker_lib import run_start
+    if begin := run_start(os.environ['AUTORUN_EVENT_PROJECT'], read_events(events_log), remote):
+        remote['logFrom'] = begin
 if kind == 'remote.lost' and remote.get('reason') not in ('ssh-255', 'no-marker'):
     fail('remote.lost needs remote.reason=ssh-255 or remote.reason=no-marker')
 if kind == 'remote.abandon' and not (remote.get('log') or (remote.get('kind') and remote.get('sha'))):
@@ -108,8 +115,20 @@ waiting = doc.get('waiting') if isinstance(doc.get('waiting'), dict) else {}
 if kind == 'remote.end' and remote.get('status') == 'ok' and str(remote.get('rc')).strip() in ('75', '124'):
     print(f"event.sh: remote.end with remote.rc={remote['rc']} is a timeout, not ok; recorded as remote.status=timeout", file=sys.stderr)
     remote['status'] = 'timeout'
-if kind == 'executor.waiting' and not ((remote.get('log') and remote.get('marker')) or doc.get('workers') or waiting.get('window') or waiting.get('manager')):
-    fail('executor.waiting needs remote.log= and remote.marker=, or workers=list:<names>, or waiting.window=<name>, or waiting.manager=true')
+if kind == 'executor.waiting' and 'process' in waiting:
+    from dispatch_audit import read_events
+    from proc_lib import same_process
+    pid = waiting['process']
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
+        fail('waiting.process=int:<pid> names a shell registered with process.start')
+    last = next((e for e in reversed(read_events(events_log)) if e.get('kind') in ('process.start', 'process.end')
+                 and isinstance(e.get('process'), dict) and e['process'].get('pid') == pid), None)
+    if last is None or last['kind'] == 'process.end' or not same_process(pid, last.get('ts')):
+        why = 'no process.start of it' if last is None else 'its process.end is recorded' if last['kind'] == 'process.end' else 'it is not running'
+        fail(f"executor.waiting waiting.process={pid}: {why}; the wait would be satisfied at once. Register the shell as it starts "
+             "(process.start process.pid=int:$$ at its top) and wait on that pid while it runs")
+if kind == 'executor.waiting' and not ((remote.get('log') and remote.get('marker')) or doc.get('workers') or waiting.get('window') or waiting.get('manager') or waiting.get('process')):
+    fail('executor.waiting needs remote.log= and remote.marker=, or workers=list:<names>, or waiting.window=<name>, or waiting.process=int:<pid>, or waiting.manager=true')
 if kind == 'executor.waiting' and waiting.get('window'):
     # a window nobody opened reads as one already closed: the wait would be satisfied at once and wake the
     # manager. a lane may wait on a window another lane opened, so every lane's log is read
@@ -190,10 +209,18 @@ if kind == 'permit.issue':
                     fail(f"permit.id '{pm['id']}' was issued before ({e.get('at')}): give this permit a new id")
     except OSError:
         pass
-# the kinds table: required fields of the kind's row; a kind with no row is written, with a line on stderr, and is
-# never counted as the executor's activity
-if kinds_lib.row(kind) is None:
-    print(f"event.sh: kind '{kind}' has no row in kinds.tsv: recorded, never counted as the executor's activity", file=sys.stderr)
+# the kinds table: required fields of the kind's row. A kind with no row, and not the project's own, is refused only in
+# a project that lists its kinds: elsewhere scripts write kinds nobody declared, and a refusal would stop them mid-run
+if kinds_lib.row(kind) is None and not kinds_lib.project_kind(kind):
+    near = difflib.get_close_matches(kind, kinds_lib.rows(), 1)
+    refused = os.environ.get('ROTATION_EVENT_KINDS') is not None
+    message = (f"unknown kind '{kind}'" + (f", did you mean {near[0]}?" if near else ': it has no row in kinds.tsv.')
+               + (' Nothing was recorded.' if refused else " Recorded, never counted as the executor's activity.")
+               + " A note goes into executor.note note.text=…; a kind of the project's own is named in"
+                 " ROTATION_EVENT_KINDS (rotation.conf)")
+    if refused:
+        fail(message)
+    print(f"event.sh: {message}", file=sys.stderr)
 gone = kinds_lib.missing(kind, doc)
 if kind == "bundle.close" and doc.get("bundleProtocol") == 2:
     gone = [field for field in gone if field != "bundle.result"]

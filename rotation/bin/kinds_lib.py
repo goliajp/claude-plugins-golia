@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The event kinds table (kinds.tsv beside bin/): who writes a kind, whether it counts as the executor's activity,
 and which fields it must carry. event.sh checks the fields; recover_lib.py and watchdog.sh split the log by the
-activity column. A kind with no row (exact, else the longest `<prefix>.*` row) never counts as activity.
+activity column. A kind with no row (exact, else the longest `<prefix>.*` row) never counts as activity; event.sh
+warns about one, and refuses it in a project that sets ROTATION_EVENT_KINDS without naming it.
 
 usage: kinds_lib.py check <kind> <json object>   exit 0 known · 3 no row (a line on stderr) · 2 a required field missing
        kinds_lib.py records                      the kinds with activity=no, one per line (exact rows only)
@@ -39,6 +40,11 @@ def row(kind):
         if r:
             return r
     return None
+
+
+def project_kind(kind):
+    """whether ROTATION_EVENT_KINDS (rotation.conf, blank-separated) names the kind, exactly or by `<prefix>.*`"""
+    return any(kind == k or k.endswith('.*') and kind.startswith(k[:-1]) for k in (os.environ.get('ROTATION_EVENT_KINDS') or '').split())
 
 
 def is_activity(kind):
