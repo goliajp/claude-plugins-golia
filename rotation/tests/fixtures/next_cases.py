@@ -48,12 +48,14 @@ HANDOVERS = (
 STOPS = (
     "no-work", "operator", "operator-stop", "operator-stop-claude-handoff", "operator-stop-switch-to-claude",
     "operator: pause development, hand over to codex", "R89 verified; no unblocked main queue item", "R90 verified, hot queue exhausted",
-    "jobs ended; no new work per devops", "机主叫停，已写 handoff", "机主说先停一下", "operator asked us to stop, handover written", "暂停", "stopped as asked, handoff written", "switch to codex")
+    "jobs ended; no new work per devops", "机主叫停，已写 handoff", "机主说先停一下", "operator asked us to stop, handover written", "暂停", "stopped as asked, handoff written", "switch to codex",
+    "handover, told to stop", "交棒，按要求停止", "收到停止指令，已交接", "handover; stopping for today as requested", "作业没有停完，机主叫停")
 UNCLEAR = (
     None, "", "handoff-waiting-rfc-approval", "Offline batch verified; awaiting site entry handoff from devops", "dispatch h-1 finished",
     "manager 2688 done: both rounds closed, kernel 2.10.1", "Waiting for operator decision on B1S1-layout; current rotation remains open",
     "Development handed over to Claude at user request", "owner-approval-required-for-close", "round paused, handover to the next manager",
-    "交棒，等待机主确认", "handover; waiting for the user to stop the job", "idle-after-quota-recovery")
+    "交棒，等待机主确认", "handover; waiting for the user to stop the job", "idle-after-quota-recovery",
+    "handover; user stopped responding", "交棒，机主没有叫停", "no work from the executor for 2h, restart needed", "handover, the operator has not told us to stop")
 
 
 def every_reason_of_a_stop(lab):
@@ -90,6 +92,31 @@ def next_manager_beside_the_one_leaving(lab):
     here(lab)
     lab.ev(400, "manager.stop", managerSession=SESSION, manager={"reason": "handover"})
     lab.helper("proj#8", launched=300)
+    expect(lab.next(), "none", waiting="next-manager")
+
+
+def the_open_pane_of_a_manager_that_handed_over_is_no_manager(lab):
+    """marspot keeps the pane until the budget ends: known by its thread, by its process start, or by its name only"""
+    for row, runs in (({"thread_id": SESSION}, True), ({"launched": 7001}, True), ({"launched": 7300}, False)):
+        lab.helpers[:] = []
+        manager(lab)
+        if runs and not lab.live:
+            lab.session(SESSION, lab.now - 7000)
+        old = lab.helper("proj#7", **{"idle": 300, **row}, state="running")
+        lab.ev(200, "manager.stop", managerSession=SESSION, manager={"reason": "handover: R162 closed"})
+        assert lab.next()["actor"] != "owner", "it still runs"
+        old["state"] = "stopped"
+        got = expect(lab.next(), "owner", "launch", pane="proj#1")
+        assert got["manager"]["where"] == "gone", got
+        old["liveness"] = "working"
+        assert lab.next()["actor"] != "owner", "it was given more to do"
+
+
+def a_stopped_manager_that_did_not_hand_over_is_still_the_manager(lab):
+    here(lab, state="stopped", idle=300)
+    expect(lab.next(), "manager", "recover", pane="proj#7")
+    lab.ev(200, "manager.stop", managerSession=SESSION, manager={"reason": "handover"})
+    lab.helper("proj#8", launched=100, state="stopped", idle=20)
     expect(lab.next(), "none", waiting="next-manager")
 
 

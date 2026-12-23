@@ -44,9 +44,14 @@ UNCLEAR_AFTER = 600  # seconds the next manager has to come up before a stop nob
 HANDOVER = re.compile(r"(^|[^a-z])hand(s|ed|ing)?[ -]?(over|off|to)([^a-z]|$)|next[ -]manager|manager[ -]window|"
                       r"交棒|交接|接棒|下一棒", re.I)
 STOPPED = re.compile(r"(operator|owner|user)\W{1,3}((said|says|asked|told|wants) (us |me )?(to )?)?(stop|paus|halt)|"
-                     r"stop(ped)?[ -](as (asked|told|requested)|on request|by (the )?(operator|owner|user))|"
-                     r"^\W*operator\W*$|叫停|喊停|(机主|用户)[^，。；,;]{0,6}停", re.I)
-ENDED = re.compile(r"no[ -]((more|further|new) )?(work|tasks?)([^a-z]|$)|no unblocked|queue (is )?(empty|exhausted)|"
+                     r"(told|asked|ordered) to (stop|pause|halt)|"
+                     r"stop(ped|ping)?( for [a-z]+( [a-z]+)?)?[ -](as (asked|told|requested)|on request|by (the )?(operator|owner|user))|"
+                     r"^\W*operator\W*$|叫停|喊停|停止(指令|命令|通知)|(按|应)[^，。；,;]{0,4}要求[^，。；,;]{0,3}停|(机主|用户)[^，。；,;]{0,6}停", re.I)
+# what looks like a stop order and is none: a denied one, and a person who no longer answers
+NO_STOP = re.compile(r"(^|[^a-z])(not|never|nobody|no one|without)( [a-z]+){0,2} (told|asked|ordered|stop(ped|ping)?|paused?)( to (stop|pause|halt))?([^a-z]|$)|"
+                     r"(operator|owner|user) (has )?stopped (respond|answer|reply|writ)ing|"
+                     r"(没有?|未|不是|并非)(人|被)?(机主|用户)?(叫|喊|说|让|要求)?[^，。；,;]{0,2}停", re.I)
+ENDED = re.compile(r"no[ -]((more|further|new) )?(work|tasks?)(?! from )([^a-z]|$)|no unblocked|queue (is )?(empty|exhausted)|"
                    r"nothing (left )?to do|(^|[^a-z])paused?([^a-z]|$)|switch(ed|ing)?[ -]to[ -](claude|codex|gemini|kimi)|"
                    r"暂停|没活|没有(工作|任务)", re.I)
 OPEN = re.compile(r"wait|approv|decision|decide|operator|owner|(^|[^a-z])user([^a-z]|$)|机主|用户|等待|审批|批准|确认|决定", re.I)
@@ -80,7 +85,7 @@ def meaning(reason):
     """what the reason of a manager's stop says: ended, handover, or unclear when it says neither or both. Only a
     plain stop by the operator outweighs the words of a handover"""
     text = reason if isinstance(reason, str) else ""
-    if STOPPED.search(text):
+    if STOPPED.search(NO_STOP.sub(" ", text)):
         return "ended"
     if HANDOVER.search(text):
         return "unclear" if ENDED.search(text) or OPEN.search(text) else "handover"
@@ -184,7 +189,8 @@ def judge(events, logged, panes, reg, now):
     if said == "ended":
         return answer("none", waiting="stopped")
     session = manager_session(events)
-    at = find_manager(panes, reg, session, registered(events, session), now)
+    left = (stop[1].get("ts") or 0) if said == "handover" else None
+    at = find_manager(panes, reg, session, registered(events, session), now, left)
     if at["where"] == "registering":
         return answer("none", waiting="next-manager", manager=at)
     if said == "unclear":
