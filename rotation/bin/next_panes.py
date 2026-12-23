@@ -128,6 +128,25 @@ class Panes:
             return entry.get("name") in (name, name.rpartition("#")[0]) or None
         return None
 
+    def beside(self, project, owner):
+        """the other panes a person opened in the project with an agent in them"""
+        inside = lambda d: isinstance(d, str) and (os.path.realpath(d) + "/").startswith(project + "/")  # noqa: E731
+        return [p for p in self.panes.values() if p["name"] != owner and not p.get("shadow") and p.get("agent") and inside(p.get("cwd"))]
+
+    def entry_of(self, name):
+        """the registry entry of the session in a pane that is no helper: a codex thread's by the pane's name, another's
+        when it is the only one left in the pane's directory. {} when that cannot be told"""
+        pane = self.panes.get(name) or {}
+        helpers = {(self.session_of(r) or {}).get("sessionId") for r in self.alive}
+        rest = [e for ident, e in self.sessions.items() if ident not in helpers]
+        if pane.get("agent") == "codex":
+            mine = [e for e in rest if e.get("marspotAgent") == "codex" and e.get("name") in (name, name.rpartition("#")[0])]
+        elif pane.get("agent") and pane.get("cwd"):
+            mine = [e for e in rest if not e.get("marspotAgent") and e.get("cwd") and os.path.realpath(e["cwd"]) == os.path.realpath(pane["cwd"])]
+        else:
+            return {}
+        return mine[0] if len(mine) == 1 else {}
+
     @staticmethod
     def basename(row):
         return row["name"].rpartition("#")[0]
@@ -145,7 +164,15 @@ class Panes:
             return self.reading(word, self.snap["at"] - idle_s if word == "idle" and isinstance(idle_s, int) else None)
         if row:
             return self.helper_state(row)
-        return self.reading({"idle": "idle", "busy": "busy", "shell": "background"}.get(self.snap["words"].get(name), "unknown"))
+        words = {"idle": "idle", "busy": "busy", "shell": "background", "waiting": "asking"}
+        word, entry = words.get(self.snap["words"].get(name), "unknown"), self.entry_of(name)
+        noted = words.get(entry.get("status"))
+        if pane.get("state") == "busy:tool_awaiting_approval" or "asking" in (word, noted):
+            return self.reading("asking")
+        if noted == "busy" and word != "unknown":
+            return self.reading("busy")
+        # between two passes a short exchange goes unseen; the registry has when the status last changed
+        return self.reading(word, (entry.get("statusUpdatedAt") or 0) // 1000 or None if noted == word else None)
 
     def helper_state(self, row):
         live, entry = row.get("liveness"), self.session_of(row) or {}
@@ -223,8 +250,12 @@ def find_manager(panes, reg, session, started, now):
         return found("registering", max(later, key=launched), "name")
     if entry:
         maybe = [r for r in unnamed if panes.basename(r) == reg["name"] and not panes.session_of(r)]
+        # nothing says in which pane it runs: the owner's only when it is the one pane it can be
+        beside = [] if owner == explicit or panes.holds(owner, ident) else panes.beside(reg["project"], owner)
+        if beside:
+            return found("unclear", beside[0])
         if not maybe and not earlier and panes.exists(owner):
-            return {"where": "owner", "pane": owner, "how": "the session runs and is no helper"}
+            return {"where": "owner", "pane": owner, "how": "the session runs, is no helper, and no other pane of the project has an agent"}
         return found("unclear", (maybe or [None])[0])
     if fresh:
         return found("unclear", fresh[0])

@@ -240,7 +240,8 @@ def worktrees(base, state=True):
         elif key == 'detached':
             cur['branch'] = None
     main = os.path.realpath(REPO)
-    out = [w for w in out if os.path.realpath(w['path']) != main]
+    # a bare main repository is listed with neither
+    out = [w for w in out if os.path.realpath(w['path']) != main and (w.get('commit') or w.get('branch'))]
     times = commit_times(sorted({w.get('commit') or w.get('branch') for w in out}))
     rows = []
     for w in out:

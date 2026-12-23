@@ -1,7 +1,8 @@
 """`hardev next`: whose move it is on this lane, and which one. Read-only.
 
 The order, the first that holds decides:
-  1 the lane is not driven: not on the watch list, paused, or its last manager event is a stop that is no handover
+  1 the lane is not driven: not on the watch list, paused, or its last manager event is a stop that says it is over;
+    a stop that tells neither an end nor a handover is devops' ten minutes later
   2 a new manager was launched under 15 minutes ago and has not registered yet: nobody
   3 one watchdog pass hits, STALE aside: that pass knows no start of its own, so a quiet remote job and a declared
     wait read as STALE there
@@ -39,8 +40,16 @@ LONGEST = 43200  # seconds a remote job or a registered shell counts as running 
 UNCOLLECTED = 600  # seconds a stopped helper may wait for the command that collects it
 LAUNCHING = 900  # seconds a dispatch may lack its helper
 WAITING_KINDS = ("operator.ask", "manager.waiting")
-HANDOVER = re.compile(r"(^|[^a-z])hand(ed)?[ -]?(over|off|to)([^a-z]|$)", re.I)
-ENDED = re.compile(r"operator|owner|user|pause|switch", re.I)
+UNCLEAR_AFTER = 600  # seconds the next manager has to come up before a stop nobody can read is told
+HANDOVER = re.compile(r"(^|[^a-z])hand(s|ed|ing)?[ -]?(over|off|to)([^a-z]|$)|next[ -]manager|manager[ -]window|"
+                      r"交棒|交接|接棒|下一棒", re.I)
+STOPPED = re.compile(r"(operator|owner|user)\W{1,3}((said|says|asked|told|wants|us|to) ){0,3}(stop|paus|halt)|"
+                     r"stop(ped)?[ -](as (asked|told|requested)|on request|by (the )?(operator|owner|user))|"
+                     r"^\W*operator\W*$|叫停|喊停|(机主|用户)[^，。；,;]{0,6}(停|暂停)", re.I)
+ENDED = re.compile(r"no[ -]((more|further|new) )?(work|tasks?)([^a-z]|$)|no unblocked|queue (is )?(empty|exhausted)|"
+                   r"nothing (left )?to do|(^|[^a-z])paused?([^a-z]|$)|switch(ed|ing)?[ -]to[ -](claude|codex|gemini|kimi)|"
+                   r"暂停|没活|没有(工作|任务)", re.I)
+OPEN = re.compile(r"wait|approv|decision|decide|operator|owner|(^|[^a-z])user([^a-z]|$)|机主|用户|等待|审批|批准|确认|决定", re.I)
 
 SHIM = "bash .claude/rotation/"
 DO = {
@@ -54,6 +63,8 @@ DO = {
     "owner-gone": "the manager's pane and the owner's pane are both gone: decide who drives this lane",
     "manager-unclear": "a helper that may be this lane's manager runs, and nothing ties it to the registration: look "
                        "before anything is started",
+    "stop-unclear": "the last manager stopped, and its reason tells neither that the lane is over nor that another manager "
+                    "follows: read it, then have the next manager started, or pause this watch",
     "mode-unsupported": "this lane sets ROTATION_BUNDLE_MODE, which the watch does not read yet",
 }
 
@@ -65,16 +76,23 @@ YOURS = {
 }
 
 
-def is_handover(reason):
-    return isinstance(reason, str) and bool(HANDOVER.search(reason)) and not ENDED.search(reason)
+def meaning(reason):
+    """what the reason of a manager's stop says: ended, handover, or unclear when it says neither or both. Only a
+    plain stop by the operator outweighs the words of a handover"""
+    text = reason if isinstance(reason, str) else ""
+    if STOPPED.search(text):
+        return "ended"
+    if HANDOVER.search(text):
+        return "unclear" if ENDED.search(text) or OPEN.search(text) else "handover"
+    return "ended" if ENDED.search(text) else "unclear"
 
 
-def stopped_for(events):
-    """the last manager event when it ends the lane, else None. A spawn or a resume after a stop is a manager again"""
-    last = next((e for e in reversed(events) if e.get("kind") in ("manager.start", "manager.spawn", "manager.resume", "manager.stop")), None)
-    if last is None or last["kind"] != "manager.stop":
-        return None
-    return None if is_handover(fields(last.get("manager")).get("reason")) else last
+def last_stop(logged):
+    """(line, event) of the last manager event when it is a stop, else None. A spawn or a resume after it is a manager
+    again"""
+    line, last = next(((n, e) for n, e in reversed(list(enumerate(logged, 1)))
+                       if e.get("kind") in ("manager.start", "manager.spawn", "manager.resume", "manager.stop")), (0, {}))
+    return (line, last) if last.get("kind") == "manager.stop" else None
 
 
 def registered(events, session):
@@ -128,9 +146,15 @@ def helpers_of(logged, panes, now):
     return done, running
 
 
+def writes(agent, now):
+    """whether the agent's transcript was written lately: it works, however long it records no event"""
+    path = recover_lib.find_transcript(agent["id"], agent["managerSession"])
+    return path is not None and now - os.path.getmtime(path) < WATCHDOG["stale"]
+
+
 def in_progress(events, rnd, stale, now):
     """why nobody has to move: what of the round runs or is waited for with an end, else None. Under STALE an executor
-    registered as running is no sign by itself"""
+    registered as running is no sign by itself, its transcript is"""
     current = [e for e in events if (e.get("ts") or 0) >= rnd["ts"]]
     if remote_running(current, stale, now):
         return "remote"
@@ -143,8 +167,8 @@ def in_progress(events, rnd, stale, now):
         return "quota"
     if any(now - p["ts"] < LONGEST for p in recover_lib.live_processes(current)):
         return "process"
-    agents = recover_lib.agents_of(events, rnd["ts"])
-    if not stale and any(a["status"] == "running" and a["inRound"] and a["role"] != "manager" for a in agents):
+    agents = [a for a in recover_lib.agents_of(events, rnd["ts"]) if a["status"] == "running" and a["inRound"] and a["role"] != "manager"]
+    if any(not stale or writes(a, now) for a in agents):
         return "agent"
     return None
 
@@ -155,12 +179,18 @@ def judge(events, logged, panes, reg, now):
         "actor": actor, "code": code, "pane": pane, "waiting": waiting, "manager": manager}
     if os.environ.get("ROTATION_BUNDLE_MODE") in ("observe", "enforce"):
         return answer("devops", "mode-unsupported")
-    if stopped_for(events):
+    stop = last_stop(events)
+    said = meaning(fields(stop[1].get("manager")).get("reason")) if stop else None
+    if said == "ended":
         return answer("none", waiting="stopped")
     session = manager_session(events)
     at = find_manager(panes, reg, session, registered(events, session), now)
     if at["where"] == "registering":
         return answer("none", waiting="next-manager", manager=at)
+    if said == "unclear":
+        if now - (stop[1].get("ts") or 0) < UNCLEAR_AFTER:
+            return answer("none", waiting="next-manager", manager=at)
+        return answer("devops", "stop-unclear", manager=at)
     reason, _ = recover_lib.watch(WATCHDOG["stale"], WATCHDOG["wake"], WATCHDOG["dirty"], 0, WATCHDOG["stopped"])
     done, running = helpers_of(logged, panes, now)
     if reason and reason != "STALE":
@@ -182,7 +212,11 @@ def judge(events, logged, panes, reg, now):
 
 
 def fingerprint(logged, actor, code):
-    """changes with every event but a declared wait, every commit of the lane, and every other move asked for"""
+    """changes with every event but a declared wait, every commit of the lane, and every other move asked for. A stop
+    nobody can read is one situation whatever follows it"""
+    if code == "stop-unclear":
+        line, last = last_stop(logged)
+        return f"v{FORMAT}:{line}:{last.get('ts') or 0}:-:{actor}:{code}"
     line, last = next(((n, e) for n, e in reversed(list(enumerate(logged, 1))) if e.get("kind") not in WAITING_KINDS), (0, {}))
     head = recover_lib.git("rev-parse", recover_lib.tip()) or "-"
     return f"v{FORMAT}:{line}:{last.get('ts') or 0}:{head[:12]}:{actor}:{code or '-'}"
@@ -234,6 +268,7 @@ def page(found, reg):
     if found["actor"] in ("manager", "owner"):
         lines.append(f"waiting for something with an end instead? `{pause} --until +7200`, then end the turn "
                      "(`--for quota` or `--for reservation` may reach 12 hours)")
+    if found["actor"] in ("manager", "owner") or found["code"] == "stop-unclear":
         lines.append(f"the operator said stop? `{pause}`")
     lines.append("this approves nothing: whatever needs a confirmation still needs it")
     return lines

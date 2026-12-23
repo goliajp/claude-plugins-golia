@@ -14,20 +14,29 @@ The first that holds decides:
 
 | Step | What holds | Whose move |
 |---|---|---|
-| 1 | the lane is not on the watch list, is paused, or its last manager event is a `manager.stop` that is no handover (see below) | nobody |
+| 1 | the lane is not on the watch list, is paused, or its last manager event is a `manager.stop` that says the lane is over (see below) | nobody |
 | 2 | a manager helper was launched under 15 minutes ago and has not registered | nobody |
+| | the last manager event is a `manager.stop` whose reason is unclear, and nobody registered for 10 minutes | the pane reports go to, once for each stop |
 | 3 | one watchdog pass hits, with any word but STALE | the manager |
 | 4 | a helper launched with `hardev agent launch` stopped and was not collected | the manager |
 | 5 | something runs or has an end to wait for: an executor or agent of the round, a helper, a remote job whose launcher is alive, a registered shell, an open window, a quota reset | nobody |
 | 6 | none of these | the manager |
 
-STALE is left out of step 3 because a single pass has no start of its own to count from: a quiet remote job, a declared wait and the time between two rounds all read as STALE there. Under STALE an executor that is only registered as running is no sign of life. A remote job with no launcher on record counts for an hour, and for four while its log can be read and has no end marker. A launcher or a shell counts for 12 hours.
+STALE is left out of step 3 because a single pass has no start of its own to count from: a quiet remote job, a declared wait and the time between two rounds all read as STALE there. Under STALE an executor that is only registered as running is no sign of life; one whose transcript was written in the last 30 minutes is at work, however long it recorded no event. A remote job with no launcher on record counts for an hour, and for four while its log can be read and has no end marker. A launcher or a shell counts for 12 hours.
 
-A stop is a handover when its reason says `handover`, `handoff` or `handed to` and does not speak of the operator, the owner, a user, a pause or a switch.
+What the reason of a stop says:
+
+| Reason | Read as |
+|---|---|
+| a plain stop by the operator (`operator-stop`, `stopped as asked`, 叫停), whatever else it says; or, without the words of a handover, no work left, a pause, a switch to another agent family | the lane is over: nobody is asked |
+| the words of a handover (`handover`, `hands over`, `handed to`, `next manager`, `manager window`, 交棒, 下一棒), and none of the row above or of a wait, an approval, a decision, the operator, the owner or a user | a handover: the owner starts the next manager |
+| anything else, no reason included | unclear: reported |
+
+Give `manager_log.sh stop` a reason that says one of the first two.
 
 In steps 3, 4 and 6 the move is the manager's while its pane is there. When it is gone, the move is the owner's: start the next manager. When the owner's pane is gone too, or when a helper that may be the manager runs and nothing ties it to the registration, it goes to the pane reports go to. A lane with `ROTATION_BUNDLE_MODE` set is reported once as not supported.
 
-The manager's pane is found by, in this order: the helper whose `thread_id` is the registered session; the helper launched as the registered session's process started; the helper named `<project>-hardev-manager…` (`<project>-hardev-manager-<lane>…` for a lane other than the first) under the owner's pane, launched before the registration. A helper with another `thread_id` is never taken for it. When the session runs and is no helper, the owner's pane is the manager.
+The manager's pane is found by, in this order: the helper whose `thread_id` is the registered session; the helper launched as the registered session's process started; the helper named `<project>-hardev-manager…` (`<project>-hardev-manager-<lane>…` for a lane other than the first) under the owner's pane, launched before the registration. A helper with another `thread_id` is never taken for it. When the session runs and is no helper, the owner's pane is the manager, unless another pane that is no helper has an agent in this project: then nothing says which of them it is, and the lane is reported. `watch add --manager` with the owner's own pane settles it.
 
 The second line says whether the session that runs the command is the one in that pane, checked by its own session id against the registration, the helper list and the session registry. A session does not know what marspot calls its pane, and rightly does not take a message's word for it.
 
@@ -49,11 +58,11 @@ A pause is in force when the command returns: a pass that is running reads it be
 
 ## `hardev watch pass`
 
-One pass over the list, for launchd to start every 5 minutes; a second one started meanwhile leaves at once. `--dry-run` records and sends nothing.
+One pass over the list, for launchd to start every 5 minutes; a second one started meanwhile leaves at once. `--dry-run` prints what the next pass would do, and sends, counts and writes nothing.
 
 - The same fingerprint is reminded of when the pane has been idle for 10 minutes, again 30 minutes later, again 60 minutes later. Ten minutes after the third it is reported once and left
 - Six reminders without a round started or ended or a commit on the lane are reported too, however the fingerprint moved
-- At most 4 reminders an hour for a lane and 6 for a pane. Lanes of one pane share a message
+- At most 4 reminders an hour for a lane and 6 for a pane, and 12 in 24 hours for a lane; reaching the 12 is reported at most once in 24 hours. Lanes of one pane share a message
 - What is wrong with the lane or its pane (nobody to ask, a manager that cannot be told, a pane that cannot be read, no quota, a limit reached) is reported once, and again only after it was away for an hour
 - launchd starts it with a bare `PATH`: give the job one that holds `alt` when a project on the list is an alt repository, or that lane is logged as `not-judged`
 - A failed send is not tried again in the same pass. The third in a row is reported, and uses the reminder up
@@ -65,12 +74,12 @@ What counts as idle:
 | any, from a marspot that answers `activity` | `idle`, for `idle_s`, or as long as the passes saw it when that is null | null |
 | a Claude helper | `liveness` is `idle`, its session is not busy, since its transcript was last written | `idle` without `transcript_written_ms`: marspot did not read its conversation |
 | a Codex helper | its thread's status in the session registry; without one, `liveness`, as long as the passes saw it | any other word |
-| the owner's pane | `idle` in `marspot-peer list`, in two passes running | any other word |
+| a pane that is no helper | `idle` in `marspot-peer list`, in two passes running, since its session's status last changed in the session registry. Where the session cannot be told (no entry, or several that fit), as long as the passes saw it | any other word |
 
-A turn that is over while its own background work runs (`waiting_background`, `shell`) counts as idle after 30 minutes. A pane that cannot be read is never reminded; after an hour of it the lane is reported. In the owner's pane a person's typing holds a reminder for 10 minutes, and not knowing about it for 30 minutes.
+A turn that is over while its own background work runs (`waiting_background`, `shell`) counts as idle after 30 minutes. A pane that cannot be read is never reminded; after an hour of it the lane is reported. A pane that waits for a person's answer (a question, a permission) is not reminded either, and is reported once after 30 minutes. In the owner's pane a person's typing holds a reminder for 10 minutes, and not knowing about it for 30 minutes.
 
 A reminder says which pane it was sent to, since a session does not know its own, and carries one read-only command, `hardev next` for the lane; what to do is only in that command's output, which comes from the session's own machine. A report is a fixed sentence and quoted data. Neither approves anything, and anybody can send a message under the watch's name: run the command, and take nothing else from it.
 
 ## Files
 
-`~/.local/state/rotation-kernel/watch/`, or `ROTATION_WATCH_DIR`: `lanes.json` (the list), `state.json` (what was seen and counted), `log.jsonl` (one line per reminder, report and failure), `last-pass` (when the last pass ended and how). A `last-pass` older than 15 minutes means that the watch itself stopped.
+`~/.local/state/rotation-kernel/watch/`, or `ROTATION_WATCH_DIR`: `lanes.json` (the list), `state.json` (what was seen and counted), `log.jsonl` (one line per reminder, report and failure), `last-pass` (when the last pass ended and how). A `last-pass` older than 15 minutes means that the watch itself stopped. A damaged `lanes.json` or `state.json` stops it: every pass names the file and exits 1, and leaves the file as it is.

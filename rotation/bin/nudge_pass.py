@@ -5,12 +5,14 @@ running.
 The same situation (one fingerprint) is reminded of when the pane has been idle for 10 minutes, 30 minutes after that
 and 60 minutes after that; still the same 10 minutes later, it is reported to the pane `report-to` names, once, and
 left. Six reminders with no round started or ended and no commit on the lane are reported too, however the fingerprint
-moved. At most 4 reminders an hour for a lane and 6 for a pane. A failed send waits for the next pass.
+moved. At most 4 reminders an hour and 12 a day for a lane, and 6 an hour for a pane. A failed send waits for the next
+pass.
 
-usage: hardev watch pass [--dry-run]     --dry-run records what every lane would get and sends nothing
+usage: hardev watch pass [--dry-run]     --dry-run prints what the next pass would do, and sends and writes nothing
 exit: 0 · 1 marspot does not answer, or a lane could not be judged · 2 usage
 """
 import collections
+import contextlib
 import json
 import os
 import subprocess
@@ -21,16 +23,18 @@ sys.dont_write_bytecode = True
 from helper_lib import MarspotError  # noqa: E402
 from next_panes import Panes, snapshot  # noqa: E402
 from nudge_send import nudge_text, report_text, send  # noqa: E402
-from nudge_store import clock, load, locked, log, pause_of, read_watch, save  # noqa: E402
+import nudge_store  # noqa: E402
+from nudge_store import clock, load, locked, pause_of, read_watch  # noqa: E402
 
 BIN = os.path.dirname(os.path.abspath(__file__))
 IDLE = 600
 BACKGROUND = 1800  # an idle turn whose own background work still runs is usually woken by that work
 STEPS = (0, 1800, 3600)  # after the reminder before
-PER_LANE, PER_PANE, HOUR = 4, 6, 3600
+PER_LANE, PER_DAY, PER_PANE, HOUR, DAY = 4, 12, 6, 3600, 86400
 NO_PROGRESS = 6
-COUNTED = ("stuck", "no-progress", "send-failed", "not-judged")  # reports with a counter of their own
+COUNTED = ("stuck", "no-progress", "send-failed", "not-judged", "stop-unclear", "pane-asking", "day-limit")  # reports with a counter of their own
 UNKNOWN = 3600
+ASKING = 1800
 UNTYPED = 1800
 GAP = 900  # an observation older than this does not continue
 FAILED = 3
@@ -63,6 +67,16 @@ class Pass:
         self.due = collections.OrderedDict()  # pane → the lanes it is reminded of
         self.failed = 0
 
+    def log(self, **line):
+        if self.dry:
+            print(json.dumps(line, ensure_ascii=False))
+        else:
+            nudge_store.log(**line)
+
+    def save(self):
+        if not self.dry:
+            nudge_store.save("state.json", self.state)
+
     # ── what each pane does ──
     def observe(self, names):
         old = self.state["panes"]
@@ -87,6 +101,10 @@ class Pass:
         p, pane = self.state["panes"][name], self.panes.panes.get(name) or {}
         if p["state"] == "unknown" and self.now - p["since"] >= UNKNOWN:
             self.report(entry, "pane-unknown", name)
+        if p["state"] == "asking" and self.now - p["since"] >= ASKING and entry.get("askingTold") != p["since"]:
+            entry["askingTold"] = p["since"]
+            entry["reported"] = [c for c in entry["reported"] if c != "pane-asking"]
+            self.report(entry, "pane-asking", name)
         if p["state"] not in ("idle", "background"):
             return p["state"]
         if p["state"] == "background" and (self.idle_for(name) < BACKGROUND or self.now - entry["since"] < IDLE):
@@ -110,10 +128,10 @@ class Pass:
     # ── what each lane gets ──
     def entry_for(self, row, found):
         lanes, key = self.state["lanes"], key_of(row)
-        mode = "send" if row["send"] and not self.dry else "record"
+        mode = "send" if row["send"] else "record"
         e = lanes.get(key) or {}
         if e.get("mode") != mode:
-            e = {"mode": mode, "hour": [], "errors": 0}
+            e = {"mode": mode, "day": [], "errors": 0}
         if e.get("progress") != found["progress"]:
             e.update(progress=found["progress"], sinceProgress=0, noProgressReported=False)
         if "reported" not in e or e["fingerprint"] != found["fingerprint"]:
@@ -131,7 +149,7 @@ class Pass:
             return
         entry["reported"].append(code)
         item = {"project": entry["project"], "lane": entry["lane"], "case": code, "pane": pane, "at": self.now, **more}
-        log(what="report" if entry["mode"] == "send" else "would-report", **item)
+        self.log(what="report" if entry["mode"] == "send" and not self.dry else "would-report", **item)
         if entry["mode"] == "send":
             self.state["reports"].append(item)
 
@@ -141,7 +159,7 @@ class Pass:
             self.failed += 1
             e = self.state["lanes"].get(key_of(row)) or self.entry_for(row, {"progress": None, "fingerprint": None})
             e["errors"] = e.get("errors", 0) + 1
-            log(what="not-judged", project=row["project"], lane=row["lane"], why=why)
+            self.log(what="not-judged", project=row["project"], lane=row["lane"], why=why)
             if e["errors"] == FAILED:
                 self.report(e, "not-judged")
             return
@@ -166,8 +184,13 @@ class Pass:
             return
         if sends and self.now - sends[-1] < STEPS[len(sends)] or self.held(pane, found["actor"], e):
             return
-        e["hour"] = [t for t in e["hour"] if self.now - t < HOUR]
-        if len(e["hour"]) >= PER_LANE:
+        e["day"] = [t for t in e.get("day", e.get("hour", [])) if self.now - t < DAY]
+        if len(e["day"]) >= PER_DAY:
+            if self.now - e.get("dayTold", 0) >= DAY:
+                e["dayTold"] = self.now
+                self.report(e, "day-limit", pane)
+            return
+        if sum(self.now - t < HOUR for t in e["day"]) >= PER_LANE:
             self.report(e, "lane-limit", pane)
             return
         self.due.setdefault(pane, []).append((row, found, e))
@@ -189,16 +212,17 @@ class Pass:
                         self.report(e, "pane-limit", pane)
                     continue
                 text = nudge_text(pane, [(r, len(e["sends"]) + 1) for r, _, e in some])
-                result = send(pane, text) if mode == "send" else {"state": "recorded"}
+                real = mode == "send" and not self.dry
+                result = send(pane, text) if real else {"state": "recorded"}
                 sent = result["state"] not in ("refused", "failed")
                 if sent:
                     seen[hours] = recent + [self.now]
                 for row, found, e in some:
-                    log(what="reminder" if mode == "send" else "would-remind", project=row["project"], lane=row["lane"], pane=pane,
+                    self.log(what="reminder" if real else "would-remind", project=row["project"], lane=row["lane"], pane=pane,
                         actor=found["actor"], action=found["code"], n=len(e["sends"]) + 1, idle=self.idle_for(pane),
                         fingerprint=found["fingerprint"], **result)
                     self.count(e, pane, sent)
-                save("state.json", self.state)
+                self.save()
 
     def count(self, e, pane, sent):
         if not sent:
@@ -209,7 +233,7 @@ class Pass:
         # the third failure in a row uses the reminder up, so that the next try waits its time
         e["failures"] = 0
         e["sends"].append(self.now)
-        e["hour"].append(self.now)
+        e["day"].append(self.now)
         e["sinceProgress"] += 1
 
     def waits(self, watch):
@@ -220,7 +244,7 @@ class Pass:
                 self.state["waits"][key_of(row)] = held["at"]
                 item = {"project": row["project"], "lane": row["lane"], "case": "waiting", "pane": None, "at": self.now,
                         "until": held["until"], "for": held["for"]}
-                log(what="report", **item)
+                self.log(what="report", **item)
                 self.state["reports"].append(item)
 
     def deliver_reports(self, target):
@@ -229,7 +253,7 @@ class Pass:
         if not queue or not target or self.dry or len(recent) >= PER_PANE:
             return
         result = send(target, report_text(queue))
-        log(what="report-sent", pane=target, cases=len(queue), **result)
+        self.log(what="report-sent", pane=target, cases=len(queue), **result)
         if result["state"] not in ("refused", "failed"):
             self.state["reports"], self.state["reportsSent"] = [], recent + [self.now]
 
@@ -251,7 +275,7 @@ class Pass:
         gone = set(self.state["lanes"]) - {key_of(r) for r in watch["lanes"]}
         for key in gone:
             del self.state["lanes"][key]
-        save("state.json", self.state)
+        self.save()
         return f"{len(rows)} lanes, {self.failed} not judged, {sum(map(len, self.due.values()))} due"
 
 
@@ -259,17 +283,20 @@ def main(argv):
     if argv not in ([], ["--dry-run"]):
         print(f"usage: {__doc__.split('usage: ')[1].rstrip()}", file=sys.stderr)
         return 2
-    with locked("pass.lock", wait=False) as mine:
+    dry = bool(argv)
+    # a dry run that held the lock would make the pass launchd starts leave
+    with contextlib.nullcontext(True) if dry else locked("pass.lock", wait=False) as mine:
         if not mine:
             print("watch pass: another pass runs")
             return 0
-        this = Pass(bool(argv))
+        this = Pass(dry)
         try:
             result = this.run()
         except (MarspotError, subprocess.TimeoutExpired) as e:
             result, this.failed = f"marspot does not answer: {e}", 1
-            log(what="no-marspot", why=str(e)[:300])
-        save("last-pass", {"ts": clock(), "result": result})
+            this.log(what="no-marspot", why=str(e)[:300])
+        if not dry:
+            nudge_store.save("last-pass", {"ts": clock(), "result": result})
     print(f"watch pass: {result}")
     return 1 if this.failed else 0
 

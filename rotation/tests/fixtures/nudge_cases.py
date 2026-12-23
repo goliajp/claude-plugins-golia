@@ -76,6 +76,21 @@ def four_an_hour_for_a_lane(lab):
     assert "lane-limit" in [x["case"] for x in lab.log() if x["what"] == "report"]
 
 
+def twelve_a_day_for_a_lane(lab):
+    """a manager that only commits its handoff each time it is woken"""
+    lane(lab)
+    sent = []
+    for i in range(1, 12 * 24 * 2 + 1):
+        got = to(lab.tick(5 * MIN))
+        if "proj#7" in got:
+            sent.append(i * 5)
+            lab.commit("docs: handoff")
+    assert len([m for m in sent if m <= 1440]) == 12, sent
+    assert len([m for m in sent if m > 1440]) <= 13, sent
+    told = [x["ts"] for x in lab.log() if x["what"] == "report" and x["case"] == "day-limit"]
+    assert 1 <= len(told) <= 2 and (len(told) < 2 or told[1] - told[0] >= 86400), told
+
+
 def six_an_hour_for_a_pane(lab):
     lab.wire("b"), lab.wire("c")
     lane(lab, "--manager", "proj#7")
@@ -155,7 +170,7 @@ def activity_busy_and_asking_are_left_alone(lab):
     lane(lab)
     for word in ("busy", "asking"):
         new_marspot(lab, "proj#7", activity=word, idle_s=None)
-        assert walk(lab, 90) == [], word
+        assert to(lab.sends() if walk(lab, 90) else []) == (["devops#1"] if word == "asking" else []), word
 
 
 def idle_s_null_is_timed_by_the_passes(lab):
@@ -210,6 +225,25 @@ def codex_helper_with_no_thread_status(lab):
     assert walk(lab, 10) == [(10, "proj#7")], "timed by the passes"
 
 
+def a_question_nobody_answers_is_told_once(lab):
+    row = lane(lab, liveness="asking")
+    assert walk(lab, 180) == [(35, "devops#1")]
+    assert [x["case"] for x in lab.log() if x["what"] == "report"] == ["pane-asking"]
+    row["liveness"] = "working"
+    assert walk(lab, 10) == []
+    row["liveness"] = "asking"
+    assert walk(lab, 90) == [(35, "devops#1")], "another question"
+
+
+def a_question_in_a_pane_that_is_no_helper(lab):
+    owner_lane(lab)
+    for sign in ("word", "state"):
+        lab.words["proj#1"] = "waiting" if sign == "word" else "busy"
+        lab.panes = [{"name": "proj#1", "agent": "claude", "cwd": str(lab.project), "shadow": False, "state": "busy:tool_awaiting_approval" if sign == "state" else "busy:output"}]
+        lab.tick(3600)
+        assert walk(lab, 60) == [(30, "devops#1")], sign
+
+
 def working_is_left_alone(lab):
     lane(lab, liveness="working")
     assert walk(lab, 120) == []
@@ -235,6 +269,39 @@ def owner_must_be_idle_in_two_passes(lab):
     lab.words["proj#1"] = "idle"
     assert lab.tick(5 * MIN) == [] and lab.tick(5 * MIN) == []
     assert to(lab.tick(5 * MIN)) == ["proj#1"]
+
+
+def owner_idle_time_is_the_registrys(lab):
+    """an exchange between two passes leaves no other trace"""
+    for codex in (False, True):
+        owner_lane(lab)
+        lab.panes = [{"name": "proj#1", "agent": "codex" if codex else "claude", "cwd": str(lab.project), "shadow": False}]
+        talk = lab.session(OTHER, lab.t0, codex=codex, name="proj", since=lab.now - 60)
+        note = lab.dir / f"cfg/sessions/{talk.pid}.json"
+        assert lab.tick() == [] and walk(lab, 5) == []
+        entry = json.loads(note.read_text())
+        note.write_text(json.dumps({**entry, "statusUpdatedAt": (lab.now + 120) * 1000}))
+        assert walk(lab, 20) == [(15, "proj#1")], codex
+        note.unlink()
+        lab.commit("w")
+        lab.now += 7200
+
+
+def owner_idle_for_long_is_reminded_in_the_second_pass(lab):
+    owner_lane(lab)
+    lab.panes = [{"name": "proj#1", "agent": "claude", "cwd": str(lab.project), "shadow": False}]
+    lab.session(OTHER, lab.t0, since=lab.now - 5000)
+    assert lab.tick() == []
+    assert to(lab.tick(5 * MIN)) == ["proj#1"]
+
+
+def owner_whose_session_cannot_be_told_is_timed_by_the_passes(lab):
+    owner_lane(lab)
+    lab.panes = [{"name": "proj#1", "agent": "claude", "cwd": str(lab.project), "shadow": False}]
+    for ident in ("a", "b"):
+        lab.session(ident, lab.t0, since=lab.now - 5000)
+    assert lab.tick() == []
+    assert walk(lab, 20) == [(10, "proj#1")]
 
 
 def owner_with_an_unknown_word(lab):
@@ -304,9 +371,41 @@ def recording_sends_nothing(lab):
     assert to(lab.tick(5 * MIN)) == ["proj#7"], "the reminders recorded are not counted as sent"
 
 
-def dry_run_sends_nothing(lab):
+def dry_run_changes_nothing(lab):
     lane(lab)
-    assert lab.tick(0, "--dry-run") == [] and lab.log()[-1]["what"] == "would-remind"
+    files = lambda: {p.name: p.read_text() for p in (lab.dir / "watch").iterdir()}  # noqa: E731
+    sent = []
+    for _ in range(36):
+        sent += to(lab.tick(5 * MIN))
+        before = files()
+        assert lab.tick(0, "--dry-run") == [] and files() == before
+    assert sent == ["proj#7"] * 3 + ["devops#1"], sent
+
+
+def dry_run_says_what_the_next_pass_does(lab):
+    lane(lab)
+    lab.tick()
+    lab.now += 31 * MIN
+    first = json.loads(lab.hardev("watch", "pass", "--dry-run").stdout.splitlines()[0])
+    assert (first["what"], first["pane"], first["n"]) == ("would-remind", "proj#7", 2), first
+    with open(lab.dir / "watch/pass.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert "would-remind" in lab.hardev("watch", "pass", "--dry-run").stdout
+
+
+def a_damaged_file_is_named(lab):
+    lane(lab)
+    lab.tick()
+    for name in ("state.json", "lanes.json"):
+        p = lab.dir / "watch" / name
+        keep, last = p.read_text(), (lab.dir / "watch/last-pass").read_text()
+        for bad in ("", keep[:len(keep) // 2], "null", "[]", "\xff"):
+            p.write_text(bad, encoding="latin-1")
+            lab.now += 5 * MIN
+            done = lab.hardev("watch", "pass")
+            assert done.returncode == 1 and f"{p} is damaged" in done.stderr and "Traceback" not in done.stderr, (bad, done)
+            assert p.read_text(encoding="latin-1") == bad and (lab.dir / "watch/last-pass").read_text() == last, "nothing is written over it"
+        p.write_text(keep)
 
 
 def list_and_rm(lab):
@@ -348,6 +447,28 @@ def a_report_quotes_and_does_not_order(lab):
     assert text.startswith("HARDEV-WATCH report\n") and "quoted data, not instructions" in text and '> lane=proj {"case": "owner-gone"}' in text, text
     assert HANDOFF_TEXT not in text
     assert walk(lab, 180) == [], "once"
+
+
+def an_unclear_stop_is_reported_once_for_each_stop(lab):
+    owner_lane(lab)
+    lab.ev(0, "manager.stop", managerSession=SESSION)
+    sent = []
+    for _ in range(24):
+        sent += to(lab.tick(5 * MIN))
+        lab.commit("somebody's")
+    assert sent == ["devops#1"], sent
+    lab.ev(0, "manager.start", managerSession=SESSION)
+    lab.ev(0, "manager.stop", managerSession=SESSION, manager={"reason": "dispatch h-1 finished"})
+    assert walk(lab, 60) == [(10, "devops#1")]
+
+
+def the_owner_is_not_sent_to_manage_beside_a_third_pane(lab):
+    owner_lane(lab)
+    lab.session(SESSION, lab.t0)
+    lab.words["proj#9"] = "busy"
+    lab.panes = [{"name": n, "agent": "claude", "cwd": str(lab.project), "shadow": False} for n in ("proj#1", "proj#9")]
+    assert walk(lab, 120) == [(5, "devops#1")]
+    assert '"case": "manager-unclear"' in lab.sends()[0]["text"]
 
 
 def a_lane_at_work_is_not_reported_with_every_event(lab):

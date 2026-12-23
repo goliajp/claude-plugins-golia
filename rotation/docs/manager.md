@@ -72,7 +72,7 @@ without bundles that sets `ROTATION_PLAN_FILE` submits that file. The rules are 
    - `IDLE` — start
 4. Re-arm the watchdog
 
-**A subagent can be continued only by the session that spawned it, or that session after `--resume`.** From any other session `SendMessage <id>` returns `No transcript found`; `recover.sh` compares the registered `managerSession` with your `CLAUDE_CODE_SESSION_ID` and offers RESUME only on a match. Changing sessions means RESPAWN, always. Stopping on purpose: `hardev manager stop <reason>`.
+**A subagent can be continued only by the session that spawned it, or that session after `--resume`.** From any other session `SendMessage <id>` returns `No transcript found`; `recover.sh` compares the registered `managerSession` with your `CLAUDE_CODE_SESSION_ID` and offers RESUME only on a match. Changing sessions means RESPAWN, always. Stopping on purpose: `hardev manager stop <reason>`; the reason starts with `handover`, `operator-stop` or `no-work`, since [the watch](watch.md) acts on it.
 
 For a standalone executor launch, set `ROTATION_AGENT_FAMILY` to the
 target family. Remove `CODEX_THREAD_ID` before starting Claude. Remove

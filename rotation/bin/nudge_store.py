@@ -37,11 +37,18 @@ def path(name):
 
 
 def load(name, empty):
+    """the file's object, `empty` when there is none. A damaged one ends the command: nothing is judged or counted on
+    a guess, and nothing is written over it"""
     try:
         with open(path(name), encoding="utf-8") as f:
-            return json.load(f)
+            value = json.load(f)
     except FileNotFoundError:
         return empty
+    except ValueError as e:
+        sys.exit(f"watch: {path(name)} is damaged: {e}")
+    if not isinstance(value, dict) or set(empty or ()) - set(value):
+        sys.exit(f"watch: {path(name)} is damaged: it does not hold what the watch writes there")
+    return value
 
 
 def save(name, value):

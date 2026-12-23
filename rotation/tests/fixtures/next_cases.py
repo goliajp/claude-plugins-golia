@@ -39,21 +39,44 @@ def stopped_by_the_manager(lab):
     expect(lab.next(), "none", waiting="stopped")
 
 
-def stop_without_a_reason_is_a_stop(lab):
-    here(lab)
-    lab.ev(5000, "manager.stop", managerSession=SESSION)
-    expect(lab.next(), "none", waiting="stopped")
+HANDOVERS = (
+    "handover", "handover-1584", "helper-budget-handoff-r161-open", "claude-handoff", "dispatch h-1 done, handed to the next manager",
+    "manager window ends 15:45 JST; R161 closed and verified, kernel switched to 2.10.3 by devops; next round r-1 left for the next manager",
+    "manager 2673 hands over: round OPEN no-git-deliverable", "handover of manager 1751 by order of devops, rounds open",
+    "budget handover: account near its stop line; both executors reported ROTATION-OPEN, no remote jobs",
+    "helper 1519: round closed, no new executor before the handover at 14:09Z", "time limit 19:26 JST; no executor running; handoff written", "交棒给下一棒")
+STOPS = (
+    "no-work", "operator", "operator-stop", "operator-stop-claude-handoff", "operator-stop-switch-to-claude",
+    "operator: pause development, hand over to codex", "R89 verified; no unblocked main queue item", "R90 verified, hot queue exhausted",
+    "jobs ended; no new work per devops", "机主叫停，已写 handoff", "机主说先停一下", "暂停", "stopped as asked, handoff written", "switch to codex")
+UNCLEAR = (
+    None, "", "handoff-waiting-rfc-approval", "Offline batch verified; awaiting site entry handoff from devops", "dispatch h-1 finished",
+    "manager 2688 done: both rounds closed, kernel 2.10.1", "Waiting for operator decision on B1S1-layout; current rotation remains open",
+    "Development handed over to Claude at user request", "owner-approval-required-for-close", "round paused, handover to the next manager",
+    "交棒，等待机主确认", "idle-after-quota-recovery")
 
 
-def handover_is_no_stop(lab):
-    for reason in ("handover", "helper-budget-handoff-r161", "dispatch h-1 done, handed to the next manager"):
-        manager(lab)
-        lab.ev(5000, "manager.stop", managerSession=SESSION, manager={"reason": reason})
-        expect(lab.next(), "owner", "launch", pane="proj#1")
-    for reason in ("operator: pause development, hand over to codex", "Development handed over to Claude at user request"):
-        manager(lab)
-        lab.ev(5000, "manager.stop", managerSession=SESSION, manager={"reason": reason})
-        expect(lab.next(), "none", waiting="stopped")
+def every_reason_of_a_stop(lab):
+    """the reasons are those on record on this machine, and what an operator's stop looks like in Chinese"""
+    here(lab, agent_alive=False)
+    for reasons, want in ((HANDOVERS, ("owner", "launch", None, "proj#1")), (STOPS, ("none", None, "stopped", None)), (UNCLEAR, ("devops", "stop-unclear", None, None))):
+        for reason in reasons:
+            lab.ev(5000, "manager.stop", managerSession=SESSION, **({} if reason is None else {"manager": {"reason": reason}}))
+            got = lab.next()
+            assert (got["actor"], got["code"], got["waiting"], got["pane"]) == want, (reason, got)
+
+
+def unclear_stop_leaves_time_for_the_next_manager(lab):
+    here(lab, agent_alive=False)
+    lab.ev(500, "manager.stop", managerSession=SESSION)
+    expect(lab.next(), "none", waiting="next-manager")
+    lab.now += 200
+    one = expect(lab.next(), "devops", "stop-unclear")
+    lab.ev(0, "doctor.result"), lab.commit("somebody's")
+    assert lab.next()["fingerprint"] == one["fingerprint"], "one stop is one situation"
+    assert "watch pause" in lab.hardev("next", "--owner", "proj#1").stdout
+    lab.helper("proj#8", launched=300)
+    expect(lab.next(), "none", waiting="next-manager")
 
 
 # ── 2 the next manager has not registered yet ──
@@ -215,6 +238,20 @@ def launched(lab, state, ago=5000, **row):
         lab.helper("proj#9", "h-1", state=state, **row)
 
 
+def quiet_executor_whose_transcript_moves(lab):
+    here(lab)
+    lab.executor(2700)
+    d = lab.dir / "cfg/projects/p" / SESSION / "subagents"
+    d.mkdir(parents=True)
+    f = d / "agent-aex.jsonl"
+    f.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "x"}}]}}) + "\n")
+    os.utime(f, (lab.now - 20, lab.now - 20))
+    assert "STALE" in lab.hardev("watch", "--once", HARDEV_KERNEL="self").stdout
+    expect(lab.next(), "none", waiting="agent")
+    os.utime(f, (lab.now - 2000, lab.now - 2000))
+    expect(lab.next(), "manager", "recover", pane="proj#7")
+
+
 def helper_gone_uncollected(lab):
     launched(lab, None)
     expect(lab.next(), "manager", "collect", pane="proj#7")
@@ -295,6 +332,30 @@ def owner_manages_the_lane_itself(lab):
     lab.session(SESSION, lab.now - 1)
     got = expect(lab.next(), "manager", "recover", pane="proj#1")
     assert got["manager"]["where"] == "owner"
+
+
+def pane(name, lab, **more):
+    return {"name": name, "shadow": False, "cwd": str(lab.project), "agent": "claude", "state": "awaiting_user", **more}
+
+
+def another_pane_of_the_project_may_be_the_manager(lab):
+    manager(lab)
+    lab.session(SESSION, lab.now - 1)
+    lab.panes = [pane("proj#1", lab), pane("proj#9", lab)]
+    expect(lab.next(), "devops", "manager-unclear")
+    expect(lab.next("--manager", "proj#1"), "manager", "recover", pane="proj#1")
+    lab.panes[1]["cwd"] += "/sub"
+    expect(lab.next(), "devops", "manager-unclear")
+    for other in ({"agent": None}, {"shadow": True}, {"cwd": str(lab.project) + "-2"}):
+        lab.panes[1] = pane("proj#9", lab, **other)
+        expect(lab.next(), "manager", "recover", pane="proj#1")
+
+
+def a_codex_manager_in_the_owners_pane_is_known_by_name(lab):
+    manager(lab, session="codex:" + CODEX)
+    lab.session(CODEX, lab.now - 1, codex=True, name="proj#1")
+    lab.panes = [pane("proj#1", lab, agent="codex"), pane("proj#9", lab)]
+    expect(lab.next(), "manager", "recover", pane="proj#1")
 
 
 def manager_gone(lab):
@@ -435,6 +496,21 @@ def dozens_of_trees_cost_no_git_call_each(lab):
     assert sum("status" in c for c in many) <= 1, many
 
 
+def a_bare_main_repository(lab):
+    """its row in the list of trees has no commit"""
+    here(lab)
+    lab.executor(8000)
+    bare, tree = lab.dir / "bare.git", lab.dir / "tree"
+    lab.git("clone", "-q", "--bare", str(lab.project), str(bare))
+    for name in ("one", "two"):
+        subprocess.run(["git", "-C", str(bare), "worktree", "add", "-q", "-b", name, str(tree / name)], check=True, stderr=subprocess.DEVNULL)
+    shutil.copytree(lab.project / ".claude", tree / "one/.claude")
+    lab.project = tree / "one"
+    expect(lab.next(), "manager", "recover", pane="proj#7")
+    done = lab.hardev("recover", HARDEV_KERNEL="self")
+    assert done.returncode == 0 and "Traceback" not in done.stderr and "two" in done.stdout, done
+
+
 def marspot_does_not_answer(lab):
     here(lab)
     (lab.standin / "down").write_text("")
@@ -448,4 +524,4 @@ def stamp(lab, ahead):
 
 
 run([v for k, v in list(globals().items()) if callable(v) and getattr(v, "__module__", "") == "__main__"
-     and k not in ("manager", "expect", "here", "launched", "stamp") and (len(sys.argv) < 2 or k in sys.argv[1:])])
+     and k not in ("manager", "expect", "here", "launched", "stamp", "pane") and (len(sys.argv) < 2 or k in sys.argv[1:])])
