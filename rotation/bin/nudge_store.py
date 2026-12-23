@@ -97,8 +97,9 @@ def hardev_path():
 
 
 def command(project, lane, *words):
-    """a call that reaches this kernel from any directory, whatever kernel the project is pinned to"""
-    return shlex.join([hardev_path(), "--project", project, *(["--lane", lane] if lane else []), *words])
+    """a call that reaches this kernel and this watch list from any directory and any session"""
+    own = os.environ.get("ROTATION_WATCH_DIR")
+    return (f"ROTATION_WATCH_DIR={shlex.quote(own)} " if own else "") + shlex.join([hardev_path(), "--project", project, *(["--lane", lane] if lane else []), *words])
 
 
 def parse_until(text, now):

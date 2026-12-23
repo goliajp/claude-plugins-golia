@@ -335,7 +335,9 @@ def the_command_of_a_reminder_runs(lab):
     lane(lab)
     line = next(l for l in lab.tick()[0]["text"].splitlines() if "bin/hardev" in l).strip()
     import subprocess
-    done = subprocess.run(["bash", "-c", line], cwd=lab.project, env=lab.env(), capture_output=True, text=True)
+    env = lab.env()
+    del env["ROTATION_WATCH_DIR"]  # the session that reads the reminder was not told of a directory of its own
+    done = subprocess.run(["bash", "-c", line], cwd=lab.project, env=env, capture_output=True, text=True)
     assert done.stdout.startswith("NEXT manager pane=proj#7"), done
 
 
