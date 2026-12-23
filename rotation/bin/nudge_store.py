@@ -6,7 +6,7 @@ $ROTATION_WATCH_DIR, else ~/.local/state/rotation-kernel/watch/:
   log.jsonl    one line per reminder, report and failed send
   last-pass    when the last pass ended, and how it went
 
-usage: hardev --project DIR [--lane L] watch add --owner PANE [--manager PANE]
+usage: hardev --project DIR [--lane L] watch add --owner PANE [--manager PANE] [--send]
        hardev --project DIR [--lane L] watch rm | resume
        hardev --project DIR [--lane L] watch pause [--until ISO|+SECONDS|EPOCH] [--for quota|reservation|other]
        hardev watch list [--json]
@@ -136,7 +136,7 @@ def options(argv, valued, flags=()):
 
 
 def add(watch, project, lane, argv):
-    opt = options(argv, ("owner", "manager"))
+    opt = options(argv, ("owner", "manager"), ("send",))
     row = find(watch, project, lane)
     if "owner" not in opt:
         raise Usage("add needs --owner PANE")
@@ -144,9 +144,9 @@ def add(watch, project, lane, argv):
     if not os.path.isfile(conf):
         raise Usage(f"no such lane: {conf} is missing")
     new = {"project": os.path.realpath(project), "lane": lane, "owner": opt["owner"], "manager": opt.get("manager"),
-           "send": False, "paused": (row or {}).get("paused")}
+           "send": "send" in opt, "paused": (row or {}).get("paused")}
     watch["lanes"] = [r for r in watch["lanes"] if r is not row] + [new]
-    return f"watching {label(new)} owner={new['owner']} reminders are only recorded"
+    return f"watching {label(new)} owner={new['owner']} " + ("reminders are sent" if new["send"] else "reminders are only recorded")
 
 
 def pause(row, argv):

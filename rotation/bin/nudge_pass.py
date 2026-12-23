@@ -7,7 +7,7 @@ and 60 minutes after that; still the same 10 minutes later, it is reported to th
 left. Six reminders with no round started or ended and no commit on the lane are reported too, however the fingerprint
 moved. At most 4 reminders an hour for a lane and 6 for a pane. A failed send waits for the next pass.
 
-usage: hardev watch pass [--dry-run]     every lane is only recorded so far: log.jsonl holds what it would have got
+usage: hardev watch pass [--dry-run]     --dry-run records what every lane would get and sends nothing
 exit: 0 · 1 marspot does not answer, or a lane could not be judged · 2 usage
 """
 import collections
@@ -20,7 +20,7 @@ import tempfile
 sys.dont_write_bytecode = True
 from helper_lib import MarspotError  # noqa: E402
 from next_panes import Panes, snapshot  # noqa: E402
-from nudge_send import nudge_text  # noqa: E402
+from nudge_send import nudge_text, report_text, send  # noqa: E402
 from nudge_store import clock, load, locked, log, pause_of, read_watch, save  # noqa: E402
 
 BIN = os.path.dirname(os.path.abspath(__file__))
@@ -109,7 +109,7 @@ class Pass:
     # ── what each lane gets ──
     def entry_for(self, row, found):
         lanes, key = self.state["lanes"], key_of(row)
-        mode = "record"  # nothing is sent yet
+        mode = "send" if row["send"] and not self.dry else "record"
         e = lanes.get(key) or {}
         if e.get("mode") != mode:
             e = {"mode": mode, "hour": [], "errors": 0}
@@ -184,7 +184,7 @@ class Pass:
                         self.report(e, "pane-limit", pane)
                     continue
                 text = nudge_text([(r, len(e["sends"]) + 1) for r, _, e in some])
-                result = {"state": "recorded", "text": text}
+                result = send(pane, text) if mode == "send" else {"state": "recorded"}
                 sent = result["state"] not in ("refused", "failed")
                 if sent:
                     seen[hours] = recent + [self.now]
@@ -218,6 +218,16 @@ class Pass:
                 log(what="report", **item)
                 self.state["reports"].append(item)
 
+    def deliver_reports(self, target):
+        queue = self.state["reports"]
+        recent = [t for t in self.state.get("reportsSent", []) if self.now - t < HOUR]
+        if not queue or not target or self.dry or len(recent) >= PER_PANE:
+            return
+        result = send(target, report_text(queue))
+        log(what="report-sent", pane=target, cases=len(queue), **result)
+        if result["state"] not in ("refused", "failed"):
+            self.state["reports"], self.state["reportsSent"] = [], recent + [self.now]
+
     def run(self):
         watch = read_watch()
         with tempfile.TemporaryDirectory() as temp:
@@ -232,6 +242,7 @@ class Pass:
         for pane, lanes in self.due.items():
             self.remind(pane, lanes)
         self.waits(watch)
+        self.deliver_reports(watch["reportTo"])
         gone = set(self.state["lanes"]) - {key_of(r) for r in watch["lanes"]}
         for key in gone:
             del self.state["lanes"][key]

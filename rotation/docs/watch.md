@@ -35,7 +35,7 @@ The manager's pane is found by, in this order: the helper whose `thread_id` is t
 
 | Command | |
 |---|---|
-| `hardev --project DIR [--lane L] watch add --owner PANE [--manager PANE]` | watch the lane. PANE is a full name, `proj#1234`. `--manager` names the pane or the label of a manager whose helper name does not say so, or one that manages several lanes. Reminders are only recorded so far: `log.jsonl` holds each one that would have gone out |
+| `hardev --project DIR [--lane L] watch add --owner PANE [--manager PANE] [--send]` | watch the lane. PANE is a full name, `proj#1234`. `--manager` names the pane or the label of a manager whose helper name does not say so, or one that manages several lanes. Without `--send` reminders are only recorded |
 | `hardev … watch rm` | stop watching |
 | `hardev … watch pause` | no reminders until `resume`: the operator said stop |
 | `hardev … watch pause --until T [--for quota\|reservation\|other]` | the lane waits for something with an end, at most 12 hours for a quota or a reservation and 2 hours otherwise. It is reported once |

@@ -62,7 +62,7 @@ trigger	gate	trig_gate.sh	-	no	env	conf	trig_gate.sh		the trigger gate alone, no
 trigger	check	check.sh	-	no	env	conf	check.sh	[RID]	the turn-end gate INV-1..6
 reap	-	kill_stray_shells.sh	-	no	env	conf	kill_stray_shells.sh		end the round's registered processes
 watch	-	watchdog.sh	-	no	env	conf	watchdog.sh	[--all] [--interval S] [--stale S] [--wake S] [--dirty S] [--once]	watch a running round, exit with the reason
-watch	add	nudge.sh	add	no	env	conf	-	--owner PANE [--manager PANE]	put the lane on the watch list of `watch pass` (its reminders are only recorded so far)
+watch	add	nudge.sh	add	no	env	conf	-	--owner PANE [--manager PANE] [--send]	put the lane on the watch list of `watch pass`; without --send reminders are only recorded
 watch	rm	nudge.sh	rm	no	env	conf	-		take the lane off the watch list
 watch	pause	nudge.sh	pause	no	env	conf	-	[--until T] [--for quota|reservation|other]	no reminders for the lane until T, or until resume
 watch	resume	nudge.sh	resume	no	env	conf	-		end the lane's pause
