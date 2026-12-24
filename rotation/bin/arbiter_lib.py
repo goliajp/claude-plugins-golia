@@ -5,7 +5,8 @@ ladder.tsv lists the rungs top to bottom; the first whose trigger holds and whos
 spent is the suggestion. The signals are facts in the log: checks (gate.end, preflight.end, remote.end of a gate,
 pre-flight or close segment, whose sha is the try's commit or a descendant of it), review.result and debug.result
 for the step and try, step.fail, quota.hit in the try, and the dispatch hook's checks (agent.deviation,
-agent.unverified) for agents dispatched for the step. A failure with a verdict (a failing check, a failing review,
+agent.unverified) for agents dispatched for the step. A failing review whose findings are all about wording is no
+failure: the try waits until the changes are recorded (step.reword). A failure with a verdict (a failing check, a failing review,
 step.fail) is the product's; one without (a job that timed out or was abandoned, an adapter exit 64/75/124/255, a
 quota, debug cause=env) is the environment's.
 
@@ -31,10 +32,9 @@ from dispatch_audit import CHECK_KINDS  # noqa: E402
 from rework_lib import calculate  # noqa: E402
 from tables_lib import Tables  # noqa: E402
 from review_accounting import Reviews  # noqa: E402
-from evidence_lib import (CHECK_REMOTES, check_of, covers, for_step, launch_of, review_events_for_arbiter,  # noqa: E402,F401
-                          review_try_matches, same, window)
-
-ENV_RC = (64, 75, 124, 255)
+from evidence_lib import (CHECK_REMOTES, check_of, covers, review_events_for_arbiter, review_try_matches,  # noqa: E402,F401
+                          same)
+from signals_lib import signals  # noqa: E402
 
 
 def ladder(kdir):
@@ -77,43 +77,6 @@ def reviewed_by(events, rv):
         if e.get('kind') == 'agent.start' and a.get('role') == 'reviewer' and who in (a.get('id'), a.get('name')):
             return True
     return False
-
-
-def signals(events, st, tr, ctx):
-    """the try's facts: hard (reasons), env (reason, what), review, debug, launch, pending (what is missing)"""
-    repo = ctx['repo']
-    chk = check_of(events, tr, repo)
-    if ctx.get('rc') in ENV_RC and covers(repo, (tr.get('done') or {}).get('sha'), ctx.get('sha')):
-        chk = {'state': 'env', 'reason': f"{ctx['after']}:rc({ctx['rc']})", 'evidence': {'rc': ctx['rc']}, 'ts': 1 << 62}
-    rv = for_step(ctx['review_events'], 'review.result', 'review', st['id'], tr)
-    dbg = for_step(events, 'debug.result', 'debug', st['id'], tr)
-    hard, env = [], None
-    if chk and chk['state'] == 'fail':
-        hard.append(chk['reason'])
-    if rv and rv.get('verdict') == 'fail':
-        hard.append(f"review:fail({rv.get('points')})")
-    if tr.get('fail') and not tr['fail']['final']:
-        quota = any(e.get('kind') == 'quota.hit' for e in window(events, st, tr))
-        if quota:
-            env = ('quota.hit', 'agent')
-        else:
-            hard.append(f"step.fail({tr['fail']['evidence']})")
-    if chk and chk['state'] == 'env':
-        env = (chk['reason'], 'job')
-    if dbg and dbg.get('cause') == 'env':
-        env = ('debug:env', 'agent')
-    pending = []
-    if not hard and not env:
-        if not tr.get('done'):
-            pending.append('step not done')
-        elif tr['done'].get('sha'):
-            if not chk:
-                pending.append('no check on its commit')
-            row = ctx['classes'].get(st.get('class') or '')
-            if row and row.get('review') == 'commit' and not (rv and rv.get('verdict') == 'pass'):
-                pending.append('review pending')
-    return {'check': chk, 'hard': hard, 'env': env, 'review': rv, 'debug': dbg, 'pending': pending,
-            'launch': launch_of(events, st, tr)}
 
 
 def flags_of(st, tr, row):
@@ -312,6 +275,7 @@ def run_step(ctx, st, events, prior):
         return [f"ARBITER to-manager step={st['id']} reason=manager ruling required after redesign {state.count}"], []
     if state.status == 'closed':
         return [], []
+    ctx = dict(ctx, reworded=state.reworded)
     if state.released >= 0:
         ctx = dict(ctx, review_events=[e for e in ctx['review_events'] if (e.get('review') or {}).get('verdict') != 'pass'
                                        or e.get('id') in state.pass_events])

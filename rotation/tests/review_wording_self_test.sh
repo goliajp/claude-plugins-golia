@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# A code review whose findings are all about wording: it does not count towards a redesign, the kernel compares the
+# commit that answers it with the reviewed one, and a change of code needs another review. One run on a git repository
+# and one on a native alt repository.
+#
+# usage: review_wording_self_test.sh [git|alt]   one of the two only, so that they can run side by side
+# exit: 0 every case passed (an absent alt is a skip) · 1 otherwise
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+BIN="$(cd "$HERE/../bin" && pwd)"
+TMP=$(mktemp -d)
+export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
+mkdir -p "$HOME"
+printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n' > "$HOME/.gitconfig"
+trap 'rm -rf "${TMP:?}"' EXIT
+export ALT_NO_DAEMON=1  # an altd started for the fixture would outlive its deleted repository
+. "$HERE/fixtures/worker_backend.sh"; worker_backend subagent
+pass=0
+fail=0
+skip=0
+eq() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); echo "ok   $1"; else fail=$((fail + 1)); printf 'FAIL %s\n     expected [%s], got [%s]\n' "$1" "$3" "$2"; fi; }
+run() {
+  env -u CODEX_THREAD_ID -u ROTATION_VCS -u ROTATION_ALT_BIN CLAUDE_CODE_SESSION_ID=s1 \
+    ROTATION_PROJECT_DIR="$REPO" ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$TMP/conf" ROTATION_PROJECT_SH=/dev/null "$@"
+}
+step_cmd() { (cd "$REPO" && run bash "$BIN/step.sh" "$@" 2>&1); }
+event() { run bash "$BIN/event.sh" "$@" 2>&1; }
+num() { grep -c "\"kind\":\"$1\"" "$STATE/events.jsonl"; }
+# has <label> <exit code> <text> <command...>: the command ends with that code and says the text
+has() {
+  local label="$BACKEND: $1" want=$2 text=$3 out rc
+  shift 3
+  out=$("$@"); rc=$?
+  case "$rc:$out" in "$want:"*"$text"*) eq "$label" yes yes ;; *) eq "$label" "$rc:$out" "$want:…$text…" ;; esac
+}
+# commit <message>: the working tree as a new commit; its id is in SHA
+commit() { (cd "$REPO" && "$VCS" add . && "$VCS" commit -m "$1") >/dev/null 2>&1; SHA=$(cd "$REPO" && "$VCS" rev-parse HEAD); }
+# source_file <number> <comment>: a file with one line of code and one comment
+source_file() { printf 'fn a() -> u32 { %s } // %s\n' "$1" "$2" > "$REPO/a.rs"; }
+new_step() { step_cmd add "$1" --class general "work on $1" >/dev/null && step_cmd start "$1" >/dev/null || eq "$BACKEND: step $1" fail ok; }
+
+# review <family> <step> <reviewer> <pass|fail> <points> [key=value ...]: a verdict on $SHA by a registered reviewer.
+# a Claude one goes through the hooks: its dispatch, and the check at its stop that makes its verdict count
+review() {
+  local family=$1 step=$2 who=$3 result=$4 points=$5
+  shift 5
+  [ "$family" = codex ] || printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_use_id":"%s","tool_input":{"subagent_type":"rotation:reviewer","description":"%s#1 review","prompt":"fixture"}}\n' \
+    "$who" "$step" | run bash "$BIN/dispatch_hook.sh" >/dev/null 2>&1 || return 9
+  event agent.start "agent.name=$who" "agent.id=a-$who" agent.role=reviewer "agent.review.dispatch=$who" \
+    "agent.review.family=$family" agent.review.type=reviewer "agent.review.step=$step" agent.review.attempt=int:1 >/dev/null || return 9
+  if [ "$family" = claude ]; then
+    printf '{"type":"assistant","effort":"medium","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"x"}]}}\n' > "$TMP/agent-a-$who.jsonl"
+    printf '{"toolUseId":"%s"}\n' "$who" > "$TMP/agent-a-$who.meta.json"
+    printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"a-%s","agent_type":"rotation:reviewer","agent_transcript_path":"%s","background_tasks":[]}\n' \
+      "$who" "$TMP/agent-a-$who.jsonl" | run bash "$BIN/subagent_stop_hook.sh" >/dev/null 2>&1 || return 9
+  fi
+  event review.result "review.step=$step" review.try=int:1 "review.reviewer=a-$who" "review.dispatch=$who" \
+    "review.verdict=$result" "review.points=int:$points" "review.sha=$SHA" "$@"
+}
+clearance() {
+  event agent.start "agent.name=$2" "agent.id=$2" agent.role=reviewer "agent.review.dispatch=$2" agent.review.family=codex \
+    agent.review.type=reviewer-plan "agent.review.step=$1" agent.review.attempt=int:1 >/dev/null || return 9
+  event design.review "design.step=$1" design.try=int:1 "design.reviewer=$2" "design.dispatch=$2" design.verdict=pass design.points=int:0
+}
+W=review.categories=list:wording
+changes() { printf '%s' "$1" > "$TMP/changes.json"; }
+ONE='[{"finding":1,"before":"one","after":"two"}]'
+reword() { step_cmd reword "$1" "$2" --changes "$TMP/changes.json"; }
+
+wording_cases() {
+  mkdir -p "$STATE" "$REPO/.claude/rotation"
+  printf 'r-wording\n' > "$STATE/rotation.current"
+  : > "$TMP/conf"
+  printf '.claude/\n' > "$REPO/.gitignore"
+  source_file 1 zero
+  commit 'feat: seed'
+  run bash "$BIN/manager_log.sh" start >/dev/null || { eq "$BACKEND: manager log" fail ok; return; }
+  changes "$ONE"
+  not_counted_cases
+  code_cases
+  record_cases
+  clearance_cases
+}
+
+not_counted_cases() {
+  new_step s1
+  source_file 1 one; commit 'feat: the fisrt one'
+  has 'a Claude reviewer writes the category' 0 'does not count towards a redesign' review claude s1 c1 fail 1 $W
+  has 'a Codex reviewer writes the category' 0 'does not count towards a redesign' review codex s1 x1 fail 1 $W
+  has 'a third review of wording' 0 'does not count' review claude s1 c2 fail 2 "$W,wording"
+  eq "$BACKEND: three reviews of wording alone return no step to design" "$(num step.redesign)" 0
+  has 'the step cannot close before the changes are recorded' 2 'asks for wording changes' step_cmd done s1 "$SHA"
+  has 'nor on a reading' 2 'asks for wording changes' step_cmd done s1 reading: 1
+  reviewed=$SHA
+  has 'the reviewed commit does not answer its own review' 2 'this is the reviewed commit' reword s1 "$reviewed"
+  source_file 1 two; commit 'feat: the first one'
+  has 'a change is recorded for each finding' 2 'no change is recorded for finding 2 of 2' reword s1 "$SHA"
+  changes '[{"finding":1,"before":"one","after":"two"},{"finding":2,"before":"fisrt","after":"first"}]'
+  has 'a comment and the commit message changed: recorded' 0 'step: reword s1' reword s1 "$SHA"
+  has 'another commit does not borrow the record' 2 'asks for wording changes' step_cmd done s1 "$reviewed"
+  has 'the arbiter asks for no retry, and for no further review' 0 'ARBITER wait step=s1 try=1 reason=no check on its commit (' step_cmd done s1 "$SHA"
+  eq "$BACKEND: the record names the review and both commits" "$(python3 - "$STATE/events.jsonl" "$reviewed" "$SHA" <<'PY'
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+step = next(r["step"] for r in rows if r["kind"] == "step.reword")
+review = [r["id"] for r in rows if r["kind"] == "review.result"][-1]
+print((step["review"], step["reviewed"], step["sha"]) == (review, *sys.argv[2:]), len(step["changes"]))
+PY
+)" "True 2"
+  changes "$ONE"
+}
+
+code_cases() {
+  local before
+  before=$(num step.redesign)
+  new_step k1
+  source_file 1 one; commit 'feat: k1'
+  review codex k1 k1-a fail 1 $W >/dev/null
+  source_file 2 two; commit 'feat: k1 reworded'
+  has 'a change of code cannot be recorded as wording' 2 'a.rs: more than comments changed' reword k1 "$SHA"
+  has 'nor can the step close on it' 2 'asks for wording changes' step_cmd done k1 "$SHA"
+  has 'another review of the commit answers it' 0 'review.result' review codex k1 k1-b pass 0
+  has 'then the step closes' 0 'step: done k1' step_cmd done k1 "$SHA"
+  new_step k2
+  has 'a finding without a category is code' 0 'review.result' review claude k2 k2-a fail 1
+  has 'a word that is no category makes every finding code' 0 'every finding counts as code' review codex k2 k2-b fail 1 review.categories=list:typo
+  eq "$BACKEND: two such reviews return the step to design" "$(num step.redesign)" "$((before + 1))"
+  new_step k3
+  review codex k3 k3-a fail 2 "$W,code" >/dev/null
+  review codex k3 k3-b fail 1 $W >/dev/null
+  eq "$BACKEND: one finding of code counts, a review of wording after it does not" "$(num step.redesign)" "$((before + 1))"
+  has 'too few categories count as code' 0 'every finding counts as code' review claude k3 k3-c fail 2 $W
+  eq "$BACKEND: the reviews of code on both sides of one of wording add up" "$(num step.redesign)" "$((before + 2))"
+  has 'a held step takes no record' 2 'held for redesign' reword k3 "$SHA"
+}
+
+record_cases() {
+  new_step r1
+  has 'nothing to record without such a review' 2 'nothing to record' reword r1 "$SHA"
+  source_file 2 one; printf 'x\n' > "$REPO/data.json"; commit 'feat: r1'
+  review claude r1 r1-a fail 1 $W >/dev/null
+  source_file 2 two; printf 'y\n' > "$REPO/data.json"; commit 'feat: r1 with data'
+  has 'a file whose comments the kernel cannot tell' 2 'data.json: the kernel cannot tell' reword r1 "$SHA"
+  printf 'x\n' > "$REPO/data.json"; printf '# new\n' > "$REPO/new.md"; commit 'feat: r1 with a new file'
+  has 'an added file' 2 'new.md: it was added' reword r1 "$SHA"
+  rm -f "${REPO:?}/new.md"; chmod +x "$REPO/a.rs"; commit 'feat: r1 with another mode'
+  has 'a changed mode' 2 'a.rs: it was added, removed, or changed its type or mode' reword r1 "$SHA"
+  chmod -x "$REPO/a.rs"; commit 'feat: r1 comment only'
+  has 'the kernel names the review, the caller cannot' 2 'assigned by the kernel' event step.reword step.id=r1 "step.sha=$SHA" "step.changes=raw:$ONE" step.review=x
+  has 'the caller cannot supply the comparison' 2 "key 'wordingCheck' is reserved" event step.reword step.id=r1 "step.sha=$SHA" "step.changes=raw:$ONE" wordingCheck=x
+  has 'the change that is left is wording' 0 'step: reword r1' reword r1 "$SHA"
+  has 'a later review of wording needs its own record' 0 'does not count' review codex r1 r1-b fail 1 $W
+  has 'so the old record does not close the step' 2 'asks for wording changes' step_cmd done r1 "$SHA"
+}
+
+clearance_cases() {
+  new_step d1
+  source_file 3 one; commit 'feat: d1'
+  review codex d1 d1-a fail 1 >/dev/null
+  review codex d1 d1-b fail 1 >/dev/null
+  clearance d1 d1-design >/dev/null
+  has 'an old commit reviewed again after the clearance' 0 'does not count' review codex d1 d1-c fail 1 $W
+  source_file 3 two; commit 'feat: d1 reworded'
+  has 'cannot be completed by wording' 2 'no new commit after the recorded design clearance' reword d1 "$SHA"
+  source_file 4 one; commit 'feat: d1 redesigned'
+  has 'the redesigned commit has only wording to change' 0 'does not count' review claude d1 d1-d fail 1 $W
+  source_file 4 two; commit 'feat: d1 redesigned, reworded'
+  has 'it is recorded' 0 'step: reword d1' reword d1 "$SHA"
+  has 'and completes the step without another review' 0 'step: done d1' step_cmd done d1 "$SHA"
+}
+
+if [ "${1:-git}" = git ]; then
+  out=$(python3 "$HERE/fixtures/comment_lexer_cases.py" "$BIN" 2>&1); rc=$?
+  eq "comments and code are told apart ($out)" "$rc" 0
+  BACKEND=git VCS=git REPO="$TMP/git" STATE="$TMP/state-git"
+  mkdir -p "$REPO" && git -C "$REPO" init -q -b develop
+  wording_cases
+fi
+if [ "${1:-alt}" = alt ]; then
+  if ALT=$(command -v alt); then
+    BACKEND=alt VCS=$ALT REPO="$TMP/alt" STATE="$TMP/state-alt"
+    mkdir -p "$REPO" && (cd "$REPO" && "$ALT" init . >/dev/null 2>&1)
+    wording_cases
+  else
+    skip=1
+    echo 'skip alt: not installed'
+  fi
+fi
+echo "review_wording_self_test: $pass passed, $fail failed, $skip skipped"
+[ "$fail" -eq 0 ]

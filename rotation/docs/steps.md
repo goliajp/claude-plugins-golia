@@ -54,7 +54,7 @@ step.sh done s3 <sha>
 | 0 | `pass` | no failure, and the records are there: a commit, a passing check on it, a passing review when the class requires one |
 | 1 | `launch-chain` | the try failed and its agent ran on the wrong model or effort, or there is no evidence of what it ran on |
 | 2 | `rerun-same` | a failure without a verdict: a job that timed out or was abandoned, an adapter exit 64, 75, 124 or 255, a quota, `debug.result cause=env` |
-| 3 | `retry-same` | a failure with a verdict (a failing gate or pre-flight, a failing review, `step.fail`) |
+| 3 | `retry-same` | a failure with a verdict (a failing gate or pre-flight, a failing review with a finding of `code`, `step.fail`) |
 | 4 | `escalate` | the same, after the retry, when the try runs below the best tier |
 | 5 | `debug` | the same, after the escalation |
 | 6 | `replan` | `debug.result cause=plan`, or a class without a debug budget after rungs 3 and 4 |
@@ -78,6 +78,40 @@ every file under it, links followed, so name none that also collects logs or oth
 and stores the sha256 of each one in place of the list. It refuses a path that is missing, unreadable, neither a file
 nor a directory, or in the reviewed commit (also through a link), and a list too long for one event (100,000 bytes,
 about 700 files).
+
+### A review with only wording to change
+
+A failed implementation review carries `review.categories=list:<word>,<word>`: `code` or `wording` for each finding, in
+the order of the findings, written by the reviewer (the `categories:` line of its result). A comment that states the
+behaviour wrongly and a document of an interface that states its contract wrongly are `code`. When every finding is
+`wording`, the review does not count towards a redesign and the arbiter suggests no retry. In every other case the
+review counts as it always did: one finding of `code` is enough, and so is a missing list, another word, or a number of
+words other than `review.points`. The event keeps what the reviewer wrote.
+
+The step cannot close until the changes are recorded, finding by finding, on the commit that holds them:
+
+```bash
+step.sh reword s3 <commit> --changes changes.json   # [{"finding": 1, "before": "old text", "after": "new text"}]
+step.sh done s3 <commit>
+```
+
+Each finding needs at least one entry; an empty `before` or `after` stands for text that was added or removed. The
+kernel compares the files of the reviewed commit with those of the new one, which may be an amended commit, and records
+`step.reword` only when nothing but comments, documents and the commit message changed:
+
+| file | what may change |
+|---|---|
+| `.rs`, `.ts`, `.mts`, `.cts`, `.js`, `.mjs`, `.cjs`, `.swift`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.m`, `.mm`, `.toml`, `.py` | comments. Not those tools read (`eslint-disable`, `noqa`, `@ts-…`, `word: …` at the start of an ordinary comment), Rust doc examples, Rust doc comments in a file that uses clap, or Python docstrings |
+| `.md`, `.markdown`, `.rst`, `.adoc` | the text, not its front matter. Not in a directory named `agents`, `commands`, `expected`, `fixtures`, `golden`, `prompts`, `roles`, `skills`, `snapshots`, `templates`, `test`, `testdata` or `tests`, and not `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` or `SKILL.md`: programs read those |
+| any other file (shell and YAML included), a file added, removed or renamed, a changed mode | nothing |
+
+A refusal does not make the review count. Have the new commit reviewed again: a pass answers the review, and another
+review of wording needs its own `step.reword`. The same holds for a review that names `review.files`, whose earlier text
+the kernel does not have, and for a commit that contains other work landed since the review: record the changes on the
+reviewed branch. After a design clearance the reviewed commit and the new one must both come after the clearance; the
+new one then closes the step without a further pass.
+
+### After a design clearance
 
 After a design clearance a pass must show something new: a commit after the clearance that no earlier review names, or,
 on an old commit (the one at the clearance included), files whose content differs from every review before the clearance
@@ -134,7 +168,8 @@ closure is saved as a rejection in the dispatch's original lane and round with t
 complete the review. The observed round's close report automatically includes the rejection and names the original
 round. Re-filling the original round also includes the later evidence.
 
-Two effective implementation review failures return a step to design and record the result ids in `step.redesign`.
+Two effective implementation review failures, those with [only wording to change](#a-review-with-only-wording-to-change)
+left out, return a step to design and record the result ids in `step.redesign`.
 While the redesign is open, the kernel refuses implementation passes and completion, including submissions from the
 executor. A qualifying design pass clears the current batch. Completion after clearance needs a fresh trusted code
 review pass for the exact new commit descended from the clearance head. A late review confirmation can reopen a

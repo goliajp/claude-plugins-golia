@@ -108,6 +108,7 @@ step	add	step.sh	add	no	env	conf	-	ID [--class C] [--plan FILE[#SEC]] [--claim G
 step	start	step.sh	start	no	env	conf	-	ID [--branch B --worktree W] [--tier T]	try 1 of a step: its base, branch and worktree (step.start)
 step	retry	step.sh	retry	no	env	conf	-	ID --as ACTION [--branch B --worktree W] [--tier T]	the next try, as a ladder action (step.try)
 step	note	step.sh	note	no	env	conf	-	ID TEXT...	a checkpoint inside a step (step.note)
+step	reword	step.sh	reword	no	env	conf	-	ID COMMIT --changes FILE	the wording changes a code review asked for, finding by finding (step.reword)
 step	done	step.sh	done	no	env	conf	-	ID EVIDENCE...	close a step; on a commit, its features (step.done, step.features)
 step	fail	step.sh	fail	no	env	conf	-	ID EVIDENCE... [--final]	a try that did not work (step.fail)
 step	replan	step.sh	replan	no	env	conf	-	ID --plan FILE[#SEC]	the step continues under a new plan version (step.replan)
