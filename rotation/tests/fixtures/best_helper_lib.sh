@@ -85,7 +85,11 @@ else:
 PY
 }
 
-# a new round r-1 managed by the family, the stand-in without helpers, on a machine whose worker implementation is helper
+# the helpers that are there: a closed one the stand-in still lists is none
+helpers() { python3 -c 'import json,os,sys; p=sys.argv[1]; print(json.dumps([r for r in (json.load(open(p)) if os.path.exists(p) else []) if r["state"] != "closed"]))' "$STANDIN/helpers.json"; }
+
+# a new round r-1 managed by the family, the stand-in without helpers, on a machine whose worker implementation is helper.
+# With a Codex manager the stand-in goes on listing closed helpers as marspot does since 0.26.0, with a Claude one not
 fresh() {
   MANAGER=$1
   n=$((n + 1))
@@ -94,6 +98,7 @@ fresh() {
   mkdir -p "$STATE"
   rm -rf "${STANDIN:?}"
   mkdir -p "$STANDIN"
+  [ "$MANAGER" = claude ] || touch "$STANDIN/keeps_closed"
   printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
   worker_backend helper "$TMP/path/marspot-peer"
   printf 'r-1\n' > "$STATE/rotation.current"

@@ -49,7 +49,7 @@ An `abandoned` end frees a committing worker's slot under `ROTATION_MAX_COMMITTE
 
 ### A helper that was not collected
 
-A helper started with `hardev agent launch` outlives the session that waits for it. `recover.sh` lists each helper dispatch with no end on record (`helpers launched and not collected`) and the `hardev agent wait <dispatch id>` that collects it; `--json` has them as `helpers`. Run the command from the session that takes the round over. The transcript column of a helper comes from marspot's list: `alive` while it runs, `unknown` when marspot does not answer or no longer lists it.
+A helper started with `hardev agent launch` outlives the session that waits for it. `recover.sh` lists each helper dispatch with no end on record (`helpers launched and not collected`) and the `hardev agent wait <dispatch id>` that collects it; `--json` has them as `helpers`. Run the command from the session that takes the round over. The transcript column of a helper comes from marspot's list: `alive` while it runs, `unknown` when marspot does not answer, has closed it or no longer lists it.
 
 ## watchdog.sh — the exit code is the notification
 

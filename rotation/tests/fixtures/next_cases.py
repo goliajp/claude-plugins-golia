@@ -312,6 +312,30 @@ def helper_stopped_uncollected(lab):
     expect(lab.next(), "manager", "collect", pane="proj#7")
 
 
+def closed(row):
+    """the row marspot goes on listing once the helper was closed"""
+    kept = {k: row[k] for k in ("name", "id", "parent", "agent", "task", "label")}
+    row.clear()
+    row.update(kept, state="closed", stopped_ms=1, result_path="/gone/results/1.md", result_sha="0" * 64, dispatch_id=None)
+
+
+def helper_closed_uncollected(lab):
+    launched(lab, "running", liveness="working")
+    closed(lab.helpers[-1])
+    expect(lab.next(), "manager", "collect", pane="proj#7")
+
+
+def a_closed_manager_is_gone(lab):
+    closed(here(lab))
+    expect(lab.next(), "owner", "launch", pane="proj#1")
+
+
+def a_closed_manager_beside_the_next_one(lab):
+    closed(here(lab))
+    lab.helper("proj#8", launched=300)
+    expect(lab.next(), "none", waiting="next-manager")
+
+
 def helper_running(lab):
     launched(lab, "running", liveness="working")
     expect(lab.next(), "none", waiting="helper")
@@ -574,4 +598,4 @@ def stamp(lab, ahead):
 
 
 run([v for k, v in list(globals().items()) if callable(v) and getattr(v, "__module__", "") == "__main__"
-     and k not in ("manager", "expect", "here", "launched", "stamp", "pane") and (len(sys.argv) < 2 or k in sys.argv[1:])])
+     and k not in ("manager", "expect", "here", "launched", "closed", "stamp", "pane") and (len(sys.argv) < 2 or k in sys.argv[1:])])
