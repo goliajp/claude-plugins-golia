@@ -11,19 +11,15 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 from pathlib import PurePosixPath
 
-from comment_lexer import SUFFIXES, Unclear, code_of
-from document_prose import SUFFIXES as DOCUMENTS
-from document_prose import code_of_document
+from comment_lexer import SUFFIXES, Unclear, rust_strings, short_change, split
 from review_identity import fields
 
 # a file under these names is the input of a program or a test, comments included
 FIXTURES = {"expected", "fixtures", "golden", "prompts", "snapshots", "templates", "testdata"}
-READ_BY_PROGRAMS = FIXTURES | {"agents", "commands", "instructions", "memory", "output-styles", "roles", "rules", "skills",
-                               "test", "tests"}
-INSTRUCTIONS = re.compile(r"(?<![a-z])(?:agents?|claude|codex|copilot|cursor|gemini|kimi|qwen|skill|instructions?|prompts?|"
-                          r"memory|rules?)(?![a-z])")
 # Rust macros that compile the text of another file in; a derive of a template or an embedded directory does too
 INCLUDES = re.compile(r"\binclude\w*\s*!|[Ee]mbed|\bTemplate\b")
+# an embedded directory without a name: the package itself, or one above it
+WHOLE_PACKAGE = re.compile(r'(?:\bfolder\s*=|\binclude_dir\w*\s*!\s*[(\[{])\s*r?#*"(?:\$\{?\w+\}?)?[./]*"')
 FILE_MODES = {"100644", "100755"}
 
 
@@ -83,23 +79,33 @@ class Commits:
     def message(self, sha):
         return self.run("cat-file", "-p", sha).partition(b"\n\n")[2].strip()
 
-    def including(self, sha):
-        """the Rust files of a commit that may compile in the text of others"""
-        if self.alt:
-            found = list(self.rust_blobs(sha + "^{tree}"))
-        else:
-            grep = subprocess.run([self.vcs, "-C", self.project, "grep", "-l", "-z", "--full-name",
-                                   "--no-recurse-submodules", "-E", "-e", "include|[Ee]mbed|Template", sha, "--", ":(top)*.rs"],
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if grep.returncode > 1:
-                raise subprocess.CalledProcessError(grep.returncode, "grep", stderr=grep.stderr)
-            found = [os.fsdecode(name) for name in grep.stdout.split(b"\0") if name]
+    def rust_sources(self, sha):
+        """the text of every Rust file of a commit"""
+        blobs = sorted(set(self.rust_blobs(sha + "^{tree}") if self.alt else self.listed_rust_blobs(sha)))
+        if not self.alt:
+            return self.batch(blobs)
         with ThreadPoolExecutor(8) as pool:
-            texts = pool.map(lambda name: self.run("cat-file", "-p", name).decode(errors="replace"), found)
-            return [text for text in texts if INCLUDES.search(text)]
+            return list(pool.map(lambda oid: self.run("cat-file", "-p", oid).decode(errors="replace"), blobs))
+
+    def listed_rust_blobs(self, sha):
+        for row in self.run("ls-tree", "-r", "-z", "--full-tree", sha).split(b"\0"):
+            head, _, name = row.partition(b"\t")
+            if name.endswith(b".rs") and head.split()[1] == b"blob":
+                yield head.split()[2].decode()
+
+    def batch(self, blobs):
+        out = subprocess.run([self.vcs, "-C", self.project, "cat-file", "--batch"], input="\n".join(blobs).encode(),
+                             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        texts, at = [], 0
+        for _ in blobs:
+            start = out.index(b"\n", at) + 1
+            at = start + int(out[at:start].split()[2])
+            texts.append(out[start:at].decode(errors="replace"))
+            at += 1
+        return texts
 
     def rust_blobs(self, tree):
-        """the blobs of the Rust files at or under a tree; alt has no command that lists or searches a commit"""
+        """the blobs of the Rust files at or under a tree; alt has no command that lists a commit"""
         for row in self.run("cat-file", "-p", tree).decode(errors="replace").splitlines():
             (_, kind, oid), name = row.split("\t")[0].split(" "), row.split("\t")[1].strip('"')
             if kind == "tree":
@@ -109,42 +115,52 @@ class Commits:
 
 
 class Included:
-    """the names that the Rust files of a commit may compile in as text"""
+    """the files that the Rust files of a commit may compile in as text"""
 
     def __init__(self, commits, sha):
-        self.commits, self.sha = commits, sha
+        self.commits, self.sha, self.strings = commits, sha, {}
 
     @cached_property
     def sources(self):
-        return self.commits.including(self.sha)
+        """every Rust file when one of them can compile in other files, else none"""
+        texts = self.commits.rust_sources(self.sha)
+        return texts if any(map(INCLUDES.search, texts)) else []
 
-    def names(self, path):
-        """whether one of these files names the path: a document also by its stem or a directory, which a macro may join"""
+    def problem(self, path):
+        """a macro may get the name from another file, or name a directory only"""
+        if not self.sources:
+            return None
         name = PurePosixPath(path)
-        words = {name.name} | ({name.stem, *name.parts[:-1]} if name.suffix.lower() in DOCUMENTS else set())
-        wanted = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(words))) + r")(?!\w)", re.I)
-        return any(wanted.search(text) for text in self.sources)
+        if name.suffix.lower() != ".rs" or any(map(WHOLE_PACKAGE.search, self.sources)):
+            return "a Rust file of this commit compiles in the text of other files"
+        wanted = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, {name.name, *name.parts[:-1]})) + r")(?!\w)", re.I)
+        for at, text in enumerate(self.sources):
+            if wanted.search(text):
+                if at not in self.strings:
+                    self.strings[at] = rust_strings(text)
+                if wanted.search(self.strings[at]):
+                    return "a Rust file may compile its text in: a string names the file or a directory above it"
+        return None
 
 
 def file_problem(path, before, after):
     """why the change of one file is not only one of wording, None when it is"""
     name = PurePosixPath(path)
     suffix, above = name.suffix.lower(), {part.lower() for part in name.parts[:-1]}
-    if suffix in DOCUMENTS:
-        if INSTRUCTIONS.search(name.name.lower()) or READ_BY_PROGRAMS & above or any(p.startswith(".") for p in name.parts):
-            return "programs, agents or tests read this document"
-        read, what = code_of_document, "more than prose changed (code blocks, front matter and markup count as code)"
-    elif suffix in SUFFIXES:
-        if FIXTURES & above or {"tests", "ui"} <= above:
-            return "programs or tests read this file as it is"
-        read, what = code_of, ("more than whole-line comments changed (documentation comments, block comments, "
-                               "comments behind code and comments that tools read count as code)")
-    else:
-        return "the kernel cannot tell comments from code in this kind of file"
+    if suffix not in SUFFIXES:
+        return "only the comments of Rust and Python files count as wording"
+    if FIXTURES & above or {"tests", "ui"} <= above:
+        return "programs or tests read this file as it is"
     try:
-        return what if read(suffix, before) != read(suffix, after) else None
+        (was, old), (now, new) = split(suffix, before), split(suffix, after)
     except Unclear as why:
         return f"wording and code cannot be told apart: {why}"
+    if was != now:
+        return ("more than whole-line comments changed (documentation comments, block comments, comments behind code and "
+                "comments that tools read count as code)")
+    if line := short_change(old, new):
+        return f"a changed comment line has fewer than three words and may be meant for a tool: {line}"
+    return None
 
 
 def commits_problem(commits, old, new):
@@ -158,7 +174,7 @@ def commits_problem(commits, old, new):
         for path, plain, was, now in changed:
             why = "it was added, removed, or changed its type or mode" if not plain else \
                 file_problem(path, commits.text(was), commits.text(now)) \
-                or ("a Rust file compiles its text in" if included.names(path) else None)
+                or included.problem(path)
             if why:
                 return f"{path}: {why}"
     except UnicodeDecodeError:

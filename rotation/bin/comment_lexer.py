@@ -1,6 +1,6 @@
 """The lines of a source file without its ordinary whole-line comments, to tell a change of wording from one of code.
 
-Only `//` lines in Rust and `#` lines in Python and TOML are left out. Every other comment (documentation, a block
+Only `//` lines in Rust and `#` lines in Python are left out. Every other comment (documentation, a block
 comment, one behind code) stays, and a file that cannot be read with certainty raises Unclear: taking wording for code
 costs one more review, the other mistake lets a change of code pass unreviewed.
 """
@@ -9,29 +9,34 @@ import ast
 import io
 import re
 import tokenize
+from difflib import SequenceMatcher
 
-SUFFIXES = {".rs": "rust", ".py": "python", ".toml": "toml"}
+SUFFIXES = {".rs": "rust", ".py": "python"}
 # a comment with one of these anywhere is read by a compiler, a linter, a test runner or another tool
 WORDS = re.compile(
-    r"[@#]\w|#:|-\*-|%%|<reference|//[@~]|\b(?:no ?qa|nosec|no ?lint|no ?inspection|pragma|coding|type:|fmt:|isort|mypy|"
-    r"pyright|pylint|flake8|ruff|yapf|black:|doctest|eslint|oxlint|biome|prettier|js[hl]int|tslint|deno-|istanbul|"
-    r"[cv]8 ignore|webpack|globals?\b|fall\W*through|[lg]cov|grcov|llvm-cov|tarpaulin|coverage|no\W*cover|cov:|"
-    r"swift-?lint|swift-?format|swift-|clang-|rustfmt|clippy|codegen|carve-out|(?:code|auto)\W*generated|"
-    r"do not (?:edit|modify)|(?:end)?region\b|anchor|spdx|copyright|licen[sc]e|safety|run:|check-pass|run-pass|cspell|"
-    r"spell-?check|codespell|typos|taplo|renovate|dependabot|cargo-|semgrep|sonar|codeql|lgtm|gitleaks|skipcq)|__pure__|"
+    r"[@#]\w|#:|-\*-|%%|<reference|//[@~]|\b(?:no-?)?(?:pragma|coding|type:|fmt:|"
+    r"isort|mypy|pyright|pyre-|pyrefly|pytype|pylint|flake8|ruff|yapf|autopep8|black:|bandit|sourcery|doctest|eslint|oxlint|"
+    r"biome|dprint|prettier|js[hl]int|tslint|deno-|istanbul|[cv]8 ignore|webpack|globals?\b|fall\W*through|[lg]cov|grcov|"
+    r"llvm-cov|tarpaulin|coverage|cov:|swift-?lint|swift-?format|swift-|clang-|rustfmt|clippy|miri|kani|cbindgen|bindgen|"
+    r"codegen|carve-out|(?:code|auto)\W*generated|do not (?:edit|modify)|(?:end)?region\b|anchor|spdx|copyright|licen[sc]e|"
+    r"safety|run:|cspell|spell-?check|codespell|typos|taplo|tidy-|keep-sorted|renovate|dependabot|release-please|"
+    r"bump-?(?:my-)?version|cargo-|semgrep|sonar|codeql|lgtm|gitleaks|trufflehog|checkov|trivy|snyk|skipcq|"
+    r"(?:build|check|run)-(?:pass|fail|flags|rustfix)|(?:ignore|only|needs|disable|enable|allow|skip|suppress|expect)-\w)|"
+    r"\bno[ -]?(?:qa|sec|lint|inspection|pycln|sort|reorder)\b|\bnolint|\bno\W*cover|\w-(?:ignore|disable|enable|skip|suppress)\b|__pure__|"
     r"_(?:excl|start|stop|end)_", re.I)
 # `word: …` and `word=…` at the start of a comment, or of a second one behind it, is the form of a setting
 SETTING = re.compile(r"(?:^\s*|#|//)\W*[a-z][\w-]*\s?[:=](?![:=])", re.M)
 # a comment line more or less changes what these return
-LINE_NUMBERS = re.compile(r"\bline!|Location::caller|\.line\(\)|lineno|currentframe|getsource")
-TOML = re.compile(r'''(?P<comment>\#[^\n]*) | """(?:[^\\]|\\.)*?"{3,5} | \'\'\'.*?'{3,5}
-                      | "(?!"")(?:[^"\\\n]|\\.)*" | '(?!\'\')[^'\n]*' | [^"'\#]+''', re.X | re.S)
+LINE_NUMBERS = re.compile(r"\bline!|Location::caller|\.line\(\)|lineno")
+# a program with one of these may read its own source, comments included
+READS_ITSELF = {"rust": re.compile(r"\bfile!"),
+                "python": re.compile(r"__file__|argv\[0\]|\binspect\b|linecache|currentframe|getsource|getcomments|get_source")}
 RUST = re.compile(r'''(?P<comment>//[^\n]*) | (?P<block>/\*) | (?:b|c)?r(?P<hashes>\#*)"(?:.*?)"(?P=hashes)
                       | "(?:[^"\\]|\\.)*" | '(?:\\.[^'\n]*|[^\\'\n])' | \w+ | [^"\w]''', re.X | re.S)
 
 
 class Unclear(Exception):
-    """the file cannot be split into code and comments, or code blocks and prose, with certainty"""
+    """the file cannot be split into code and comments with certainty"""
 
 
 def block_end(text, at):
@@ -44,24 +49,25 @@ def block_end(text, at):
     raise Unclear("a block comment is not closed")
 
 
-def comments(pattern, text):
-    """the offsets at which the line comments of a Rust or TOML file begin"""
+def rust_parts(text):
+    """[(offset, token)] of a Rust file; a block comment is left out"""
     at = 0
     while at < len(text):
-        if not (found := pattern.match(text, at)):
+        if not (found := RUST.match(text, at)):
             raise Unclear("a string is not closed")
-        if found["comment"]:
-            yield at
-        at = block_end(text, at) if found.groupdict().get("block") else found.end()
+        if found["block"]:
+            at = block_end(text, at)
+            continue
+        yield at, found[0]
+        at = found.end()
 
 
-def whole_lines(pattern, text):
-    """the numbers of the lines that hold nothing but a line comment"""
-    line = last = 0
-    for at in comments(pattern, text):
-        line, last = line + text.count("\n", last, at), at
-        if not text[text.rfind("\n", 0, at) + 1:at].strip():
-            yield line
+def rust_strings(text):
+    """the string literals of a Rust file, one per line; all of its text when it cannot be split"""
+    try:
+        return "\n".join(part for _, part in rust_parts(text) if re.match(r'(?:b|c)?r?#*"', part))
+    except Unclear:
+        return text
 
 
 def python_lines(text):
@@ -88,10 +94,12 @@ def rust_lines(text):
         raise Unclear("it is a script with a header")
     if re.search(r"//~|^\s*//@", text, re.M):
         raise Unclear("comments hold what a compiler test expects")
-    lines = text.split("\n")
-    for at in whole_lines(RUST, text):
-        if not lines[at].lstrip().startswith(("///", "//!")):
-            yield at
+    line = last = 0
+    for at, part in rust_parts(text):
+        if part.startswith("//"):
+            line, last = line + text.count("\n", last, at), at
+            if not part.startswith(("///", "//!")) and not text[text.rfind("\n", 0, at) + 1:at].strip():
+                yield line
 
 
 def blocks(numbers):
@@ -106,20 +114,40 @@ def blocks(numbers):
         yield run
 
 
-def code_of(suffix, text):
-    """what is left of a source file without its whole-line comments, comparable with another version of it"""
+def split(suffix, text):
+    """(code, remarks): what is left of a source file without its whole-line comments, comparable with another version of
+    it, and for each line left, and the end, the comment lines that were above it"""
     if "\0" in text or re.search("\r(?!\n)", text):
         raise Unclear("a NUL byte or an unusual line ending")
     lang, lines = SUFFIXES[suffix], text.split("\n")
-    numbers = {"rust": rust_lines, "python": python_lines, "toml": lambda source: whole_lines(TOML, source)}[lang](text)
+    if READS_ITSELF[lang].search(text):
+        raise Unclear("the program may read its own source")
     dropped = set()
-    for run in blocks(numbers):
+    for run in blocks({"rust": rust_lines, "python": python_lines}[lang](text)):
         # the line above the comment is looked at too
         if any(line.rstrip().endswith("\\") for line in lines[max(run[0] - 1, 0):run[-1] + 1]):
             raise Unclear("a line next to a comment ends in a backslash")
         body = "\n".join(lines[at] for at in run)
         if not WORDS.search(body) and not SETTING.search(body):
             dropped.update(run)
-    kept = [line for at, line in enumerate(lines) if at not in dropped]
+    kept, remarks = [], [[]]
+    for at, line in enumerate(lines):
+        if at in dropped:
+            remarks[-1].append(line)
+        else:
+            kept.append(line)
+            remarks.append([])
     # a shebang works on the first line only
-    return lines[0] if lines[0].startswith("#!") else "", len(lines) if LINE_NUMBERS.search(text) else 0, kept
+    first = lines[0] if lines[0].startswith("#!") else ""
+    return (first, len(lines) if LINE_NUMBERS.search(text) else 0, kept), remarks
+
+
+def short_change(before, after):
+    """the first comment line that differs between the remarks of two versions with the same code and has fewer than
+    three words separated by spaces: a comment for a tool is mostly that short"""
+    for old, new in zip(before, after):
+        for tag, i, j, k, m in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+            for line in old[i:j] + new[k:m] if tag != "equal" else ():
+                if sum(any(c.isalnum() for c in word) for word in line.split()) < 3:
+                    return line.strip()
+    return None

@@ -102,27 +102,32 @@ kernel compares the files of the reviewed commit with those of the new one, whic
 | where | what may change |
 |---|---|
 | the commit message | everything, also when no file changed |
-| `.md`, `.markdown`, `.rst`, `.adoc` | prose. Not code blocks, front matter, HTML or template markup |
 | `.rs` | lines that hold only a `//` comment |
-| `.py`, `.toml` | lines that hold only a `#` comment |
+| `.py` | lines that hold only a `#` comment |
 
 Everything else is code, and so is whatever the kernel cannot tell apart with certainty:
 
-- in Rust `///`, `//!` and `/* … */`; in every language a comment behind code on the same line; a blank line in a source
+- files of any other kind, Markdown and TOML included; a file added, removed or renamed; a changed mode
+- a changed comment line that has fewer than three words, separated by spaces, before or after the change
+- in Rust `///`, `//!` and `/* … */`; in both languages a comment behind code on the same line; a blank line in a source
   file
 - a block of comment lines with a word that tools read anywhere in it (`noqa`, `type:`, `NOLINT`, `SAFETY`, `@…`), or
   that begins like a setting (`word: …`, `word=…`)
 - a comment next to a line that ends in a backslash; a file with a NUL byte; a Python file with `# /// script` or an
   encoding line
-- a document that agents or programs read: an instruction file such as `CLAUDE.md` or `copilot-instructions.md`, and any
-  under a directory whose name begins with a dot or is `agents`, `commands`, `instructions`, `memory`, `output-styles`,
-  `roles`, `rules`, `skills`, `test` or `tests`
-- any file under `expected`, `fixtures`, `golden`, `prompts`, `snapshots`, `templates` or `testdata`, or named in a Rust
-  file that uses `include_str!`, another `include…!` macro, an embedding or a template
-- files of any other kind; a file added, removed or renamed; a changed mode
+- a program that may read its own source: a Python file with `__file__`, `argv[0]`, `inspect` or `linecache`, a Rust file
+  with `file!`
+- any file under `expected`, `fixtures`, `golden`, `prompts`, `snapshots`, `templates` or `testdata`, or under `tests/ui`
+- when any Rust file of the commit uses `include_str!`, another `include…!` macro, an embedding or a template: every
+  Python file, and every Rust file whose name, or the name of a directory above it, is in a string of any Rust file
+
+The kernel does not see that another program reads a source file in some other way, for example a script that prints it.
 
 A commit with the same files and message as the reviewed one is refused, and so is every record while a review with a
-finding of `code` on the same commit has no later pass: the arbiter then goes by that review.
+finding of `code` on the same commit has no later pass: the arbiter then goes by that review. This holds for the same
+commit only, and for a commit already recorded as its rewording. When a finding of `code` is on one commit and a later
+commit that was not recorded gets a review of wording, the kernel does not hold the earlier finding against it, because
+that review covers the later commit.
 
 A refusal does not make the review count. Have the new commit reviewed again: a pass answers the review, and another
 review of wording needs its own `step.reword`. The same holds for a review that names `review.files`, whose earlier text

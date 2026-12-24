@@ -36,7 +36,7 @@ has() {
 # commit <message>: the working tree as a new commit; its id is in SHA
 commit() { (cd "$REPO" && "$VCS" add . && "$VCS" commit -m "$1") >/dev/null 2>&1; SHA=$(cd "$REPO" && "$VCS" rev-parse HEAD); }
 # source_file <number> <comment>: a file with one line of comment and one of code
-source_file() { printf '// %s\nfn a() -> u32 { %s }\n' "$2" "$1" > "$REPO/a.rs"; }
+source_file() { printf '// the comment says %s\nfn a() -> u32 { %s }\n' "$2" "$1" > "$REPO/a.rs"; }
 new_step() { step_cmd add "$1" --class general "work on $1" >/dev/null && step_cmd start "$1" >/dev/null || eq "$BACKEND: step $1" fail ok; }
 
 # stopped <reviewer>: the hook sees a Claude reviewer end, which confirms its verdict
@@ -150,7 +150,7 @@ record_cases() {
   source_file 2 one; printf 'x\n' > "$REPO/data.json"; commit 'feat: r1'
   review claude r1 r1-a fail 1 $W >/dev/null
   source_file 2 two; printf 'y\n' > "$REPO/data.json"; commit 'feat: r1 with data'
-  has 'a file whose comments the kernel cannot tell' 2 'data.json: the kernel cannot tell' reword r1 "$SHA"
+  has 'a file whose comments the kernel cannot tell' 2 'data.json: only the comments of Rust and Python files' reword r1 "$SHA"
   printf 'x\n' > "$REPO/data.json"; printf '# new\n' > "$REPO/new.md"; commit 'feat: r1 with a new file'
   has 'an added file' 2 'new.md: it was added' reword r1 "$SHA"
   rm -f "${REPO:?}/new.md"; chmod +x "$REPO/a.rs"; commit 'feat: r1 with another mode'
@@ -258,17 +258,35 @@ two_reviewers_cleared_cases() {
   has 'a later finding of code on the recorded commit takes the record away' 2 'requires a fresh code review pass' step_cmd done c3 "$SHA"
 }
 
+# included <step> <file> <first line>: a review of wording, then a commit that changes only a comment of that file
+included() {
+  new_step "$1"
+  printf '%s one\n' "$3" > "$REPO/$2"; commit "feat: $1"
+  review codex "$1" "$1-a" fail 1 $W >/dev/null
+  printf '%s two\n' "$3" > "$REPO/$2"; commit "feat: $1 reworded"
+}
+
 included_cases() {
-  new_step i1
-  mkdir -p "$REPO/src" "$REPO/docs"
-  printf '#![doc = include_str!("../README.md")]\n' > "$REPO/src/lib.rs"
-  printf 'one\n' > "$REPO/README.md"; printf 'one\n' > "$REPO/docs/guide.md"
-  commit 'feat: i1'
-  review codex i1 i1-a fail 1 $W >/dev/null
-  printf 'two\n' > "$REPO/docs/guide.md"; commit 'feat: i1 guide'
-  has 'a document no Rust file includes' 0 'step: reword i1' reword i1 "$SHA"
-  printf 'two\n' > "$REPO/README.md"; commit 'feat: i1 readme'
-  has 'a document a Rust file includes' 2 'README.md: a Rust file compiles its text in' reword i1 "$SHA"
+  mkdir -p "$REPO/src" "$REPO/help" "$REPO/config" "$REPO/scripts" "$REPO/plain"
+  included i1 scripts/r.py '# the comment says'
+  has 'a Python file, nothing is embedded' 0 'step: reword i1' reword i1 "$SHA"
+  printf 'macro_rules! page { ($p:literal) => { include_str!($p) } }\n' > "$REPO/src/mac.rs"
+  printf 'page!("../help/usage.rs");\n' > "$REPO/src/lib.rs"
+  included i2 help/usage.rs '// the comment says'
+  has 'a file named to a macro of another file' 2 'help/usage.rs: a Rust file may compile its text in' reword i2 "$SHA"
+  included i3 plain/more.rs '// the comment says'
+  has 'a Rust file no string names' 0 'step: reword i3' reword i3 "$SHA"
+  rm -f "${REPO:?}/src/mac.rs"
+  printf 'static C: Dir = include_dir!("$CARGO_MANIFEST_DIR/config");\n' > "$REPO/src/lib.rs"
+  included i4 config/default.rs '// the comment says'
+  has 'a file of an embedded directory' 2 'config/default.rs: a Rust file may compile its text in' reword i4 "$SHA"
+  included i5 config/default.toml '# the comment says'
+  has 'a TOML file of an embedded directory' 2 'config/default.toml: only the comments of' reword i5 "$SHA"
+  printf '#[derive(RustEmbed)]\n#[folder = "scripts/"]\nstruct Scripts;\n' > "$REPO/src/lib.rs"
+  included i6 scripts/r.py '# the comment says'
+  has 'a Python file when a Rust file embeds files' 2 'scripts/r.py: a Rust file of this commit compiles in' reword i6 "$SHA"
+  included i7 README.md 'the text says'
+  has 'a document' 2 'README.md: only the comments of' reword i7 "$SHA"
 }
 
 if [ "${1:-git}" = git ]; then

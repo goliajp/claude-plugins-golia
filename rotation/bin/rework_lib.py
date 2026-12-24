@@ -35,7 +35,7 @@ class Rework:
     same_code: dict = field(default_factory=dict)  # reworded commit: the first one reviewed with the same code
 
     def code_fail(self, sha):
-        """the review whose finding of code still stands on this commit, or on one that differs in wording only"""
+        """the review whose finding of code still stands on this commit, or on the reviewed one it was recorded for"""
         return self.open_code.get(self.same_code.get(sha, sha))
 
     def release(self, at):
