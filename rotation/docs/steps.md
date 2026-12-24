@@ -118,21 +118,31 @@ Everything else is code, and so is whatever the kernel cannot tell apart with ce
 - a program that may read its own source: a Python file with `__file__`, `argv[0]`, `inspect` or `linecache`, a Rust file
   with `file!`
 - any file under `expected`, `fixtures`, `golden`, `prompts`, `snapshots`, `templates` or `testdata`, or under `tests/ui`
-- when any Rust file of the commit uses `include_str!`, another `include…!` macro, an embedding or a template:
+- when any Rust file of the commit uses `include_str!`, another `include…!` macro, `flate!`, `#[files(…)]`, an
+  embedding or a template:
   - every Python file
   - a Rust file whose name is in a string of any Rust file
   - a Rust file under a directory with the name of an embedded one (`include_dir!("…")`, `#[folder = "…"]`)
   - every Rust file, when the path of an embedded directory is not a plain string (a variable, the parameter of a macro,
     parts put together, a variable of the environment other than a leading `$CARGO_MANIFEST_DIR`) or is the package itself
-  - every Rust file, when `include_str!` or `include_bytes!` puts a name ending in `.rs` together from parts
+  - every Rust file, when a `concat!` in any Rust file puts a name ending in `.rs` together from parts, except one that
+    stands directly inside `include!`
 
-The kernel does not see that another program reads a source file in some other way, for example a script that prints it.
+The kernel does not see:
+
+- a source file that another program reads in some other way, for example a script that prints it
+- a Rust file whose name `include_str!` or `include_bytes!` takes from a variable of the environment
+  (`include_str!(env!("PAGE"))`) or from a string with an escape (`"src\x2fa.rs"`)
+- a Rust file that `#[files("src/*.rs")]` of `rstest` finds by a pattern: only a file named in full is looked up
 
 A commit with the same files and message as the reviewed one is refused, and so is every record while a review with a
 finding of `code` on the same commit has no later pass: the arbiter then goes by that review. This holds for the same
 commit only, and for a commit already recorded as its rewording. When a finding of `code` is on one commit and a later
 commit that was not recorded gets a review of wording, the kernel does not hold the earlier finding against it, because
 that review covers the later commit.
+
+Only the last review of wording has to be answered. When an earlier one was never recorded and no pass came after it,
+`reword` names it, its commit and the number of its findings, whether it records the changes or refuses them.
 
 A refusal does not make the review count. Have the new commit reviewed again: a pass answers the review, and another
 review of wording needs its own `step.reword`. The same holds for a review that names `review.files`, whose earlier text

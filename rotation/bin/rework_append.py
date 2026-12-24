@@ -11,7 +11,7 @@ from dispatch_lib import manager_session
 from review_accounting import Reviews
 from review_append import ancillary, current_round, round_end
 from review_identity import fields
-from review_wording import reword_problem
+from review_wording import earlier_note, reword_problem
 from rework_lib import calculate
 from step_lib import steps
 
@@ -201,8 +201,11 @@ def checked_step(record, path, rid):
         if parent and (rid, step["id"]) in steps(ledger.events, rid):
             return reject(record, state, "this split child has already been added")
     if kind == "step.reword":
+        note = earlier_note(state)
         if problem := reword_problem(step, state, compared):
-            return reject(record, state, problem)
+            return reject(record, state, "\n".join(filter(None, (problem, note))))
+        if note:
+            print(f"step {step['id']}: {note}", file=sys.stderr)
         step.update(review=state.wording["id"], reviewed=state.wording["sha"])
     if kind == "step.done":
         if state.status != "clear":

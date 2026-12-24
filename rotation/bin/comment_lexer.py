@@ -20,9 +20,9 @@ WORDS = re.compile(
     r"llvm-cov|tarpaulin|coverage|cov:|swift-?lint|swift-?format|swift-|clang-|rustfmt|clippy|miri|kani|cbindgen|bindgen|"
     r"codegen|carve-out|(?:code|auto)\W*generated|do not (?:edit|modify)|(?:end)?region\b|anchor|spdx|copyright|licen[sc]e|"
     r"safety|run:|cspell|spell-?check|codespell|typos|taplo|tidy-|keep-sorted|renovate|dependabot|release-please|"
-    r"bump-?(?:my-)?version|cargo-|semgrep|sonar|codeql|lgtm|gitleaks|trufflehog|checkov|trivy|snyk|skipcq|"
+    r"bump-?(?:my-)?version|cargo-|reuse-ignore(?:start|end)|semgrep|sonar|codeql|lgtm|gitleaks|trufflehog|checkov|trivy|snyk|skipcq|"
     r"(?:build|check|run)-(?:pass|fail|flags|rustfix)|(?:ignore|only|needs|disable|enable|allow|skip|suppress|expect)-\w)|"
-    r"\bno[ -]?(?:qa|sec|lint|inspection|pycln|sort|reorder)\b|\bnolint|\bno\W*cover|\w-(?:ignore|disable|enable|skip|suppress)\b|__pure__|"
+    r"\bno[ -]?(?:qa|sec|lint|pep8|inspection|pycln|sort|reorder)\b|\bnolint|\bno\W*cover|\w-(?:ignore|disable|enable|skip|suppress)\b|__pure__|"
     r"_(?:excl|start|stop|end)_", re.I)
 # `word: …` and `word=…` at the start of a comment, or of a second one behind it, is the form of a setting
 SETTING = re.compile(r"(?:^\s*|#|//)\W*[a-z][\w-]*\s?[:=](?![:=])", re.M)

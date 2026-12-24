@@ -82,6 +82,7 @@ wording_cases() {
   not_counted_cases
   code_cases
   record_cases
+  earlier_cases
   late_cases
   clearance_cases
   two_reviewer_cases
@@ -161,6 +162,26 @@ record_cases() {
   has 'the change that is left is wording' 0 'step: reword r1' reword r1 "$SHA"
   has 'a later review of wording needs its own record' 0 'does not count' review codex r1 r1-b fail 1 $W
   has 'so the old record does not close the step' 2 'asks for wording changes' step_cmd done r1 "$SHA"
+}
+
+# two reviews of wording on one commit: the last one is answered, the earlier one is named
+earlier_cases() {
+  local first
+  new_step e1
+  source_file 2 e1; commit 'feat: e1'
+  review codex e1 e1-a fail 3 "$W,wording,wording" >/dev/null
+  first=$(python3 -c 'import json, sys; print([r["id"] for r in map(json.loads, open(sys.argv[1])) if r["kind"] == "review.result"][-1])' "$STATE/events.jsonl")
+  local note="earlier reviews of wording without a record of their changes ($first on commit ${SHA:0:9}, findings: 3)"
+  review codex e1 e1-b fail 1 $W >/dev/null
+  has 'a refused record names the earlier review' 2 "$note" reword e1 "$SHA"
+  source_file 2 'e1 reworded'; commit 'feat: e1 reworded'
+  has 'so does an accepted one' 0 "$note" reword e1 "$SHA"
+  has 'and the step closes as before' 0 'step: done e1' step_cmd done e1 "$SHA"
+  new_step e2
+  review codex e2 e2-a fail 1 $W >/dev/null
+  review codex e2 e2-b pass 0 >/dev/null
+  review codex e2 e2-c fail 1 $W >/dev/null
+  eq "$BACKEND: a review answered by a pass is not named" "$(reword e2 "$SHA" | grep -c 'earlier reviews')" 0
 }
 
 late_cases() {
@@ -290,6 +311,22 @@ included_cases() {
   printf 'macro_rules! dir { ($p:literal) => { include_dir!($p) } }\nstatic S: Dir = dir!("plain");\n' > "$REPO/src/lib.rs"
   included i9 plain/more.rs '// the comment says'
   has 'a directory handed over by a macro' 2 'plain/more.rs: a Rust file compiles in files whose names or directory' reword i9 "$SHA"
+  local form=0 name
+  for name in 'include_str!(concat!("../plain/", stringify!($n), "_impl.rs"))' \
+              'include_str!(concat!("../plain/more_", "impl.rs"))' \
+              'include_str!(std::concat!("../plain/", $n, "_impl.rs"))' \
+              'page!(concat!("../plain/", stringify!(more), "_impl.rs"))'; do
+    form=$((form + 1))
+    printf 'macro_rules! page { ($p:expr) => { include_str!($p) } }\n' > "$REPO/src/mac.rs"
+    printf 'macro_rules! m { ($n:tt) => { %s } }\n' "$name" > "$REPO/src/lib.rs"
+    included "j$form" plain/more_impl.rs '// the comment says'
+    has "an assembled name, $name" 2 'plain/more_impl.rs: a Rust file compiles in files whose names or directory' reword "j$form" "$SHA"
+    has "and the step does not close, form $form" 2 'asks for wording changes' step_cmd done "j$form" "$SHA"
+  done
+  rm -f "${REPO:?}/src/mac.rs"
+  printf 'macro_rules! m { ($n:tt) => { include!(concat!("../plain/", stringify!($n), "_impl.rs")); } }\n' > "$REPO/src/lib.rs"
+  included j5 plain/more_impl.rs '// the comment says'
+  has 'an assembled name of code' 0 'step: reword j5' reword j5 "$SHA"
   included i7 README.md 'the text says'
   has 'a document' 2 'README.md: only the comments of' reword i7 "$SHA"
 }

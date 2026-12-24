@@ -85,7 +85,7 @@ TOOLS = [("a.py", mark) for mark in (
     "noqa: F401", "pragma: no cover", "type: ignore", "fmt: off", "NOLINT(x)", "swiftlint:disable:this x", "oxlint-disable-line",
     "eslint-disable-line", "global foo", "fall through", "LCOV_EXCL_LINE", "RUN: x", "@generated", "%%", "check-pass",
     "nosemgrep", "nosemgrep: x", "NOSONAR", "nosec", "pyre-ignore", "pyre-fixme", "pyre-strict", "sourcery skip",
-    "dprint-ignore", "x-release-please-start-version", "x-release-please-version", "nopycln")]
+    "dprint-ignore", "REUSE-IgnoreStart", "REUSE-IgnoreEnd", "nopep8", "x-release-please-start-version", "x-release-please-version", "nopycln")]
 TOOLS += [("a.rs", mark) for mark in (
     "rustfmt::skip", "//@ check-pass", "//~ ERROR x", "RUN: x", "LCOV_EXCL_LINE", "NOLINT", "ANCHOR: x", "NOSONAR", "nosemgrep",
     "ignore-tidy-linelength", "tidy-alphabetical-start", "build-pass", "check-fail", "run-rustfix", "ignore-windows",
@@ -119,6 +119,13 @@ INCLUDED = [  # the Rust files of the commit, a path, whether its text may be co
     (['// include_dir!(path)\ninclude_str!("b");\n'], "src/a.rs", False), (["let folder = embed(x);\n"], "src/a.rs", False),
     (['include!(concat!("../src/", stringify!($n), ".rs"));\n'], "src/a.rs", False),
     (['f("scripts/r.py");\n'], "scripts/r.py", False), ([], "a.py", False),
+    (['include!(\n    ::std::concat!("../src/", stringify!($n), ".rs")\n);\ninclude_str!("b");\n'], "src/a.rs", False),
+    (['include_str!(concat!(env!("OUT_DIR"), "/gen.rs"));\n'], "src/a.rs", False), (['include_str!(concat!(env!("OUT_DIR"), "/gen.rs"));\n'], "src/gen.rs", True),
+    (['include_str!("b"); // concat!("a", ".rs")\n'], "src/a.rs", False), (['include_str!("b"); f(concat!("a", ".txt"), ".rs");\n'], "src/a.rs", False),
+    (['f(concat!("../src/", $n, ".rs"));\n'], "src/a.rs", False),
+    (WRAPPER[:1] + ['page!(concat!("../src/", stringify!(a), ".rs"));\n'], "src/a.rs", True),
+    (['flate!(static X: str from "scripts/x.py");\n'], "scripts/x.py", True), (['flate!(static X: str from "src/x.rs");\n'], "src/x.rs", True),
+    (['fn t(#[files("scripts/*.py")] #[mode = str] s: &str) {}\n'], "scripts/x.py", True),
     # the path of a directory, or the name of a file, that cannot be read
     *(([text], "src/a.rs", True) for text in (
         'macro_rules! dir { ($p:literal) => { include_dir!($p) } }\ndir!("src");\n', "include_dir!(PATH);\n",
@@ -127,7 +134,10 @@ INCLUDED = [  # the Rust files of the commit, a path, whether its text may be co
         '#[derive(Embed)]\n#[folder = "."]\nstruct A;\n', '#[derive(RustEmbed)]\n#[folder = $p]\nstruct A;\n',
         '#[derive(rust_embed::Embed, Debug)]\n#[folder = concat!("a", "b")]\nstruct A;\n', "#[derive(RustEmbed)]\nstruct A;\n",
         'use include_dir::include_dir as d;\nd!("src");\n', 'embed_dir!(P);\n', 'include_dir!("a" /* " */ P);\n',
-        'include_str!(concat!("../src/", stringify!($n), ".rs"));\n', 'include_dir!("config"); let a = "\n')),
+        'include_str!(concat!("../src/", stringify!($n), ".rs"));\n', 'include_str!(concat!("../src/", stringify!($n), "_impl.rs"));\n',
+        'include_str!(concat!("../src/", "a.rs"));\n', 'include_str!(std::concat!("../src/", $n, ".rs"));\n',
+        'include_str!(::core::concat!["../src/", $n, ".rs"]);\n', 'include_str!(concat!("../src/", f!(g!(a), "(;"), ".rs"));\n',
+        'include_str!(concat!("../src/a", ".", "rs"));\n', 'include_str!(concat!("../src/a", /* ( */ r#".rs"#));\n', 'include_dir!("config"); let a = "\n')),
 ]
 REVIEWS = [  # verdict, points, categories, wording only
     ("fail", 2, ["wording", "wording"], True), ("fail", 2, ["wording", "code"], False), ("fail", 2, ["wording"], False),

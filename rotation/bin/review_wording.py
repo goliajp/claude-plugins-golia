@@ -180,6 +180,14 @@ def check(commits, state, ledger, sha):
     return {"review": review["id"], "problem": problem}
 
 
+def earlier_note(state):
+    """the reviews of wording that the last one took the place of before their changes were recorded"""
+    if not state.unrecorded:
+        return ""
+    named = "; ".join(f"{r['id']} on commit {r['sha'][:9]}, findings: {r['points']}" for r in state.unrecorded)
+    return f"earlier reviews of wording without a record of their changes ({named}): check that those are changed too"
+
+
 def reword_problem(step, state, checked):
     """why step.reword is refused under the lock, None when it is recorded"""
     if state.status != "clear":
