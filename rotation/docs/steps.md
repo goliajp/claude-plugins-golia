@@ -118,8 +118,13 @@ Everything else is code, and so is whatever the kernel cannot tell apart with ce
 - a program that may read its own source: a Python file with `__file__`, `argv[0]`, `inspect` or `linecache`, a Rust file
   with `file!`
 - any file under `expected`, `fixtures`, `golden`, `prompts`, `snapshots`, `templates` or `testdata`, or under `tests/ui`
-- when any Rust file of the commit uses `include_str!`, another `include…!` macro, an embedding or a template: every
-  Python file, and every Rust file whose name, or the name of a directory above it, is in a string of any Rust file
+- when any Rust file of the commit uses `include_str!`, another `include…!` macro, an embedding or a template:
+  - every Python file
+  - a Rust file whose name is in a string of any Rust file
+  - a Rust file under a directory with the name of an embedded one (`include_dir!("…")`, `#[folder = "…"]`)
+  - every Rust file, when the path of an embedded directory is not a plain string (a variable, the parameter of a macro,
+    parts put together, a variable of the environment other than a leading `$CARGO_MANIFEST_DIR`) or is the package itself
+  - every Rust file, when `include_str!` or `include_bytes!` puts a name ending in `.rs` together from parts
 
 The kernel does not see that another program reads a source file in some other way, for example a script that prints it.
 

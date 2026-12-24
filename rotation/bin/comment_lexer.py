@@ -62,6 +62,11 @@ def rust_parts(text):
         at = found.end()
 
 
+def rust_code(text):
+    """a Rust file without its comments"""
+    return "".join(" " if part.startswith("//") else part for _, part in rust_parts(text))
+
+
 def rust_strings(text):
     """the string literals of a Rust file, one per line; all of its text when it cannot be split"""
     try:

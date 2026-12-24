@@ -3,7 +3,8 @@ import sys
 
 sys.path.insert(0, sys.argv[1])
 sys.dont_write_bytecode = True
-from review_wording import Included, changes_problem, file_problem, wording_only  # noqa: E402
+from compiled_in import Included  # noqa: E402
+from review_wording import changes_problem, file_problem, wording_only  # noqa: E402
 
 RUST = "let a = r#\"\n// \"in\" \"#; let b = '\"'; let c: &'a str = \"x\n// in\n\";\n/* a /* b */\n// in\n*/\n"
 # comment lines long enough to be wording, so that a case below is refused for its own reason
@@ -107,16 +108,26 @@ class Sources:
 
 WRAPPER = ["macro_rules! page { ($p:literal) => { include_str!($p) } }\n", 'page!("../help/usage.rs");\n']
 EMBED = ['#[derive(RustEmbed)]\n#[folder = "scripts/"]\nstruct A;\n']
+CONFIG = ['static C: Dir = include_dir!("$CARGO_MANIFEST_DIR/config");\n', 'f("src");\n']
 INCLUDED = [  # the Rust files of the commit, a path, whether its text may be compiled in
-    (WRAPPER, "help/usage.rs", True), (WRAPPER, "other/usage.rs", True), (WRAPPER, "help/more.rs", True),
-    (WRAPPER, "src/more.rs", False), (WRAPPER, "src/a.py", True),
-    (['include_dir!("$CARGO_MANIFEST_DIR/config");\n'], "config/deep/a.rs", True),
-    (['include_dir!("$CARGO_MANIFEST_DIR/config");\n'], "src/a.rs", False),
-    (['include_dir!("$CARGO_MANIFEST_DIR");\n'], "src/a.rs", True), (['#[derive(Embed)]\n#[folder = "."]\n'], "src/a.rs", True),
-    (EMBED, "scripts/r.py", True), (EMBED, "scripts/r.rs", True), (EMBED, "src/r.rs", False),
+    (WRAPPER, "help/usage.rs", True), (WRAPPER, "other/usage.rs", True), (WRAPPER, "help/more.rs", False), (WRAPPER, "src/a.py", True),
+    (CONFIG, "config/deep/a.rs", True), (CONFIG, "crates/x/Config/a.rs", True), (CONFIG, "src/a.rs", False),
+    (['include_dir!(r#"../a/config/"#);\n'], "config/a.rs", True), (['include_dir!(r#"../a/config/"#);\n'], "a/a.rs", False),
+    (EMBED, "scripts/r.py", True), (EMBED, "scripts/r.rs", True), (EMBED, "src/r.rs", False), (EMBED, "src/r.py", True),
     (["include_bytes!(r#\"a.rs\"#);\n"], "src/a.rs", True), (['let q = \'"\'; include_str!("a.rs");\n'], "src/a.rs", True),
-    (["include_str!(p); // src/a.rs\nmod src;\n"], "src/a.rs", False), (['f("src/a.rs");\n'], "src/a.rs", False),
+    (["include_str!(p); // src/a.rs\n"], "src/a.rs", False), (['f("src/a.rs");\n'], "src/a.rs", False),
+    (['// include_dir!(path)\ninclude_str!("b");\n'], "src/a.rs", False), (["let folder = embed(x);\n"], "src/a.rs", False),
+    (['include!(concat!("../src/", stringify!($n), ".rs"));\n'], "src/a.rs", False),
     (['f("scripts/r.py");\n'], "scripts/r.py", False), ([], "a.py", False),
+    # the path of a directory, or the name of a file, that cannot be read
+    *(([text], "src/a.rs", True) for text in (
+        'macro_rules! dir { ($p:literal) => { include_dir!($p) } }\ndir!("src");\n', "include_dir!(PATH);\n",
+        'include_dir!(concat!(env!("CARGO_MANIFEST_DIR"), "/config"));\n', 'include_dir!("$OUT_DIR/config");\n',
+        'include_dir!("$CARGO_MANIFEST_DIR/$NAME");\n', 'include_dir!("$CARGO_MANIFEST_DIR");\n', 'include_dir!("config/..");\n',
+        '#[derive(Embed)]\n#[folder = "."]\nstruct A;\n', '#[derive(RustEmbed)]\n#[folder = $p]\nstruct A;\n',
+        '#[derive(rust_embed::Embed, Debug)]\n#[folder = concat!("a", "b")]\nstruct A;\n', "#[derive(RustEmbed)]\nstruct A;\n",
+        'use include_dir::include_dir as d;\nd!("src");\n', 'embed_dir!(P);\n', 'include_dir!("a" /* " */ P);\n',
+        'include_str!(concat!("../src/", stringify!($n), ".rs"));\n', 'include_dir!("config"); let a = "\n')),
 ]
 REVIEWS = [  # verdict, points, categories, wording only
     ("fail", 2, ["wording", "wording"], True), ("fail", 2, ["wording", "code"], False), ("fail", 2, ["wording"], False),

@@ -278,13 +278,18 @@ included_cases() {
   has 'a Rust file no string names' 0 'step: reword i3' reword i3 "$SHA"
   rm -f "${REPO:?}/src/mac.rs"
   printf 'static C: Dir = include_dir!("$CARGO_MANIFEST_DIR/config");\n' > "$REPO/src/lib.rs"
+  included i8 src/other.rs '// the comment says'
+  has 'a file beside the embedded directory' 0 'step: reword i8' reword i8 "$SHA"
   included i4 config/default.rs '// the comment says'
-  has 'a file of an embedded directory' 2 'config/default.rs: a Rust file may compile its text in' reword i4 "$SHA"
+  has 'a file of an embedded directory' 2 'config/default.rs: a Rust file embeds a directory of this name' reword i4 "$SHA"
   included i5 config/default.toml '# the comment says'
   has 'a TOML file of an embedded directory' 2 'config/default.toml: only the comments of' reword i5 "$SHA"
   printf '#[derive(RustEmbed)]\n#[folder = "scripts/"]\nstruct Scripts;\n' > "$REPO/src/lib.rs"
   included i6 scripts/r.py '# the comment says'
   has 'a Python file when a Rust file embeds files' 2 'scripts/r.py: a Rust file of this commit compiles in' reword i6 "$SHA"
+  printf 'macro_rules! dir { ($p:literal) => { include_dir!($p) } }\nstatic S: Dir = dir!("plain");\n' > "$REPO/src/lib.rs"
+  included i9 plain/more.rs '// the comment says'
+  has 'a directory handed over by a macro' 2 'plain/more.rs: a Rust file compiles in files whose names or directory' reword i9 "$SHA"
   included i7 README.md 'the text says'
   has 'a document' 2 'README.md: only the comments of' reword i7 "$SHA"
 }

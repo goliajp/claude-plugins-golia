@@ -8,18 +8,14 @@ import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from functools import cached_property
 from pathlib import PurePosixPath
 
-from comment_lexer import SUFFIXES, Unclear, rust_strings, short_change, split
+from comment_lexer import SUFFIXES, Unclear, short_change, split
+from compiled_in import Included
 from review_identity import fields
 
 # a file under these names is the input of a program or a test, comments included
 FIXTURES = {"expected", "fixtures", "golden", "prompts", "snapshots", "templates", "testdata"}
-# Rust macros that compile the text of another file in; a derive of a template or an embedded directory does too
-INCLUDES = re.compile(r"\binclude\w*\s*!|[Ee]mbed|\bTemplate\b")
-# an embedded directory without a name: the package itself, or one above it
-WHOLE_PACKAGE = re.compile(r'(?:\bfolder\s*=|\binclude_dir\w*\s*!\s*[(\[{])\s*r?#*"(?:\$\{?\w+\}?)?[./]*"')
 FILE_MODES = {"100644", "100755"}
 
 
@@ -112,35 +108,6 @@ class Commits:
                 yield from self.rust_blobs(oid)
             elif kind == "blob" and name.endswith(".rs"):
                 yield oid
-
-
-class Included:
-    """the files that the Rust files of a commit may compile in as text"""
-
-    def __init__(self, commits, sha):
-        self.commits, self.sha, self.strings = commits, sha, {}
-
-    @cached_property
-    def sources(self):
-        """every Rust file when one of them can compile in other files, else none"""
-        texts = self.commits.rust_sources(self.sha)
-        return texts if any(map(INCLUDES.search, texts)) else []
-
-    def problem(self, path):
-        """a macro may get the name from another file, or name a directory only"""
-        if not self.sources:
-            return None
-        name = PurePosixPath(path)
-        if name.suffix.lower() != ".rs" or any(map(WHOLE_PACKAGE.search, self.sources)):
-            return "a Rust file of this commit compiles in the text of other files"
-        wanted = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, {name.name, *name.parts[:-1]})) + r")(?!\w)", re.I)
-        for at, text in enumerate(self.sources):
-            if wanted.search(text):
-                if at not in self.strings:
-                    self.strings[at] = rust_strings(text)
-                if wanted.search(self.strings[at]):
-                    return "a Rust file may compile its text in: a string names the file or a directory above it"
-        return None
 
 
 def file_problem(path, before, after):
