@@ -65,6 +65,7 @@ account.switch|"account":{"text":"to account 3"}
 notice.relayed|"notice":{"agent":"a1","to":"ag-ex"}
 step.try|"step":{"id":"s1","try":2,"attempt":2}
 step.fail|"step":{"id":"s1","try":1,"evidence":"log"}
+step.branch|"step":{"id":"s1","branch":"b"}
 step.replan|"step":{"id":"s1","from":"a","to":"b"}
 step.features|"step":{"id":"s1","files":1,"source":"vcs"}
 step.misclassified|"step":{"id":"s1","direction":"under"}

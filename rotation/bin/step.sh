@@ -26,6 +26,10 @@
 #   step.sh retry <id> --as <action> [--branch B --worktree W] [--tier T]
 #                                     the next try, as the ladder's action (launch-chain | rerun-same | retry-same |
 #                                     escalate | debug | replan); it reopens a done step
+#   step.sh branch <id> --branch <branch or commit> [--base <commit>]
+#                                     the step is worked on another branch than the round's tree: its code reviews are
+#                                     judged by that branch after a redesign. The base (where the step's own commits
+#                                     begin) is taken from the commits its reviews named, else the branch's head now
 #   step.sh note <id> <text...>       a checkpoint inside the step: what exists now and where it is
 #   step.sh done <id> <evidence...>   finished; the evidence is a sha, a log, a reading — not a sentence. When the
 #                                     first word is a commit, step.features is computed from base..sha and checked
@@ -50,7 +54,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-usage() { echo "usage: step.sh add|start|retry|note|done|fail|replan|drop|rule <id> [options] [text...] | list [--json|--all] | next" >&2; exit 2; }
+usage() { echo "usage: step.sh add|start|retry|branch|note|done|fail|replan|drop|rule <id> [options] [text...] | list [--json|--all] | next" >&2; exit 2; }
 help() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SCRIPT_DIR/step.sh"; exit 0; }
 [ "$#" -ge 1 ] || usage
 CMD=$1; shift
@@ -63,15 +67,20 @@ case "$CMD" in
     case "${1:-}" in --json) view json ;; --all) view all "$PROJECT_DIR" ;; *) view list "$PROJECT_DIR" ;; esac
     exit 0 ;;
   next) view next; exit $? ;;
-  add|start|retry|note|done|fail|replan|drop|rule) ;;
+  add|start|retry|branch|note|done|fail|replan|drop|rule) ;;
   *) usage ;;
 esac
 [ "$#" -ge 1 ] || usage
 ID=$1; shift
 case "$ID" in ''|-*|*[!A-Za-z0-9._-]*) echo "step.sh: id '$ID' must be letters, digits, . _ - and not begin with -" >&2; exit 2 ;; esac
 
-CLASS=""; PLAN=""; BY=""; AS=""; BRANCH=""; WORKTREE=""; TIER=""; FINAL=0; INTO=""; FROM=""; REASON=""; CLAIMS=(); WORDS=()
+CLASS=""; PLAN=""; BY=""; AS=""; BRANCH=""; BASE=""; WORKTREE=""; TIER=""; FINAL=0; INTO=""; FROM=""; REASON=""; CLAIMS=(); WORDS=()
 while [ "$#" -gt 0 ]; do
+  # in the text of another command the word is text
+  if [ "$CMD:$1" = branch:--base ]; then
+    [ "$#" -ge 2 ] && [ -n "$2" ] || usage
+    BASE=$2; shift 2; continue
+  fi
   case "$1" in
     --class|--plan|--by|--as|--branch|--worktree|--tier|--claim|--into|--from|--reason)
       [ "$#" -ge 2 ] || usage
@@ -249,6 +258,11 @@ case "$CMD" in
     fi
     kv_lines < <(where_kv)
     rec step.try "step.id=$ID" "step.try=int:$((TRY + 1))" "step.attempt=int:$next_attempt" "step.as=$AS" "step.tier=${tier:-main}" ${KV[@]+"${KV[@]}"} ;;
+  branch)
+    [ -n "$BRANCH" ] && [ -z "$TEXT" ] || usage
+    need planned started done
+    KV=(); [ -z "$BASE" ] || KV+=("step.base=$BASE")
+    rec step.branch "step.id=$ID" "step.branch=$BRANCH" ${KV[@]+"${KV[@]}"} ;;
   note)
     [ -n "$TEXT" ] || { echo "step.sh: note needs text" >&2; exit 2; }
     need planned started

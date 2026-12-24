@@ -106,6 +106,7 @@ self uninstall|(built-in) self uninstall
 step add s1 --class mech t|$BIN/step.sh add s1 --class mech t
 step start s1|$BIN/step.sh start s1
 step retry s1 --as retry-same|$BIN/step.sh retry s1 --as retry-same
+step branch s1 --branch b|$BIN/step.sh branch s1 --branch b
 step note s1 at x|$BIN/step.sh note s1 at x
 step done s1 abc|$BIN/step.sh done s1 abc
 step fail s1 why --final|$BIN/step.sh fail s1 why --final

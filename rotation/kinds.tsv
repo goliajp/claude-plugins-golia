@@ -66,6 +66,7 @@ step.drop	executor	yes	step.id	step.sh
 step.plan	executor	yes	-	older executors' step list
 step.try	executor	no	step.id step.try step.attempt	step.sh start / retry: a record of the execution count
 step.fail	executor	no	step.id step.try step.evidence	step.sh fail: an issue the manager handles
+step.branch	executor	no	step.id step.branch	step.sh branch, and the kernel with a design clearance (cause clearance): the branch a step is worked on, its base and head
 step.replan	manager	no	step.id step.from step.to	step.sh replan: a ruling
 step.features	job	no	step.id step.source	step.sh at done / fail: computed from the commit
 step.misclassified	job	no	step.id step.direction	step.sh at done / fail

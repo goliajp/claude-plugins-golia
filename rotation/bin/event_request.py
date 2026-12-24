@@ -257,8 +257,8 @@ if kind in ("review.result", "design.review"):
         if sha.returncode or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha.stdout.strip()):
             fail("review.sha does not resolve to a commit")
         verdict["sha"] = sha.stdout.strip()
-        if {"contentBasis", "fileRoots"} & verdict.keys():
-            fail("review.contentBasis and review.fileRoots are assigned by the kernel")
+        if {"contentBasis", "fileRoots", "line"} & verdict.keys():
+            fail("review.contentBasis, review.fileRoots and review.line are assigned by the kernel")
         if "files" in verdict:
             from review_files import ReviewedFiles, Unreadable
             try:
@@ -270,16 +270,12 @@ if kind in ("review.result", "design.review"):
             from dispatch_audit import read_events
             from review_accounting import Reviews
             from rework_lib import calculate
+            from step_branch import Vcs, judge
             ledger = Reviews(read_events(events_log), os.environ.get("ROTATION_REVIEW_ROUND"))
             state = calculate(ledger, verdict["step"])
             if state.released >= 0:
-                clearance = ledger.events[state.released]
-                head = clearance.get("head")
-                if head:
-                    ago = subprocess.run([*vcs, "merge-base", "--is-ancestor", head, verdict["sha"]],
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    if ago.returncode == 0 and ("files" in verdict or not verdict["sha"].startswith(head)):
-                        doc["reviewBasis"] = state.release_event
+                doc["reviewBasis"] = {"release": state.release_event, **judge(
+                    Vcs(vcs[2], vcs[0]), ledger, state, verdict["step"], verdict["sha"], "files" in verdict)}
     elif "sha" in verdict:
         fail("design.review uses design.planVersion")
 if kind == "step.done" and os.environ.get("ROTATION_REVIEW_ROUND"):
@@ -293,6 +289,20 @@ if kind == "step.done" and os.environ.get("ROTATION_REVIEW_ROUND"):
     if isinstance(done.get("sha"), str) and (passed := state.content_passes.get(done["sha"])):
         reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git", done["sha"])
         doc["reviewedFiles"] = {ident: reader.pass_problem(review) for ident, review in passed.items()}
+if kind == "step.branch":
+    from dispatch_audit import read_events
+    from review_accounting import Reviews
+    from step_branch import Vcs, register
+    from step_lib import steps
+    named = doc["step"]
+    if {"head", "cause", "basis"} & named.keys():
+        fail("step.head, step.cause and step.basis are assigned by the kernel")
+    ledger = Reviews(read_events(events_log), os.environ.get("ROTATION_REVIEW_ROUND"))
+    if (ledger.rid, named["id"]) not in steps(ledger.events, ledger.rid):
+        fail(f"step.id: '{named['id']}' is not a step of this round")
+    problem, doc["step"] = register(Vcs(), ledger, named["id"], named["branch"], named.get("base"))
+    if problem:
+        fail(problem)
 if kind == "step.ruling":
     if "managerSession" in doc or "managerAgent" in doc:
         fail("manager identity is taken from the calling session")

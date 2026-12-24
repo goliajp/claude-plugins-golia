@@ -85,6 +85,31 @@ that recorded them. Files that only moved, were renamed or traded names are not 
 the list, nor both together; a file edited, removed, copied over another one, or added under a directory named before
 is. On an old commit the pass is also refused when the last review before the clearance recorded no `review.files`.
 
+"After the clearance" is read from the round's own tree: the commit descends from the tree's head at the clearance.
+A step worked on another branch never does, so its commits are compared with the branch recorded for the step:
+
+```
+step.sh start s3 --branch w/s3                    # before the work: the usual way
+step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the step was cleared
+```
+
+- With the clearance the kernel records a `step.branch` event of its own (`cause: clearance`): the branch, its base (where
+  the step's own commits begin) and its head at that moment. When no branch is recorded and the last reviewed commit
+  lies outside the round's tree, that commit takes the place of the branch. A step on the round's tree gets no event.
+- A pass is recorded for a commit that descends from the recorded head, or lies between the base and the branch's
+  present head (an amended or rebased commit), and is not in the history of the head at the clearance or of a commit
+  reviewed before it. Unless it descends from the head the clearance found on a named branch, it must also have been
+  committed after the clearance. Any other commit is refused with the reason. The pass keeps the `step.branch` event
+  it was judged by in `review.line`.
+- `step.sh branch` takes a commit in place of a branch, for work on a detached head. Without `--base`, the base is the
+  point where the branch left the last commit the step's reviews named, or its head when no review named one; a
+  `--base` before all of those points is refused. The kernel believes the caller that the branch is the step's.
+- **A step cleared under an older kernel** (2.10.7 or earlier) has no `step.branch` event, and its pass was refused as
+  `stale-design`. After the upgrade run `step.sh branch <id> --branch <branch or commit>` once, submit the same
+  `review.result` again with the same reviewer and dispatch (a refused result does not use the dispatch up), then
+  `step.sh done <id> <commit>`. This works within the round that holds the review; the clearance itself is not repeated.
+  Name the commit when the branch was merged and deleted.
+
 A pass after a clearance that names `review.files` answers for every path the step's reviews named, on a new commit too:
 it is refused when it leaves out a file that exists under one of them and is in no commit, and `step.sh done` is refused
 when a file it lists changed or another one appeared under those paths. A further pass on the same commit without
@@ -137,7 +162,7 @@ round. Re-filling the original round also includes the later evidence.
 Two effective implementation review failures return a step to design and record the result ids in `step.redesign`.
 While the redesign is open, the kernel refuses implementation passes and completion, including submissions from the
 executor. A qualifying design pass clears the current batch. Completion after clearance needs a fresh trusted code
-review pass for the exact new commit descended from the clearance head. A late review confirmation can reopen a
+review pass for the exact new commit: descended from the clearance head, or on the step's own branch. A late review confirmation can reopen a
 previously completed step.
 
 A second redesign for the same step and round waits for a manager ruling. Only `step.sh rule <id> split --into <a,b>

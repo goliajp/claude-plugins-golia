@@ -107,6 +107,7 @@ account	switch	bundle.sh	account switch	no	env	conf	-	TEXT...	account.switch: an
 step	add	step.sh	add	no	env	conf	-	ID [--class C] [--plan FILE[#SEC]] [--claim GLOB]... [--by WHO] [--from ID] TEXT...	plan a step of the round (step.add)
 step	start	step.sh	start	no	env	conf	-	ID [--branch B --worktree W] [--tier T]	try 1 of a step: its base, branch and worktree (step.start)
 step	retry	step.sh	retry	no	env	conf	-	ID --as ACTION [--branch B --worktree W] [--tier T]	the next try, as a ladder action (step.try)
+step	branch	step.sh	branch	no	env	conf	-	ID --branch BRANCH|COMMIT [--base COMMIT]	the step is worked on another branch than the round's tree (step.branch)
 step	note	step.sh	note	no	env	conf	-	ID TEXT...	a checkpoint inside a step (step.note)
 step	done	step.sh	done	no	env	conf	-	ID EVIDENCE...	close a step; on a commit, its features (step.done, step.features)
 step	fail	step.sh	fail	no	env	conf	-	ID EVIDENCE... [--final]	a try that did not work (step.fail)

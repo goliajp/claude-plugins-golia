@@ -97,7 +97,7 @@ elif "ROTATION_REVIEW_ROUND" in os.environ and (out["kind"] in ("review.result",
 
     records, rc, review_receipt = checked_records(out, dest, os.environ["ROTATION_REVIEW_ROUND"])
 elif "ROTATION_REVIEW_ROUND" in os.environ and out["kind"] in (
-        "step.add", "step.done", "step.drop", "step.replan", "step.ruling"):
+        "step.add", "step.done", "step.drop", "step.replan", "step.ruling", "step.branch"):
     sys.dont_write_bytecode = True
     from rework_append import checked_step
 
