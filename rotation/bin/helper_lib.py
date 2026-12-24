@@ -59,12 +59,40 @@ def marspot(*args, text=None):
     return fields(answer.get("result"))
 
 
-def listed():
-    """the helper list, by helper id"""
+def helper_rows():
+    """the rows of the helper list: (the helpers that are there, the closed ones). Since 0.26.0 marspot goes on listing
+    a helper after it was closed, with the state `closed` and the result it kept; before that it left the list"""
     rows = marspot("helper", "list", "--all", "--json").get("helpers")
     if not isinstance(rows, list):
         raise MarspotError("no_answer", "the helper list has no `helpers`")
-    return {str(row["id"]): row for row in rows if isinstance(row, dict) and "id" in row}
+    rows = [row for row in rows if isinstance(row, dict)]
+    return [r for r in rows if r.get("state") != "closed"], [r for r in rows if r.get("state") == "closed"]
+
+
+def by_id(rows):
+    return {str(row["id"]): row for row in rows if "id" in row}
+
+
+def listed():
+    """the helpers that are there, by helper id; a closed one is gone"""
+    return by_id(helper_rows()[0])
+
+
+def labelled(rows, ident):
+    """the row that carries the dispatch id as its label, of several closed ones the last closed, or None"""
+    return max((r for r in rows if r.get("label") == ident), key=lambda r: r.get("stopped_ms") or 0, default=None)
+
+
+def kept_result(row):
+    """(the bytes of the result marspot kept of a closed helper, None), or (None, why there is none to take)"""
+    path = row.get("result_path") or ""
+    if not os.path.isfile(path):
+        return None, "no result file"
+    with open(path, "rb") as f:
+        content = f.read()
+    if hashlib.sha256(content).hexdigest() != row.get("result_sha"):
+        return None, "the result marspot kept differs from its result_sha"
+    return content, None
 
 
 def record(kind, round_id=None, **body):
@@ -151,15 +179,20 @@ def vouched_copy(events, ident, saved):
     return content if hashlib.sha256(content).hexdigest() in shas else None
 
 
-def result_of(log, helper, saved, ident):
-    """the bytes of the helper's result: the copy an earlier `wait` took and recorded, else its own file, else None"""
+def result_of(log, helper, saved, ident, closed=None):
+    """(the bytes of the helper's result, None): the copy an earlier `wait` took and recorded, else what marspot kept of
+    it when its row is `closed`, else its own file; or (None, why there is none)"""
     from dispatch_audit import read_events
 
     content = vouched_copy(read_events(log), ident, saved)
-    if content is None and os.path.isfile(helper["resultPath"] or ""):
-        with open(helper["resultPath"], "rb") as f:
-            content = f.read()
-    return content
+    if content is not None:
+        return content, None
+    if closed:
+        return kept_result(closed)
+    if not os.path.isfile(helper["resultPath"] or ""):
+        return None, "no result file"
+    with open(helper["resultPath"], "rb") as f:
+        return f.read(), None
 
 
 def verdict_in(content):

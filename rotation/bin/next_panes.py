@@ -2,7 +2,7 @@
 the registered manager, whether it is still there, and what a pane is doing.
 
 One snapshot is read per pass and shared by every lane (ROTATION_WATCH_SNAPSHOT names the file). It holds
-  helpers   `marspot-peer helper list --all --json`
+  helpers   `marspot-peer helper list --all --json`, without the closed ones
   panes     `marspot-peer pane list --json`: names and families; from a marspot that answers them, also activity,
             idle_s, typed_s and quota. A missing key means the marspot is older; a null value means not known
   words     the busy / idle / shell / no inbox column of `marspot-peer list`, by full pane name
@@ -17,7 +17,7 @@ import re
 import subprocess
 import time
 
-from helper_lib import MarspotError, marspot
+from helper_lib import MarspotError, helper_rows, marspot
 from proc_lib import process_started
 from session_lib import _registered
 from tables_lib import marspot_peer
@@ -73,9 +73,7 @@ def snapshot():
                 raise
     if not isinstance(panes, list):
         raise MarspotError("no_answer", "the pane list has no `panes`")
-    helpers = marspot("helper", "list", "--all", "--json").get("helpers")
-    if not isinstance(helpers, list):
-        raise MarspotError("no_answer", "the helper list has no `helpers`")
+    helpers, _ = helper_rows()
     text = subprocess.run([marspot_peer() or "marspot-peer", "list"], capture_output=True, text=True, timeout=60).stdout
     return {"at": clock(), "helpers": helpers, "panes": panes, "words": pane_words(text), "sessions": sessions()}
 

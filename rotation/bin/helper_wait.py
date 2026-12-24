@@ -10,8 +10,8 @@ import time
 
 from dispatch_audit import CHECK_KINDS, checked_ids, read_events
 from dispatch_lib import compare
-from helper_lib import OUTSIDE, STOP, MarspotError, ending, find_dispatch, listed, marspot, outcome, record, result_of, \
-    causes_in, verdict_in, vouched_copy
+from helper_lib import OUTSIDE, STOP, MarspotError, by_id, causes_in, ending, find_dispatch, helper_rows, marspot, outcome, \
+    record, result_of, verdict_in, vouched_copy
 import plan_review
 from review_accounting import Reviews
 from review_append import current_round, round_end
@@ -80,11 +80,12 @@ def remark(row, answered):
 
 def poll(helper, interval, answered):
     """wait until the helper has finished or is gone: (state, its last row, screen), state being done | silent | gone |
-    prompt | unreachable. `answered` tells whether its result is there"""
+    prompt | unreachable. A closed row is laid over the last one before it, which has what the helper ran on.
+    `answered` tells whether its result is there"""
     row, idle, deaf, extending, remarked = None, 0, 0, True, False
     while True:
         try:
-            rows = listed()
+            present, closed = map(by_id, helper_rows())
         except MarspotError as e:
             deaf += 1
             if e.code in ("not_installed", "timeout") or deaf >= PATIENCE:
@@ -93,9 +94,9 @@ def poll(helper, interval, answered):
             time.sleep(interval)
             continue
         deaf = 0
-        if helper["id"] not in rows:
-            return "gone", row, None
-        row = rows[helper["id"]]
+        if helper["id"] not in present:
+            return "gone", {**(row or {}), **closed.get(helper["id"], {})}, None
+        row = present[helper["id"]]
         if row.get("state") == "stopped":
             screen = read_screen(row["name"])
             if question := prompt_on(screen):
@@ -189,8 +190,9 @@ def collect(log, saved, origin, dispatch, agent, helper, row, status, reason, co
     state_dir = os.path.dirname(os.path.dirname(saved))
     with locked(state_dir):
         if outcome(read_events(log), dispatch["id"]) is None:
-            if status == "abandoned" and (planned := planned_end(state_dir, dispatch["id"])):
-                reason = planned  # a cancel or a higher rev stopped it and was cut off before recording the end
+            closed = (row or {}).get("state") == "closed"
+            if (status == "abandoned" or closed) and (planned := planned_end(state_dir, dispatch["id"])):
+                status, reason = "abandoned", planned  # a cancel or a higher rev stopped it and was cut off before recording the end
             if content is not None:
                 with open(saved + ".part", "wb") as f:
                     f.write(content)
@@ -225,21 +227,6 @@ def report(log, saved, origin, dispatch):
     return REASONS.get(why) or EXITS.get(ended, 1)
 
 
-def adopt(dispatch):
-    """a launch cut off between marspot's answer and agent.start: the helper still carries the dispatch id as its label"""
-    row = next((r for r in listed().values() if r.get("label") == dispatch["id"]), None)
-    if row is None:
-        return None
-    return {"name": f"{dispatch['type']}-{dispatch['id']}", "role": dispatch["role"], "model": dispatch["model"],
-            "task": dispatch["description"], "report": None, "id": f"marspot-{row['id']}", "type": dispatch["type"],
-            "family": dispatch["family"], "via": "helper",
-            "helper": {"name": row["name"], "id": str(row["id"]), "account": row.get("account"),
-                       "threadId": row.get("thread_id"), "resultPath": row.get("result_path")},
-            **({"review": {"type": dispatch["type"], "family": dispatch["family"], "dispatch": dispatch["id"],
-                           "step": dispatch["step"], "attempt": dispatch["attempt"]}}
-               if dispatch["role"] == "reviewer" and dispatch["step"] else {})}
-
-
 def main(argv):
     log, state_dir, *rest = argv
     p = argparse.ArgumentParser(prog="hardev agent wait")
@@ -261,7 +248,7 @@ def main(argv):
             say(f"marspot does not answer ({e.code}), so a helper that came up late is not looked for: {e}")
         return report(log, saved, origin, dispatch)
     try:
-        agent = registered(log, state_dir, event, adopt)
+        agent = registered(log, state_dir, event)
         if agent is None and outcome(read_events(log), a.dispatch) is None:
             if waiting := unfound(log, state_dir, event, time.time() - event["ts"], LAUNCHING):
                 say(waiting[1])
@@ -277,16 +264,16 @@ def main(argv):
         # the reaper ends it with the round. no process.end: that would read as the executor having moved on
         record("process.start", process={"pid": os.getpid(), "what": f"helper wait {a.dispatch}"})
     state, row, screen = poll(helper, a.interval,
-                              lambda: result_of(log, helper, saved, a.dispatch) is not None)
+                              lambda: result_of(log, helper, saved, a.dispatch)[0] is not None)
     if state == "unreachable":
         return 6
     if state == "prompt":
         print(f"PROMPT dispatch={a.dispatch} helper={helper['name']} is stopped at a question; nothing is recorded. "
               f"Answer it in its pane, then wait again.\n{screen}")
         return 3
-    content = result_of(log, helper, saved, a.dispatch)
-    status, reason = (("ok", None) if content is not None else ("abandoned", "helper gone, no result file")
-                      if state == "gone" else ("fail", "no result file"))
+    content, why = result_of(log, helper, saved, a.dispatch, row if row and row.get("state") == "closed" else None)
+    status, reason = (("ok", None) if content is not None else ("abandoned", f"helper gone, {why}") if state == "gone"
+                      else ("fail", why))
     if screen and content is None:
         say(f"{helper['name']} stopped without a result file. The end of its screen:\n" + "\n".join(screen.rstrip().split("\n")[-20:]))
     ended = collect(log, saved, origin, dispatch, agent, helper, row, status, reason, content)

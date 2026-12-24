@@ -3,7 +3,6 @@
 
 # helpers that actually started since `fresh`: a queued request counts once it leaves the queue
 launched() { if [ -f "$STANDIN/launched" ]; then wc -l < "$STANDIN/launched" | tr -d ' '; else echo 0; fi; }
-helpers() { cat "$STANDIN/helpers.json" 2>/dev/null || echo '[]'; }
 cancel() { run "$BIN/hardev" agent cancel "$@"; }
 dequeue() { marspot-peer test dequeue "$1" >/dev/null; }
 # the newest dispatch's id, whatever launch printed
