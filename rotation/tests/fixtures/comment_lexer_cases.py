@@ -119,7 +119,7 @@ INCLUDED = [  # the Rust files of the commit, a path, whether its text may be co
     (['// include_dir!(path)\ninclude_str!("b");\n'], "src/a.rs", False), (["let folder = embed(x);\n"], "src/a.rs", False),
     (['include!(concat!("../src/", stringify!($n), ".rs"));\n'], "src/a.rs", False),
     (['f("scripts/r.py");\n'], "scripts/r.py", False), ([], "a.py", False),
-    (['include!(\n    ::std::concat!("../src/", stringify!($n), ".rs")\n);\ninclude_str!("b");\n'], "src/a.rs", False),
+    (['include!(\n    // why\n    ::std::concat!("../src/", stringify!($n), ".rs")\n);\ninclude_str!("b");\n'], "src/a.rs", False),
     (['include_str!(concat!(env!("OUT_DIR"), "/gen.rs"));\n'], "src/a.rs", False), (['include_str!(concat!(env!("OUT_DIR"), "/gen.rs"));\n'], "src/gen.rs", True),
     (['include_str!("b"); // concat!("a", ".rs")\n'], "src/a.rs", False), (['include_str!("b"); f(concat!("a", ".txt"), ".rs");\n'], "src/a.rs", False),
     (['f(concat!("../src/", $n, ".rs"));\n'], "src/a.rs", False),
