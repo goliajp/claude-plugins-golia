@@ -266,6 +266,12 @@ if kind in ("review.result", "design.review"):
                     os.environ["AUTORUN_EVENT_PROJECT"], vcs[0], verdict["sha"]).read(verdict["files"])
             except Unreadable as problem:
                 fail(f"review.files: {problem}")
+        if "filesChanged" in verdict:
+            stated = verdict["filesChanged"]
+            if not isinstance(stated, str) or not stated.strip():
+                fail("review.filesChanged says in words what changed in the files")
+            if "files" not in verdict or verdict.get("verdict") != "pass":
+                fail("review.filesChanged goes with a pass that names review.files")
         if verdict.get("verdict") == "pass":
             from dispatch_audit import read_events
             from review_accounting import Reviews

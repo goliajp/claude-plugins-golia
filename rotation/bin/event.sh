@@ -48,10 +48,11 @@
 #                     — one escalated dispatch of that type and step, in the round it is issued in (the event's
 #                     rotationId). Anyone who can run this script can issue one: who may is not checked yet
 #   review.result     review.step= review.sha=<commit> review.verdict=pass|fail review.points=int: review.reviewer=
-#                     review.dispatch= [review.files=list:<path>,<path>]
+#                     review.dispatch= [review.files=list:<path>,<path>] [review.filesChanged=<text>]
 #                     review.files names reviewed files that are in no commit (paths from the project directory); the
 #                     kernel stores their sha256. After a design clearance a pass on an old commit counts only when
-#                     these files changed since the reviews before it
+#                     these files changed since the reviews before it. review.filesChanged says what
+#                     changed in them, only for when the last review before the clearance recorded no content
 #   design.review     design.step= design.try=int: design.verdict=pass|fail design.reviewer= design.dispatch=
 #                     a qualifying pass clears the first redesign. Two effective code failures record step.redesign;
 #                     a repeated redesign needs a manager ruling.

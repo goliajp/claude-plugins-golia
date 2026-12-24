@@ -35,6 +35,7 @@ review_files_cases() {
   unreadable_cases
   later_commit_cases
   missing_baseline_cases
+  replaced_step_cases
   lineage_cases
 }
 
@@ -355,7 +356,53 @@ missing_baseline_cases() {
   recorded "$BACKEND: blind: first failed review" verdict review blind b-f1 fail review.sha=HEAD
   recorded "$BACKEND: blind: second failed review" verdict review blind b-f2 fail review.sha=HEAD
   recorded "$BACKEND: blind: design clearance" verdict design blind b-d pass
-  denied "$BACKEND: with no content recorded before clearance a change is not shown" 'recorded no review.files' code blind b-new pass job/blind
+  denied "$BACKEND: with no content recorded before clearance a change is not shown" 'review.filesChanged=<what changed' code blind b-new pass job/blind
+  denied "$BACKEND: the statement needs the files" 'names review.files' again blind b-new pass "$stated"
+  denied "$BACKEND: and words" 'says in words' again blind b-new pass review.files=list:job/blind 'review.filesChanged= '
+  denied "$BACKEND: and a pass" 'goes with a pass' again blind b-new fail review.files=list:job/blind "$stated"
+  recorded "$BACKEND: the refused pass is recorded with a statement of the change" again blind b-new pass review.files=list:job/blind "$stated"
+  eq "$BACKEND: the event keeps the statement" "$(tail -1 "$STATE/events.jsonl" | python3 -c 'import json,sys; print(json.load(sys.stdin)["review"].get("filesChanged"))')" "${stated#*=}"
+  echo two > "$REPO/job/blind"
+  denied "$BACKEND: files changed after that pass cannot complete the step" 'changed after their code review' step_cmd done blind HEAD
+  echo one > "$REPO/job/blind"
+  recorded "$BACKEND: blind: the step completes" quiet step_cmd done blind HEAD
+
+  new_step half
+  echo one > "$REPO/job/half"
+  recorded "$BACKEND: half: first failed review records the content" code half ha-f1 fail job/half
+  recorded "$BACKEND: half: second failed review does not" verdict review half ha-f2 fail review.sha=HEAD
+  recorded "$BACKEND: half: design clearance" verdict design half ha-d pass
+  denied "$BACKEND: a statement does not pass content an earlier review recorded" "$same" code half ha-same pass job/half "$stated"
+  echo two > "$REPO/job/half"
+  recorded "$BACKEND: with other content it does" code half ha-new pass job/half "$stated"
+
+  new_step open
+  denied "$BACKEND: no statement without a design clearance" 'has no design clearance' code open o-1 pass job/half "$stated"
+  cleared known job/known
+  denied "$BACKEND: no statement where the kernel compares" 'the kernel compares it' code known kn-same pass job/known "$stated"
+  echo k > "$REPO/k"
+  commit_file k
+  denied "$BACKEND: no statement on a new commit" 'is a new one' code known kn-new pass job/known "$stated"
+}
+stated='review.filesChanged=quotes the path; the failed version did not'
+# again <step> <reviewer> <pass|fail> [key=value ...]: another result of a reviewer that is registered already
+again() {
+  local step=$1 who=$2 result=$3
+  shift 3
+  run bash "$BIN/event.sh" review.result "review.step=$step" review.try=int:1 "review.reviewer=$who" "review.dispatch=$who" \
+    "review.verdict=$result" review.points=int:0 review.sha=HEAD "$@" 2>&1
+}
+
+# a step added in place of a dropped one was reviewed under the other id
+replaced_step_cases() {
+  cleared gone job/gone
+  recorded "$BACKEND: the step is dropped" quiet step_cmd drop gone another way
+  recorded "$BACKEND: another takes its place" quiet step_cmd add gone-b --class general --from gone work
+  recorded "$BACKEND: gone-b: design clearance" verdict design gone-b g2-d pass
+  denied "$BACKEND: content reviewed under the replaced step is refused" "$same" code gone-b g2-same pass job/gone
+  echo three > "$REPO/job/gone"
+  recorded "$BACKEND: changed content is recorded" code gone-b g2-new pass job/gone
+  recorded "$BACKEND: gone-b: the step completes" quiet step_cmd done gone-b HEAD
 }
 
 # a held step's earlier reviews are in the round it was carried from, a split child's are its parent's

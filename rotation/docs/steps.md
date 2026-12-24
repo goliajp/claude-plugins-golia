@@ -83,7 +83,24 @@ After a design clearance a pass must show something new: a commit after the clea
 on an old commit (the one at the clearance included), files whose content differs from every review before the clearance
 that recorded them. Files that only moved, were renamed or traded names are not a change, neither is one more file in
 the list, nor both together; a file edited, removed, copied over another one, or added under a directory named before
-is. On an old commit the pass is also refused when the last review before the clearance recorded no `review.files`.
+is.
+
+When the last review before the clearance recorded no content (it named no `review.files`, or a kernel before 2.10.3
+recorded it, which kept the names only), the kernel cannot compare and refuses the pass on an old commit. Do not edit
+the event log. Look at what changed in the files since that review; if they did change, record the same pass again,
+with the same reviewer and dispatch, and add the change in words:
+
+```sh
+event.sh review.result … review.verdict=pass review.files=list:<path>,<path> \
+  review.filesChanged="<what changed in the files since that review>"
+```
+
+The kernel keeps the text in the event as the recorder's statement; it does not check it. It still compares the files
+with any earlier review that did record content, and refuses the same content. The pass records the content, so
+`step.sh done` checks it as usual. The field is refused where the kernel can judge by itself: the last review before
+the clearance recorded content, the commit is a new one, or the step has no clearance. If the files did not change,
+there is nothing to state: change them and have them reviewed. A step added with `--from` in place of a dropped one
+is compared with the reviews of the step it replaces.
 
 A pass after a clearance that names `review.files` answers for every path the step's reviews named, on a new commit too:
 it is refused when it leaves out a file that exists under one of them and is in no commit, and `step.sh done` is refused

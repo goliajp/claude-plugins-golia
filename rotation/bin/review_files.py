@@ -14,6 +14,7 @@ from review_identity import fields
 
 # the list is one argument of a process: Linux takes at most 128 KiB for one
 LIST_BYTES = 100_000
+UNUSED = "review.filesChanged does not apply, leave it out"
 
 
 class Unreadable(Exception):
@@ -195,7 +196,8 @@ def covers(review, path):
 
 def reviews_of(ledger, step):
     """[(position in the log, review.result body)] of the step, oldest first; a carried step's reviews are in the
-    round it came from, a split child's are its parent's. None when the log lacks the split a child came from"""
+    round it came from, a split child's are its parent's, and a step added in place of another has that one's too.
+    None when the log lacks the split a child came from"""
     log = [(i, e) for i, e in enumerate(ledger.log) if isinstance(e, dict)]
     found, seen, todo = {}, set(), [(ledger.rid, step)]
     while todo:
@@ -204,7 +206,7 @@ def reviews_of(ledger, step):
             continue
         seen.add(subject)
         rid, ident = subject
-        parent = None
+        parent, planned = None, set()
         for i, event in log:
             body = fields(event.get("step"))
             if event.get("kind") == "step.ruling" and body.get("action") == "split" and ident in body.get("into", ()):
@@ -216,9 +218,13 @@ def reviews_of(ledger, step):
             elif event.get("kind") == "step.carry" and body.get("id") == ident:
                 todo.append((body.get("originRound"), ident))
             elif event.get("kind") == "step.add" and body.get("id") == ident and body.get("from"):
-                if parent is None:
+                # without a split, the source is a step of the same round
+                source = parent or ((rid, body["from"]) if body["from"] in planned else None)
+                if source is None:
                     return None
-                todo.append(parent)
+                todo.append(source)
+            if event.get("kind") in ("step.add", "step.carry"):
+                planned.add(body.get("id"))
     return sorted(found.items())
 
 
@@ -236,14 +242,21 @@ def content_problem(reader, ledger, release, verdict, old_commit):
                 "take out logs and other output)")
     if missing:
         return f"review.files leaves out {missing}, which is among the paths a review of this step named"
+    stated = "filesChanged" in verdict
     cleared = next(i for i, event in enumerate(ledger.log) if event is release)
     earlier = [review for i, review in reviews if i < cleared]
     # `old_commit` knows this round only; a carried step or a split child was reviewed in an earlier one
     if old_commit or any(review.get("sha") == verdict["sha"] for review in earlier):
-        if not earlier or not recorded(earlier[-1]):
-            return ("the last review before design clearance recorded no review.files, so nothing shows that the "
-                    "reviewed files changed")
+        if earlier and recorded(earlier[-1]):
+            if stated:
+                return f"{UNUSED}: the last review before design clearance recorded the content, and the kernel compares it"
+        elif not stated:
+            return ("the last review before design clearance recorded no content of the reviewed files, so the kernel "
+                    "cannot tell whether they changed. If they did, record this pass again with "
+                    "review.filesChanged=<what changed in them since that review>")
         if not reader.changed(verdict["files"], [old for old in earlier if recorded(old)]):
             return "the reviewed files have the same content as in a review recorded before design clearance"
+    elif stated:
+        return f"{UNUSED}: the reviewed commit is a new one"
     verdict["fileRoots"] = sorted(roots)
     return None
