@@ -35,7 +35,7 @@ for manager in claude codex; do
       "$(py '[last("design.review")["design"][k] for k in ("reviewer", "verdict", "points", "type")]')" "['marspot-1701', 'pass', 0, 'design']"
     eq "$c: verified against the table row" "$(py 'checks[-1]["kind"], checks[-1]["expected"]["row"]')" \
       "('agent.verified', '$([ "$helper" = codex ] && echo t7 || echo t1)')"
-    eq "$c: the helper is stopped" "$(cat "$STANDIN/helpers.json")" '[]'
+    eq "$c: the helper is stopped" "$(helpers)" '[]'
     collected
     eq "$c: waiting again reports the same and records nothing more" \
       "$rc $(py 'len(of("agent.end")), len(checks), len(of("design.review")), len(of("review.rejected"))')" '0 (1, 1, 1, 0)'

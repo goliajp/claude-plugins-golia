@@ -236,7 +236,7 @@ _helpers = {}
 
 def helper_state(aid, now, stale):
     """the same reading for a marspot helper, from marspot's list: alive while it runs, then by how long ago it
-    stopped; unknown when marspot does not answer or no longer lists it"""
+    stopped; unknown when marspot does not answer, has closed it or no longer lists it"""
     blank = {'state': 'unknown', 'why': None, 'path': None, 'mtime': None, 'age': None, 'session': None, 'openTool': None,
              'openCommand': None, 'helper': aid}
     if now not in _helpers:
@@ -247,7 +247,7 @@ def helper_state(aid, now, stale):
     rows, why = _helpers[now]
     row = rows.get(aid.removeprefix('marspot-'))
     if row is None:
-        return dict(blank, why=why or 'marspot no longer lists the helper')
+        return dict(blank, why=why or 'marspot closed the helper or no longer lists it')
     quiet = row.get('quiet_s')
     age = quiet if row.get('state') == 'stopped' and isinstance(quiet, int) else 0
     return dict(blank, state='dead?' if age >= stale else 'alive', mtime=now - age, age=age)

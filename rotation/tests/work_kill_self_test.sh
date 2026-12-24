@@ -20,7 +20,7 @@ pause_kernel "[
   ('helper_launch.py', '    if refused:\n        die(\"; \"', 'after_dispatch'),
   ('helper_launch.py', '    return (ident, register(', 'before_register'),
   ('work_lib.py', '        marspot(\"helper\", \"stop\", row[\"name\"], \"--json\")', 'before_stop'),
-  ('work_lib.py', '    if str(row[\"id\"]) in listed():', 'after_stop'),
+  ('work_lib.py', '    present, closed = map(by_id, helper_rows())', 'after_stop'),
   ('work_lib.py', '    if end_abandoned(event, reason,', 'before_end'),
 ]"
 count() { helpers | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'; }
