@@ -213,7 +213,8 @@ def checked_step(record, path, rid):
                                          "after a change of code have the commit reviewed again")
         if state.released >= 0:
             reviewed = state.content_passes.get(step.get("sha"), {})
-            if not reviewed and step.get("sha") not in state.passes:
+            answered = state.reworded and step.get("sha") == state.reworded
+            if not reviewed and not answered and step.get("sha") not in state.passes:
                 return reject(record, state,
                               "completion requires a fresh code review pass on this commit after redesign")
             problems = [on_disk.get(ident, "a code review pass was recorded meanwhile; run step done again")

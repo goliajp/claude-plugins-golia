@@ -31,12 +31,12 @@ has() {
   local label="$BACKEND: $1" want=$2 text=$3 out rc
   shift 3
   out=$("$@"); rc=$?
-  case "$rc:$out" in "$want:"*"$text"*) eq "$label" yes yes ;; *) eq "$label" "$rc:$out" "$want:…$text…" ;; esac
+  case "$rc:$out" in "$want:"*"$text"*) eq "$label" yes yes ;; *) eq "$label" "$rc:$out" "${want}:…${text}…" ;; esac
 }
 # commit <message>: the working tree as a new commit; its id is in SHA
 commit() { (cd "$REPO" && "$VCS" add . && "$VCS" commit -m "$1") >/dev/null 2>&1; SHA=$(cd "$REPO" && "$VCS" rev-parse HEAD); }
-# source_file <number> <comment>: a file with one line of code and one comment
-source_file() { printf 'fn a() -> u32 { %s } // %s\n' "$1" "$2" > "$REPO/a.rs"; }
+# source_file <number> <comment>: a file with one line of comment and one of code
+source_file() { printf '// %s\nfn a() -> u32 { %s }\n' "$2" "$1" > "$REPO/a.rs"; }
 new_step() { step_cmd add "$1" --class general "work on $1" >/dev/null && step_cmd start "$1" >/dev/null || eq "$BACKEND: step $1" fail ok; }
 
 # stopped <reviewer>: the hook sees a Claude reviewer end, which confirms its verdict
@@ -84,6 +84,9 @@ wording_cases() {
   record_cases
   late_cases
   clearance_cases
+  two_reviewer_cases
+  two_reviewers_cleared_cases
+  included_cases
 }
 
 not_counted_cases() {
@@ -97,6 +100,9 @@ not_counted_cases() {
   has 'nor on a reading' 2 'asks for wording changes' step_cmd done s1 reading: 1
   reviewed=$SHA
   has 'the reviewed commit does not answer its own review' 2 'this is the reviewed commit' reword s1 "$reviewed"
+  (cd "$REPO" && "$VCS" commit --amend -m 'feat: the fisrt one') >/dev/null 2>&1
+  if [ "$(cd "$REPO" && "$VCS" rev-parse HEAD)" = "$reviewed" ]; then eq "$BACKEND: the amended commit has another id" no yes; fi
+  has 'a new id for the same files and message is no change' 2 'neither a file nor the commit message changed' reword s1 HEAD
   source_file 1 two; commit 'feat: the first one'
   has 'a change is recorded for each finding' 2 'no change is recorded for finding 2 of 2' reword s1 "$SHA"
   changes '[{"finding":1,"before":"one","after":"two"},{"finding":2,"before":"fisrt","after":"first"}]'
@@ -121,7 +127,7 @@ code_cases() {
   source_file 1 one; commit 'feat: k1'
   review codex k1 k1-a fail 1 $W >/dev/null
   source_file 2 two; commit 'feat: k1 reworded'
-  has 'a change of code cannot be recorded as wording' 2 'a.rs: more than comments changed' reword k1 "$SHA"
+  has 'a change of code cannot be recorded as wording' 2 'a.rs: more than whole-line comments changed' reword k1 "$SHA"
   has 'nor can the step close on it' 2 'asks for wording changes' step_cmd done k1 "$SHA"
   has 'another review of the commit answers it' 0 'review.result' review codex k1 k1-b pass 0
   has 'then the step closes' 0 'step: done k1' step_cmd done k1 "$SHA"
@@ -182,6 +188,87 @@ clearance_cases() {
   source_file 4 two; commit 'feat: d1 redesigned, reworded'
   has 'it is recorded' 0 'step: reword d1' reword d1 "$SHA"
   has 'and completes the step without another review' 0 'step: done d1' step_cmd done d1 "$SHA"
+}
+
+two_reviewer_cases() {
+  local reviewed
+  new_step t1
+  source_file 5 one; commit 'feat: t1'; reviewed=$SHA
+  review codex t1 t1-a fail 3 >/dev/null
+  review codex t1 t1-b fail 1 $W >/dev/null
+  source_file 5 two; commit 'feat: t1 reworded'
+  has 'code, then wording: the finding of code still stands' 2 'has a finding of code on commit' reword t1 "$SHA"
+  has 'nor can the step close' 2 'asks for wording changes' step_cmd done t1 "$SHA"
+  has 'the arbiter names the finding of code' 0 'ARBITER retry-same step=t1 try=1 attempt=1 class=general tier=main rung=3 key=r-wording/-/t1/-/1/retry-same reason=review:fail(3)' \
+    run bash "$BIN/arbiter.sh" --step t1
+  SHA=$reviewed review codex t1 t1-c pass 0 >/dev/null
+  SHA=$reviewed review codex t1 t1-d fail 1 $W >/dev/null
+  has 'a pass of the same commit answers it' 0 'step: reword t1' reword t1 "$SHA"
+
+  new_step t2
+  source_file 6 one; commit 'feat: t2'; reviewed=$SHA
+  review codex t2 t2-a fail 1 $W >/dev/null
+  review codex t2 t2-b fail 3 >/dev/null
+  source_file 6 two; commit 'feat: t2 reworded'
+  has 'wording, then code: nothing to record' 2 'nothing to record' reword t2 "$SHA"
+  has 'the step can be called done' 0 'reason=review:fail(3)' step_cmd done t2 "$SHA"
+
+  new_step t3
+  source_file 7 one; commit 'feat: t3'; reviewed=$SHA
+  review codex t3 t3-a fail 1 $W >/dev/null
+  source_file 7 two; commit 'feat: t3 reworded'
+  has 'recorded before the finding of code comes' 0 'step: reword t3' reword t3 "$SHA"
+  SHA=$reviewed review codex t3 t3-b fail 3 >/dev/null
+  review codex t3 t3-c fail 1 $W >/dev/null
+  source_file 7 three; commit 'feat: t3 reworded again'
+  has 'it stands on the reworded commit too, whose code is the same' 2 'has a finding of code on commit' reword t3 "$SHA"
+}
+
+# cleared <step>: a step twice returned to design and cleared, then a commit to review
+cleared() {
+  new_step "$1"
+  review codex "$1" "$1-a" fail 1 >/dev/null
+  review codex "$1" "$1-b" fail 1 >/dev/null
+  clearance "$1" "$1-design" >/dev/null
+  source_file 8 "$1"; commit "feat: $1"; reviewed=$SHA
+}
+
+two_reviewers_cleared_cases() {
+  local reviewed
+  cleared c1
+  review codex c1 c1-c fail 3 >/dev/null
+  review codex c1 c1-d fail 1 $W >/dev/null
+  source_file 8 'c1 reworded'; commit 'feat: c1 reworded'
+  has 'after a clearance, code then wording' 2 'has a finding of code on commit' reword c1 "$SHA"
+  has 'and the step does not close' 2 'asks for wording changes' step_cmd done c1 "$SHA"
+
+  cleared c2
+  review codex c2 c2-c fail 1 $W >/dev/null
+  review codex c2 c2-d fail 3 >/dev/null
+  source_file 8 'c2 reworded'; commit 'feat: c2 reworded'
+  has 'after a clearance, wording then code' 2 'nothing to record' reword c2 "$SHA"
+  has 'and the step does not close either' 2 'requires a fresh code review pass' step_cmd done c2 "$SHA"
+  has 'nor on a reading' 2 'requires a fresh code review pass' step_cmd done c2 reading: 1
+
+  cleared c3
+  review codex c3 c3-c fail 1 $W >/dev/null
+  source_file 8 'c3 reworded'; commit 'feat: c3 reworded'
+  has 'after a clearance, wording recorded' 0 'step: reword c3' reword c3 "$SHA"
+  review codex c3 c3-d fail 3 >/dev/null
+  has 'a later finding of code on the recorded commit takes the record away' 2 'requires a fresh code review pass' step_cmd done c3 "$SHA"
+}
+
+included_cases() {
+  new_step i1
+  mkdir -p "$REPO/src" "$REPO/docs"
+  printf '#![doc = include_str!("../README.md")]\n' > "$REPO/src/lib.rs"
+  printf 'one\n' > "$REPO/README.md"; printf 'one\n' > "$REPO/docs/guide.md"
+  commit 'feat: i1'
+  review codex i1 i1-a fail 1 $W >/dev/null
+  printf 'two\n' > "$REPO/docs/guide.md"; commit 'feat: i1 guide'
+  has 'a document no Rust file includes' 0 'step: reword i1' reword i1 "$SHA"
+  printf 'two\n' > "$REPO/README.md"; commit 'feat: i1 readme'
+  has 'a document a Rust file includes' 2 'README.md: a Rust file compiles its text in' reword i1 "$SHA"
 }
 
 if [ "${1:-git}" = git ]; then

@@ -34,7 +34,8 @@
 #                                     the last code review found only wording to change, and <commit> holds the changes:
 #                                     the file is a JSON list of {"finding": <n>, "before": "…", "after": "…"}, one or
 #                                     more for each finding. The kernel compares the commit with the reviewed one and
-#                                     refuses when more than comments, documents and the commit message changed.
+#                                     refuses when more than prose, whole-line comments and the commit message
+#                                     changed (docs/steps.md).
 #                                     `done` on this commit then needs no further review
 #   step.sh fail <id> <evidence...> [--final]
 #                                     this try did not work; --final closes the step as failed

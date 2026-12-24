@@ -31,6 +31,12 @@ class Rework:
     ruled: int = -1
     wording: dict | None = None  # the last code review, with its event id, when all its findings are about wording
     reworded: str | None = None  # the commit whose changes answer it (step.reword)
+    open_code: dict = field(default_factory=dict)  # commit id: the last review with a finding of code no pass answers
+    same_code: dict = field(default_factory=dict)  # reworded commit: the first one reviewed with the same code
+
+    def code_fail(self, sha):
+        """the review whose finding of code still stands on this commit, or on one that differs in wording only"""
+        return self.open_code.get(self.same_code.get(sha, sha))
 
     def release(self, at):
         self.status = "clear"
@@ -138,8 +144,7 @@ def calculate(ledger, step, ordered=None, before=None):
         elif kind == "step.reword":
             if state.wording and body.get("review") == state.wording["id"]:
                 state.reworded = body["sha"]
-                if state.released >= 0:
-                    state.passes.add(body["sha"])
+                state.same_code[body["sha"]] = state.same_code.get(state.wording["sha"], state.wording["sha"])
         elif kind == "design.review":
             if (body.get("verdict") == "pass" and state.status in ("redesign", "design-required")
                     and launch > state.entered
@@ -161,12 +166,14 @@ def calculate(ledger, step, ordered=None, before=None):
                     else:
                         state.passes.add(body["sha"])
                     state.pass_events.add(event.get("id"))
+                    state.open_code.pop(state.same_code.get(body["sha"], body["sha"]), None)
             elif wording_only(body) and event.get("id"):
                 state.accepted_failures.add(event["id"])
                 state.wording = dict(body, id=event["id"])
             elif body.get("verdict") == "fail":
                 state.failures.append(event.get("id") or f"line-{submitted + 1}")
                 state.accepted_failures.add(event.get("id"))
+                state.open_code[state.same_code.get(body.get("sha"), body.get("sha"))] = body | {"id": state.failures[-1]}
                 if len(state.failures) == 2:
                     state.count += 1
                     state.entered = at

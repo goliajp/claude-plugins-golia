@@ -82,11 +82,11 @@ about 700 files).
 ### A review with only wording to change
 
 A failed implementation review carries `review.categories=list:<word>,<word>`: `code` or `wording` for each finding, in
-the order of the findings, written by the reviewer (the `categories:` line of its result). A comment that states the
-behaviour wrongly and a document of an interface that states its contract wrongly are `code`. When every finding is
-`wording`, the review does not count towards a redesign and the arbiter suggests no retry. In every other case the
-review counts as it always did: one finding of `code` is enough, and so is a missing list, another word, or a number of
-words other than `review.points`. The event keeps what the reviewer wrote.
+the order of the findings, written by the reviewer (the `categories:` line of its result). A public interface described
+wrongly is `code`; an internal comment that is wrong while the code is right is `wording` (the full definition is in
+`roles/reviewer.md`). When every finding is `wording`, the review does not count towards a redesign and the arbiter
+suggests no retry. In every other case the review counts as it always did: one finding of `code` is enough, and so is a
+missing list, another word, or a number of words other than `review.points`. The event keeps what the reviewer wrote.
 
 The step cannot close until the changes are recorded, finding by finding, on the commit that holds them:
 
@@ -97,19 +97,38 @@ step.sh done s3 <commit>
 
 Each finding needs at least one entry; an empty `before` or `after` stands for text that was added or removed. The
 kernel compares the files of the reviewed commit with those of the new one, which may be an amended commit, and records
-`step.reword` only when nothing but comments, documents and the commit message changed:
+`step.reword` only when nothing but this changed:
 
-| file | what may change |
+| where | what may change |
 |---|---|
-| `.rs`, `.ts`, `.mts`, `.cts`, `.js`, `.mjs`, `.cjs`, `.swift`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.m`, `.mm`, `.toml`, `.py` | comments. Not those tools read (`eslint-disable`, `noqa`, `@ts-…`, `word: …` at the start of an ordinary comment), Rust doc examples, Rust doc comments in a file that uses clap, or Python docstrings |
-| `.md`, `.markdown`, `.rst`, `.adoc` | the text, not its front matter. Not in a directory named `agents`, `commands`, `expected`, `fixtures`, `golden`, `prompts`, `roles`, `skills`, `snapshots`, `templates`, `test`, `testdata` or `tests`, and not `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` or `SKILL.md`: programs read those |
-| any other file (shell and YAML included), a file added, removed or renamed, a changed mode | nothing |
+| the commit message | everything, also when no file changed |
+| `.md`, `.markdown`, `.rst`, `.adoc` | prose. Not code blocks, front matter, HTML or template markup |
+| `.rs` | lines that hold only a `//` comment |
+| `.py`, `.toml` | lines that hold only a `#` comment |
+
+Everything else is code, and so is whatever the kernel cannot tell apart with certainty:
+
+- in Rust `///`, `//!` and `/* … */`; in every language a comment behind code on the same line; a blank line in a source
+  file
+- a block of comment lines with a word that tools read anywhere in it (`noqa`, `type:`, `NOLINT`, `SAFETY`, `@…`), or
+  that begins like a setting (`word: …`, `word=…`)
+- a comment next to a line that ends in a backslash; a file with a NUL byte; a Python file with `# /// script` or an
+  encoding line
+- a document that agents or programs read: an instruction file such as `CLAUDE.md` or `copilot-instructions.md`, and any
+  under a directory whose name begins with a dot or is `agents`, `commands`, `instructions`, `memory`, `output-styles`,
+  `roles`, `rules`, `skills`, `test` or `tests`
+- any file under `expected`, `fixtures`, `golden`, `prompts`, `snapshots`, `templates` or `testdata`, or named in a Rust
+  file that uses `include_str!`, another `include…!` macro, an embedding or a template
+- files of any other kind; a file added, removed or renamed; a changed mode
+
+A commit with the same files and message as the reviewed one is refused, and so is every record while a review with a
+finding of `code` on the same commit has no later pass: the arbiter then goes by that review.
 
 A refusal does not make the review count. Have the new commit reviewed again: a pass answers the review, and another
 review of wording needs its own `step.reword`. The same holds for a review that names `review.files`, whose earlier text
 the kernel does not have, and for a commit that contains other work landed since the review: record the changes on the
 reviewed branch. After a design clearance the reviewed commit and the new one must both come after the clearance; the
-new one then closes the step without a further pass.
+new one then closes the step without a further pass, unless a later review fails it.
 
 ### After a design clearance
 

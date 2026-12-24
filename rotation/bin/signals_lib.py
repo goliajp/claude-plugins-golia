@@ -17,8 +17,9 @@ def signals(events, st, tr, ctx):
     if chk and chk['state'] == 'fail':
         hard.append(chk['reason'])
     wording = bool(rv) and wording_only(rv)
-    if rv and rv.get('verdict') == 'fail' and not wording:
-        hard.append(f"review:fail({rv.get('points')})")
+    failed = ctx['code_fail'](rv.get('sha')) if wording else rv if rv and rv.get('verdict') == 'fail' else None
+    if failed:
+        hard.append(f"review:fail({failed.get('points')})")
     if tr.get('fail') and not tr['fail']['final']:
         quota = any(e.get('kind') == 'quota.hit' for e in window(events, st, tr))
         if quota:

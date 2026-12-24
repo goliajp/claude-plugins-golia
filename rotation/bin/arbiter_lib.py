@@ -275,7 +275,7 @@ def run_step(ctx, st, events, prior):
         return [f"ARBITER to-manager step={st['id']} reason=manager ruling required after redesign {state.count}"], []
     if state.status == 'closed':
         return [], []
-    ctx = dict(ctx, reworded=state.reworded)
+    ctx = dict(ctx, reworded=state.reworded, code_fail=state.code_fail)
     if state.released >= 0:
         ctx = dict(ctx, review_events=[e for e in ctx['review_events'] if (e.get('review') or {}).get('verdict') != 'pass'
                                        or e.get('id') in state.pass_events])
