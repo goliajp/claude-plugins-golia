@@ -379,7 +379,7 @@ missing_baseline_cases() {
   new_step open
   denied "$BACKEND: no statement without a design clearance" 'has no design clearance' code open o-1 pass job/half "$stated"
   cleared known job/known
-  denied "$BACKEND: no statement where the kernel compares" 'the kernel compares it' code known kn-same pass job/known "$stated"
+  denied "$BACKEND: no statement where the kernel compares" 'does not apply' code known kn-same pass job/known "$stated"
   echo k > "$REPO/k"
   commit_file k
   denied "$BACKEND: no statement on a new commit" 'is a new one' code known kn-new pass job/known "$stated"

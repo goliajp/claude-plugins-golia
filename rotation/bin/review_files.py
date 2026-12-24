@@ -249,7 +249,8 @@ def content_problem(reader, ledger, release, verdict, old_commit):
     if old_commit or any(review.get("sha") == verdict["sha"] for review in earlier):
         if earlier and recorded(earlier[-1]):
             if stated:
-                return f"{UNUSED}: the last review before design clearance recorded the content, and the kernel compares it"
+                return (f"{UNUSED}: the last review before design clearance recorded the content, and the kernel "
+                        "compares it")
         elif not stated:
             return ("the last review before design clearance recorded no content of the reviewed files, so the kernel "
                     "cannot tell whether they changed. If they did, record this pass again with "
