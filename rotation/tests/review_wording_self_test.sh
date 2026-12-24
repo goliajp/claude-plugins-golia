@@ -39,6 +39,14 @@ commit() { (cd "$REPO" && "$VCS" add . && "$VCS" commit -m "$1") >/dev/null 2>&1
 source_file() { printf 'fn a() -> u32 { %s } // %s\n' "$1" "$2" > "$REPO/a.rs"; }
 new_step() { step_cmd add "$1" --class general "work on $1" >/dev/null && step_cmd start "$1" >/dev/null || eq "$BACKEND: step $1" fail ok; }
 
+# stopped <reviewer>: the hook sees a Claude reviewer end, which confirms its verdict
+stopped() {
+  local who=$1
+  printf '{"type":"assistant","effort":"medium","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"x"}]}}\n' > "$TMP/agent-a-$who.jsonl"
+  printf '{"toolUseId":"%s"}\n' "$who" > "$TMP/agent-a-$who.meta.json"
+  printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"a-%s","agent_type":"rotation:reviewer","agent_transcript_path":"%s","background_tasks":[]}\n' \
+    "$who" "$TMP/agent-a-$who.jsonl" | run bash "$BIN/subagent_stop_hook.sh" >/dev/null 2>&1
+}
 # review <family> <step> <reviewer> <pass|fail> <points> [key=value ...]: a verdict on $SHA by a registered reviewer.
 # a Claude one goes through the hooks: its dispatch, and the check at its stop that makes its verdict count
 review() {
@@ -48,12 +56,7 @@ review() {
     "$who" "$step" | run bash "$BIN/dispatch_hook.sh" >/dev/null 2>&1 || return 9
   event agent.start "agent.name=$who" "agent.id=a-$who" agent.role=reviewer "agent.review.dispatch=$who" \
     "agent.review.family=$family" agent.review.type=reviewer "agent.review.step=$step" agent.review.attempt=int:1 >/dev/null || return 9
-  if [ "$family" = claude ]; then
-    printf '{"type":"assistant","effort":"medium","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"x"}]}}\n' > "$TMP/agent-a-$who.jsonl"
-    printf '{"toolUseId":"%s"}\n' "$who" > "$TMP/agent-a-$who.meta.json"
-    printf '{"session_id":"s1","hook_event_name":"SubagentStop","agent_id":"a-%s","agent_type":"rotation:reviewer","agent_transcript_path":"%s","background_tasks":[]}\n' \
-      "$who" "$TMP/agent-a-$who.jsonl" | run bash "$BIN/subagent_stop_hook.sh" >/dev/null 2>&1 || return 9
-  fi
+  [ "$family" = codex ] || [ -n "${LATE:-}" ] || stopped "$who" || return 9
   event review.result "review.step=$step" review.try=int:1 "review.reviewer=a-$who" "review.dispatch=$who" \
     "review.verdict=$result" "review.points=int:$points" "review.sha=$SHA" "$@"
 }
@@ -79,6 +82,7 @@ wording_cases() {
   not_counted_cases
   code_cases
   record_cases
+  late_cases
   clearance_cases
 }
 
@@ -151,6 +155,17 @@ record_cases() {
   has 'the change that is left is wording' 0 'step: reword r1' reword r1 "$SHA"
   has 'a later review of wording needs its own record' 0 'does not count' review codex r1 r1-b fail 1 $W
   has 'so the old record does not close the step' 2 'asks for wording changes' step_cmd done r1 "$SHA"
+}
+
+late_cases() {
+  local before
+  before=$(num step.redesign)
+  new_step l1
+  LATE=1 review claude l1 l1-a fail 1 $W >/dev/null
+  has 'a verdict not confirmed yet holds nothing' 0 'step: done l1' step_cmd done l1 "$SHA"
+  stopped l1-a
+  eq "$BACKEND: confirmed later, it opens the step again and does not count" "$(num step.reopen) $(num step.redesign)" "1 $before"
+  has 'and the step waits for the changes' 2 'asks for wording changes' step_cmd done l1 "$SHA"
 }
 
 clearance_cases() {
