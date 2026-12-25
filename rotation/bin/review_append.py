@@ -18,6 +18,9 @@ from rework_lib import calculate, design_review_limit
 from step_lib import steps
 
 
+UNSTATED = "review.design does not apply, leave it out"
+
+
 def read_marker(name):
     path = Path(os.environ[name])
     if path.is_file():
@@ -65,11 +68,17 @@ def stale_problem(ledger, state, verdict, row, release_proof):
     commit is an old one, must be new, and so must its dispatch"""
     if not release_proof or release_proof["release"] != state.release_event:
         return "the design clearance was recorded meanwhile; record the review again"
+    if "design" in verdict and verdict["design"] != state.release_event:
+        return (f"review.design names {verdict['design']}, which is not the clearance of this step's design in force "
+                f"({state.release_event})")
     if not release_proof["ok"]:
         return release_proof["why"]
+    if "design" in verdict and not release_proof.get("restated"):
+        return f"{UNSTATED}: the reviewed commit was made after the design clearance"
     release = ledger.events[state.released]
-    old_commit = (bool(release_proof.get("old")) or verdict["sha"] in state.earlier_shas
-                  or bool(release.get("head")) and verdict["sha"].startswith(release["head"]))
+    # a commit from before the clearance that the review judged against the cleared design is no old one
+    old_commit = bool(release_proof.get("old")) or not release_proof.get("restated") and (
+        verdict["sha"] in state.earlier_shas or bool(release.get("head")) and verdict["sha"].startswith(release["head"]))
     if old_commit and "files" not in verdict:
         return ("the reviewed commit was already recorded before design clearance "
                 "(for files that are in no commit, name them in review.files)")
@@ -124,6 +133,8 @@ def check_submission(kind, doc, ledger, release_proof):
             problem = ("stale-design", stale) if stale else None
         elif "filesChanged" in verdict:
             problem = "conflict", f"{UNUSED}: the step has no design clearance"
+        elif "design" in verdict:
+            problem = "conflict", f"{UNSTATED}: the step has no design clearance"
     if problem is None:
         return None, None
     label, reason = problem

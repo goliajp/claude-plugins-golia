@@ -49,14 +49,16 @@
 #                     rotationId). Anyone who can run this script can issue one: who may is not checked yet
 #   review.result     review.step= review.sha=<commit> review.verdict=pass|fail review.points=int: review.reviewer=
 #                     review.dispatch= [review.files=list:<path>,<path>] [review.categories=list:<code|wording>,…]
-#                     [review.filesChanged=<text>]
+#                     [review.filesChanged=<text>] [review.design=<clearance event>]
 #                     review.categories has one word per finding, in the order of the findings. A fail whose findings
 #                     are all wording does not count towards a redesign; with none, another word or a number of words
 #                     other than review.points, every finding counts as code. step.sh reword records the changes
 #                     review.files names reviewed files that are in no commit (paths from the project directory); the
 #                     kernel stores their sha256. After a design clearance a pass on an old commit counts only when
 #                     these files changed since the reviews before it. review.filesChanged says what
-#                     changed in them, only for when the last review before the clearance recorded no content
+#                     changed in them, only for when the last review before the clearance recorded no content.
+#                     review.design goes with a pass on a commit made before the step's design clearance: the id of
+#                     that clearance, when the reviewer says the commit was judged against the cleared design
 #   design.review     design.step= design.try=int: design.verdict=pass|fail design.reviewer= design.dispatch=
 #                     a qualifying pass clears the first redesign. Two effective code failures record step.redesign;
 #                     a repeated redesign needs a manager ruling.

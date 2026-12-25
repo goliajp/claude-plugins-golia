@@ -166,7 +166,8 @@ def calculate(ledger, step, ordered=None, before=None):
             if body.get("verdict") == "pass":
                 state.unrecorded.clear()
                 fresh = body.get("dispatch") and body.get("sha") and body["sha"] not in state.earlier_shas
-                if fresh or (body.get("contentBasis") and body["contentBasis"] == state.release_event):
+                # review.design: the review judged a commit from before the clearance against the cleared design
+                if fresh or state.release_event and state.release_event in (body.get("contentBasis"), body.get("design")):
                     if recorded(body):
                         state.content_passes.setdefault(body["sha"], {})[event.get("id")] = body
                     else:

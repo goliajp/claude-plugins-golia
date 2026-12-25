@@ -105,7 +105,7 @@ early_cases() {
   on -b soon.next w/soon; early=$(GIT_COMMITTER_DATE='2020-01-01T00:00:00Z' commit soon); on round
   returned soon
   on w/soon; vcs merge --ff-only soon.next; on round
-  denied "a commit made before the clearance is refused on the branch it came to later" "amend it once" code soon soon-early pass "$early"
+  denied "a commit made before the clearance is refused on the branch it came to later" "add review.design=" code soon soon-early pass "$early"
   on w/soon; vcs commit --amend -m 'feat: soon'; made=$(id HEAD); on round
   recorded "amended once it gets its pass" code soon soon-pass pass "$made"
   recorded "soon: the pass closes the step" step_cmd done soon "$made"

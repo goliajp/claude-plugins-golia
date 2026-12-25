@@ -57,6 +57,11 @@ def code_review(doc, events_log):
             raise Refused("review.filesChanged says in words what changed in the files")
         if "files" not in verdict or verdict.get("verdict") != "pass":
             raise Refused("review.filesChanged goes with a pass that names review.files")
+    if "design" in verdict:
+        if verdict.get("verdict") != "pass" or not isinstance(verdict["design"], str) or not verdict["design"]:
+            raise Refused("review.design goes with a pass: it names the design clearance the commit was judged against")
+        if "files" in verdict:
+            raise Refused("review.design goes with a pass on a commit: files in no commit count by their content")
     if verdict.get("verdict") == "pass":
         ledger = Reviews(read_events(events_log), os.environ.get("ROTATION_REVIEW_ROUND"))
         state = calculate(ledger, verdict["step"])
@@ -67,7 +72,7 @@ def code_review(doc, events_log):
             vcs = vcs_command()
             doc["reviewBasis"] = {"release": state.release_event, **judge(
                 Vcs(vcs[2], vcs[0]), ledger, state, verdict["step"], verdict["sha"], "files" in verdict,
-                again=verdict.get("again"))}
+                again=verdict.get("again"), stated="design" in verdict)}
 
 
 def prepare(kind, doc, events_log):

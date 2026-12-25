@@ -159,7 +159,9 @@ After a design clearance a pass must show something new: a commit after the clea
 on an old commit (the one at the clearance included), files whose content differs from every review before the clearance
 that recorded them. Files that only moved, were renamed or traded names are not a change, neither is one more file in
 the list, nor both together; a file edited, removed, copied over another one, or added under a directory named before
-is.
+is. A commit that no review named, was made before the clearance and did not change, because only the design did,
+needs neither: the review
+[says that it judged the commit against the cleared design](#a-commit-that-did-not-change-since-the-clearance).
 
 When the last review before the clearance recorded no content (it named no `review.files`, or a kernel before 2.10.3
 recorded it, which kept the names only), the kernel cannot compare and refuses the pass on an old commit. Do not edit
@@ -209,7 +211,9 @@ step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the s
   commit has to be made on the branch: between the base and the branch's present head, or on top of the recorded head
   when a commit is recorded or the branch is gone.
 - Refused, each with its reason:
-  - the head at the clearance, a commit reviewed before it, and everything in their history or in that of the tree's head
+  - the head at the clearance, a commit reviewed before it, and everything in their history or in that of the tree's
+    head. A head that no review named counts when
+    [the review states the cleared design](#a-commit-that-did-not-change-since-the-clearance)
   - a commit that makes a refused change again. The kernel remembers the commits above, those a review refused after the
     clearance (a review with [only wording to change](#a-review-with-only-wording-to-change) refuses none) and up to 50
     commits before each. It compares what a commit changes, not its id, its branch or its base: the lines removed and
@@ -222,8 +226,8 @@ step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the s
     and one a merge brought in. When the branch was merged by fast-forward the step's own commit looks the same: record
     it by its id, `step.sh branch <id> --branch <commit>`
   - a commit on the branch recorded for another step of the round
-  - a commit made before the clearance, by its commit time, also when the step's branch was moved onto it afterwards.
-    When it is new work of the step, amend it once without a change (`commit --amend --no-edit`) and submit the new commit
+  - a commit made before the clearance, by its commit time, also when the step's branch was moved onto it afterwards,
+    unless [the review states the cleared design](#a-commit-that-did-not-change-since-the-clearance)
 - A commit on the round's own branch after the clearance counts as before, for example the merge of the step's branch into
   the tree, unless it is old or changes nothing by the rules above. The pass keeps the `step.branch` event it was judged
   by in `review.line`.
@@ -243,12 +247,41 @@ step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the s
   those above nor recorded for a step: the commits of others under it count as the step's. A step on the round's own
   tree, with no branch recorded, is judged only by whether the commit comes after the tree's head at the clearance: an
   empty commit, the refused change made again, and a commit made elsewhere before the clearance and brought into the
-  tree after it all count.
+  tree after it all count. And the kernel cannot tell whether a review that
+  [states the cleared design](#a-commit-that-did-not-change-since-the-clearance) read it.
 - **A step cleared under an older kernel** (2.11.0 or earlier) has no `step.branch` event, and its pass was refused as
   `stale-design`. After the upgrade run `step.sh branch <id> --branch <branch or commit>` once, submit the same
   `review.result` again with the same reviewer and dispatch (a refused result does not use the dispatch up), then
   `step.sh done <id> <commit>`. This works within the round that holds the review; the clearance itself is not repeated.
   Name the commit when the branch was merged and deleted.
+
+#### A commit that did not change since the clearance
+
+A step can come back from design with code that is already right: two reviews failed, a further commit was made, and
+then the design page was corrected and cleared without asking anything else of the code. That commit is older than the
+clearance, and nobody has to make a commit of the same content. Have it reviewed after the clearance, give the
+reviewer the id of the clearance event (the passing `design.review`; a refused pass prints it) and the design, and add
+the reviewer's statement to the result:
+
+```
+event.sh review.result review.step=s3 review.sha=<commit> review.verdict=pass … review.design=<clearance event>
+```
+
+The line belongs there only when the review itself says so (the `design:` line of the reviewer's result): the
+reviewer has read the design as cleared, has seen that what changed in it asks nothing of the code that the commit
+does not do, and has judged the commit against it. The event keeps it as `review.design`. The kernel checks that it
+names the clearance in force for the step and that the review was dispatched after that clearance: a review made
+before the design was cleared does not count, with or without the line.
+
+The statement lifts one reason only, that a commit no review has named is older than the clearance: the head of the
+step's branch or of the round's tree at the clearance, and a commit made earlier by its commit time. Everything else
+stays refused: a commit a review named before the clearance, the history under the heads, a commit a review refused
+after the clearance, an empty commit, a commit of others or of another step's branch, and a commit outside the step's
+recorded branch. The line is refused where it has nothing to say: on a commit made after the clearance, on a step
+without a clearance, with a fail, and together with `review.files`, whose content is compared as before.
+
+A step cleared under an older kernel on a branch nobody recorded needs its commit recorded first (`step.sh branch`,
+above); the refusal names both.
 
 #### A refused change that passes after all
 
