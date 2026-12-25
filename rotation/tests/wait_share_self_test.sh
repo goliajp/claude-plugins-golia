@@ -176,8 +176,8 @@ for then in 'stopped, no result|{"state":"stopped"}' 'closed|{"state":"closed","
   BIN=$IMPATIENT called one 15
   eq "$M: in another wait's list the helper was: ${then%%|*}. The wait asks itself, stays and changes nothing" \
     "$(over one 1) $(looks) $(ends_of "$ID") $(($(budget_left) - left))" 'no 1 [] 0'
+  put_down  # its next look would count for the next case
 done
-put_down
 
 fresh "$M"
 one_more
