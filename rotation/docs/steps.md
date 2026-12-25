@@ -174,10 +174,16 @@ The kernel keeps the text in the event as the recorder's statement; it does not 
 with any earlier review that did record content, and refuses the same content. The pass records the content, so
 `step.sh done` checks it as usual. The field is refused where the kernel can judge by itself: the last review before
 the clearance recorded content, the commit is a new one, or the step has no clearance. If the files did not change,
-there is nothing to state: change them and have them reviewed. A step added with `--from` in place of a dropped one
-is compared with the reviews of the step it replaces.
+there is nothing to state: change them and have them reviewed. When the log holds no code review of the step before
+the clearance at all, the refusal says so, and the text states what was made or changed in the files.
 
-A pass after a clearance that names `review.files` answers for every path the step's reviews named, on a new commit too:
+A step added with `--from` in place of a dropped one is compared with the reviews of the step of this round it
+replaces, also when its id was once that of a split child. A split child is compared with the reviews of the step that
+was split, in the round of the split, also when a later round has another step of the parent's name. When the log does
+not show which step it came from, the pass is refused, and a statement does not change that.
+
+A pass after a clearance that names `review.files` answers for every path the step's reviews named, on a new commit too,
+those included of which an older kernel kept the names only:
 it is refused when it leaves out a file that exists under one of them and is in no commit, and `step.sh done` is refused
 when a file it lists changed or another one appeared under those paths. A further pass on the same commit without
 `review.files` does not lift that check: name the files again.

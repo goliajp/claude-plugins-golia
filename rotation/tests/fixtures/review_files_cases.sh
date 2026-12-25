@@ -35,8 +35,12 @@ review_files_cases() {
   unreadable_cases
   later_commit_cases
   missing_baseline_cases
+  old_name_cases
+  never_reviewed_cases
   replaced_step_cases
   lineage_cases
+  reused_split_id_cases
+  reused_parent_id_cases
 }
 
 same_commit_cases() {
@@ -384,6 +388,65 @@ missing_baseline_cases() {
   commit_file k
   denied "$BACKEND: no statement on a new commit" 'is a new one' code known kn-new pass job/known "$stated"
 }
+# old_names <step>: its reviews as a kernel before 2.10.3 stored them, the names in review.files and no content
+old_names() {
+  python3 - "$STATE/events.jsonl" "$1" <<'PY'
+import json, sys
+path, step = sys.argv[1:]
+rows = [json.loads(line) for line in open(path, encoding="utf-8")]
+for row in rows:
+    review = row.get("review")
+    if row["kind"] == "review.result" and review["step"] == step and "fileRoots" in review:
+        review["files"] = review.pop("fileRoots")
+with open(path, "w", encoding="utf-8") as out:
+    out.writelines(json.dumps(row) + "\n" for row in rows)
+PY
+}
+
+# the names an older kernel kept are paths a pass must cover
+old_name_cases() {
+  new_step names
+  echo one > "$REPO/job/n-old"
+  echo other > "$REPO/job/n-other"
+  recorded "$BACKEND: names: first failed review" verdict review names n-f1 fail review.sha=HEAD
+  recorded "$BACKEND: names: second failed review" code names n-f2 fail job/n-old
+  old_names names
+  recorded "$BACKEND: names: design clearance" verdict design names n-d pass
+  denied "$BACKEND: a file an old review only named cannot be left out" 'leaves out job/n-old' code names n-1 pass job/n-other
+  denied "$BACKEND: nor with a statement" 'leaves out job/n-old' code names n-2 pass job/n-other "$stated"
+  denied "$BACKEND: named, it still needs the statement" 'review.filesChanged=<what changed' code names n-3 pass job/n-old,job/n-other
+  echo n > "$REPO/n"
+  commit_file n
+  denied "$BACKEND: nor can it be left out on a new commit" 'leaves out job/n-old' code names n-4 pass job/n-other
+  recorded "$BACKEND: a pass that names it is recorded" code names n-5 pass job/n-old,job/n-other
+  recorded "$BACKEND: names: the step completes" quiet step_cmd done names HEAD
+
+  new_step whole
+  recorded "$BACKEND: whole: first failed review" code whole wh-f1 fail job/n-old
+  recorded "$BACKEND: whole: second failed review" code whole wh-f2 fail job/n-old
+  old_names whole
+  python3 - "$STATE/events.jsonl" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+at = text.rindex('"files": ["job/n-old"]')
+open(path, "w", encoding="utf-8").write(text[:at] + text[at:].replace('["job/n-old"]', '["."]', 1))
+PY
+  recorded "$BACKEND: whole: design clearance" verdict design whole wh-d pass
+  recorded "$BACKEND: an old review that named the whole project asks for no more" code whole wh-1 pass job/n-old "$stated"
+}
+
+never_reviewed_cases() {
+  new_step fresh
+  recorded "$BACKEND: fresh: the step is dropped unreviewed" quiet step_cmd drop fresh another way
+  recorded "$BACKEND: fresh-b takes its place" quiet step_cmd add fresh-b --class general --from fresh work
+  recorded "$BACKEND: fresh-b: design clearance" verdict design fresh-b fr-d pass
+  echo one > "$REPO/job/fresh"
+  denied "$BACKEND: without any earlier review the refusal says so" 'no code review of this step is recorded' code fresh-b fr-1 pass job/fresh
+  eq "$BACKEND: and speaks of no such review" "$(again fresh-b fr-1 pass review.files=list:job/fresh | grep -c 'that review')" 0
+  recorded "$BACKEND: the statement passes it" again fresh-b fr-1 pass review.files=list:job/fresh "$stated"
+  recorded "$BACKEND: fresh-b: the step completes" quiet step_cmd done fresh-b HEAD
+}
 stated='review.filesChanged=quotes the path; the failed version did not'
 # again <step> <reviewer> <pass|fail> [key=value ...]: another result of a reviewer that is registered already
 again() {
@@ -391,56 +454,4 @@ again() {
   shift 3
   run bash "$BIN/event.sh" review.result "review.step=$step" review.try=int:1 "review.reviewer=$who" "review.dispatch=$who" \
     "review.verdict=$result" review.points=int:0 review.sha=HEAD "$@" 2>&1
-}
-
-# a step added in place of a dropped one was reviewed under the other id
-replaced_step_cases() {
-  cleared gone job/gone
-  recorded "$BACKEND: the step is dropped" quiet step_cmd drop gone another way
-  recorded "$BACKEND: another takes its place" quiet step_cmd add gone-b --class general --from gone work
-  recorded "$BACKEND: gone-b: design clearance" verdict design gone-b g2-d pass
-  denied "$BACKEND: content reviewed under the replaced step is refused" "$same" code gone-b g2-same pass job/gone
-  echo three > "$REPO/job/gone"
-  recorded "$BACKEND: changed content is recorded" code gone-b g2-new pass job/gone
-  recorded "$BACKEND: gone-b: the step completes" quiet step_cmd done gone-b HEAD
-}
-
-# a held step's earlier reviews are in the round it was carried from, a split child's are its parent's
-lineage_cases() {
-  local f=job/held side main
-  main=$("$VCS" -C "$REPO" rev-parse --abbrev-ref HEAD)
-  (cd "$REPO" && "$VCS" checkout -b later && echo l > l && "$VCS" add l && "$VCS" commit -m 'chore: later') >/dev/null 2>&1
-  side=$("$VCS" -C "$REPO" rev-parse HEAD)
-  (cd "$REPO" && "$VCS" checkout "$main") >/dev/null 2>&1
-  eq "$BACKEND: the later commit is not the round's head" "$([ "$side" != "$("$VCS" -C "$REPO" rev-parse HEAD)" ] && echo yes)" yes
-  echo one > "$REPO/job/ahead"
-  new_step ahead
-  for n in 1 2 3 4; do
-    recorded "$BACKEND: ahead: failed review $n" verdict review ahead ah-f$n fail "review.sha=$side" review.files=list:job/ahead
-    [ $n != 2 ] || recorded "$BACKEND: ahead: design clearance" verdict design ahead ah-d1 pass
-  done
-  for id in held parent; do
-    cleared $id $f
-    recorded "$BACKEND: $id: third failed review" code $id $id-f3 fail $f
-    recorded "$BACKEND: $id: fourth failed review" code $id $id-f4 fail $f
-  done
-  next_round "r-files-2"
-  printf 'new plan\n' > "$TMP/plan.md"
-  recorded "$BACKEND: the carried step gets a new plan" quiet step_cmd rule held change-plan --plan "$TMP/plan.md" --reason redesign
-  recorded "$BACKEND: held: design clearance" verdict design held h-d pass
-  denied "$BACKEND: content reviewed in the round before is refused" "$same" code held h-same pass $f
-  recorded "$BACKEND: ahead gets a new plan" quiet step_cmd rule ahead change-plan --plan "$TMP/plan.md" --reason redesign
-  recorded "$BACKEND: ahead: second design clearance" verdict design ahead ah-d2 pass
-  denied "$BACKEND: a commit and content reviewed in the round before are refused" "$same" \
-    verdict review ahead ah-same pass "review.sha=$side" review.files=list:job/ahead
-  echo two > "$REPO/job/ahead"
-  recorded "$BACKEND: that commit with changed content is recorded" verdict review ahead ah-new pass "review.sha=$side" review.files=list:job/ahead
-  recorded "$BACKEND: and completes the carried step" quiet step_cmd done ahead "$side"
-  recorded "$BACKEND: the carried parent is split" quiet step_cmd rule parent split --into child-a,child-b --reason narrower
-  next_round "r-files-3"
-  recorded "$BACKEND: a split child is added a round later" quiet step_cmd add child-a --class general --from parent work
-  recorded "$BACKEND: child: design clearance" verdict design child-a c-d pass
-  denied "$BACKEND: content reviewed under the parent is refused" "$same" code child-a c-same pass $f
-  echo five > "$REPO/$f"
-  recorded "$BACKEND: changed content of the child is recorded" code child-a c-new pass $f
 }
