@@ -284,14 +284,15 @@ def content_problem(reader, ledger, release, verdict, old_commit, on_branch=Fals
     # `old_commit` knows this round only; a carried step or a split child was reviewed in an earlier one
     if old_commit or any(i < cleared and review.get("sha") == verdict["sha"] for i, review in earlier):
         after = bool(earlier) and earlier[-1][0] > cleared
-        when = "after" if after else "before"
         if earlier and recorded(earlier[-1][1]):
             if stated:
-                return (f"{UNUSED}: the last review {when} design clearance recorded the content, and the kernel "
-                        "compares it")
+                return (f"{UNUSED}: the last review {'after' if after else 'before'} design clearance recorded the "
+                        "content, and the kernel compares it")
         elif after:
-            return ("the last review after design clearance recorded no review.files, so nothing shows that the "
-                    "reviewed files changed")
+            return ("the last review after design clearance recorded no review.files, so nothing shows that the files "
+                    "changed, and review.filesChanged does not stand in for it. Add review.again=<the commit it "
+                    "refused>; for a commit from before the clearance both are needed: amend it once (commit --amend "
+                    "--no-edit), then review.again")
         elif not stated and not earlier:
             return ("no code review of this step is recorded before design clearance, so the kernel has no content to "
                     "compare the files with. If they were made or changed for the cleared design, record this pass "

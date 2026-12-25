@@ -203,6 +203,13 @@ stated_files_cases() {
   recorded "sc: a failed review after the clearance, without files" code sc sc-f3 fail "$first"
   denied "a statement after a review that refused the commit alone" "after design clearance recorded no review.files" code sc sc-1 pass "$first" "$list" "$said"
   passes "that commit, when the review names it" sc "$first" "$list" "review.again=$first"
+  begun sd; first=$(commit sd); on round; returned sd
+  recorded "sd: a failed review after the clearance, without files" code sd sd-f3 fail "$first"
+  denied "for a commit from before the clearance the refusal names both steps" "both are needed: amend it once" code sd sd-1 pass "$first" "$list"
+  denied "naming the refused commit alone does not help it" "both are needed" code sd sd-2 pass "$first" "$list" "review.again=$first"
+  on w/sd; vcs commit --amend -m 'feat: again'; made=$(id HEAD); on round
+  denied "amended, a statement on the files is still refused" "review.filesChanged does not" code sd sd-3 pass "$made" "$list" "$said" "review.again=$first"
+  passes "amended, when the review names the refused commit" sd "$made" "$list" "review.again=$first"
 }
 
 # the fix went into an earlier commit: the last one makes the change it made before

@@ -182,8 +182,10 @@ before the clearance at all, the refusal says so, and the text states what was m
 
 For a commit judged by the step's branch (below), the reviews that failed after the clearance count as well, except
 those with only wording to change: the files are compared with the content they recorded. When the last of them recorded
-none, a statement does not help; the pass needs [`review.again`](#a-refused-change-that-passes-after-all) or a new
-commit.
+none, `review.filesChanged` does not help and is refused. The pass needs
+[`review.again`](#a-refused-change-that-passes-after-all) with the commit that review refused. A commit that was there
+before the clearance needs both: amend it once without a change (`commit --amend --no-edit`), have the new commit
+reviewed, and record its pass with `review.again`. The refusal says so.
 
 A step added with `--from` in place of a dropped one is compared with the reviews of the step of this round it
 replaces, also when its id was once that of a split child. A split child is compared with the reviews of the step that
@@ -247,7 +249,9 @@ step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the s
   those above nor recorded for a step: the commits of others under it count as the step's. A step on the round's own
   tree, with no branch recorded, is judged only by whether the commit comes after the tree's head at the clearance: an
   empty commit, the refused change made again, and a commit made elsewhere before the clearance and brought into the
-  tree after it all count. And the kernel cannot tell whether a review that
+  tree after it all count. On a step's branch, when a review that failed after the clearance recorded `review.files`
+  and the files are then put back to what they were at an earlier failed review that recorded no content, the kernel
+  has nothing to compare that content with, and the pass counts. And the kernel cannot tell whether a review that
   [states the cleared design](#a-commit-that-did-not-change-since-the-clearance) read it.
 - **A step cleared under an older kernel** (2.11.0 or earlier) has no `step.branch` event, and its pass was refused as
   `stale-design`. After the upgrade run `step.sh branch <id> --branch <branch or commit>` once, submit the same
