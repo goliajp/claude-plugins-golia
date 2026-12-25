@@ -17,6 +17,7 @@ from review_accounting import Reviews
 from review_append import current_round, round_end
 from review_identity import reviewer_type
 from transcript_lib import find_transcript
+from wait_ends import Caller, OwnEvents
 from work_lib import LAUNCHING, locked, registered, stop_late, unfound
 from work_marks import planned_end, unmark_ending
 
@@ -34,7 +35,10 @@ CONFIRM = re.compile(r"(esc to cancel|enter to (confirm|select|continue)|\(esc\)
 
 
 def say(message):
-    print(f"agent wait: {message}", file=sys.stderr, flush=True)
+    try:
+        print(f"agent wait: {message}", file=sys.stderr, flush=True)
+    except OSError:  # nobody reads it any more; what the wait has to record comes first
+        pass
 
 
 def prompt_on(screen):
@@ -52,12 +56,12 @@ def read_screen(name):
         return ""
 
 
-def extend(row):
-    """whether the helper's budget needed no change or was extended"""
+def extend(row, below=EXTEND_BELOW, by=EXTEND_BY):
+    """whether the helper's budget needed no change or was extended; None while it is not known (a helper starting)"""
     left, ran = row.get("budget_left_s"), row.get("running_s")
-    if not isinstance(left, int) or not isinstance(ran, int) or left >= EXTEND_BELOW:
-        return True
-    minutes = min(EXTEND_BY, LONGEST - (ran + left) // 60)
+    if not isinstance(left, int) or not isinstance(ran, int):
+        return None
+    minutes = 0 if left >= below else min(by, LONGEST - -(-(ran + left) // 60))
     if minutes < 1:
         return True
     try:
@@ -78,12 +82,15 @@ def remark(row, answered):
     return looks_done
 
 
-def poll(helper, interval, answered):
+def poll(helper, interval, answered, ended, caller):
     """wait until the helper has finished or is gone: (state, its last row, screen), state being done | silent | gone |
-    prompt | unreachable. A closed row is laid over the last one before it, which has what the helper ran on.
-    `answered` tells whether its result is there"""
+    prompt | unreachable, or ended when its end is on record, or left when the caller is gone and the helper still at
+    work. A closed row is laid over the last one before it, which has what the helper ran on. `answered` tells whether
+    its result is there"""
     row, idle, deaf, extending, remarked = None, 0, 0, True, False
     while True:
+        if ended():
+            return "ended", row, None
         try:
             present, closed = map(by_id, helper_rows())
         except MarspotError as e:
@@ -93,23 +100,28 @@ def poll(helper, interval, answered):
                 return "unreachable", row, None
             time.sleep(interval)
             continue
-        deaf = 0
+        deaf, question = 0, None
         if helper["id"] not in present:
             return "gone", {**(row or {}), **closed.get(helper["id"], {})}, None
         row = present[helper["id"]]
         if row.get("state") == "stopped":
             screen = read_screen(row["name"])
             if question := prompt_on(screen):
-                return "prompt", row, question
-            if answered():
+                if not caller.gone():
+                    return "prompt", row, question
+            elif answered():
                 return "done", row, None
-            idle += 1
-            if idle >= PATIENCE:
-                return "silent", row, screen
+            else:
+                idle += 1
+                if idle >= PATIENCE:
+                    return "silent", row, screen
         else:
             idle = 0
-            extending = extending and extend(row)
+            extending = extending and extend(row) is not False
             remarked = remarked or remark(row, answered)
+        # nobody extends the budget from here on, and marspot closes a helper whose budget has run out
+        if caller.gone() and extend(row, LONGEST * 60, LONGEST):
+            return "prompt" if question else "left", row, question
         time.sleep(interval)
 
 
@@ -229,6 +241,7 @@ def report(log, saved, origin, dispatch):
 
 def main(argv):
     log, state_dir, *rest = argv
+    caller = Caller()
     p = argparse.ArgumentParser(prog="hardev agent wait")
     p.add_argument("dispatch")
     p.add_argument("--interval", type=float, default=15, metavar="SECONDS")
@@ -263,15 +276,21 @@ def main(argv):
     if dispatch["role"] != "manager" and not dispatch.get("plan"):
         # the reaper ends it with the round. no process.end: that would read as the executor having moved on
         record("process.start", process={"pid": os.getpid(), "what": f"helper wait {a.dispatch}"})
-    state, row, screen = poll(helper, a.interval,
-                              lambda: result_of(log, helper, saved, a.dispatch)[0] is not None)
-    if state == "unreachable":
+    own = OwnEvents(log, a.dispatch)
+    state, row, screen = poll(helper, a.interval, lambda: result_of(own.read(), helper, saved, a.dispatch)[0] is not None,
+                              own.ended, caller)
+    if state == "ended":
+        return report(log, saved, origin, dispatch)
+    if state == "left":
+        say(f"{helper['name']} is still at work and nothing is recorded yet: run the same command again to collect it")
+    if state in ("unreachable", "left"):
         return 6
     if state == "prompt":
         print(f"PROMPT dispatch={a.dispatch} helper={helper['name']} is stopped at a question; nothing is recorded. "
               f"Answer it in its pane, then wait again.\n{screen}")
         return 3
-    content, why = result_of(log, helper, saved, a.dispatch, row if row and row.get("state") == "closed" else None)
+    caller.gone()  # a dead caller's pipe is let go of before anything is recorded
+    content, why = result_of(own.read(), helper, saved, a.dispatch, row if row and row.get("state") == "closed" else None)
     status, reason = (("ok", None) if content is not None else ("abandoned", f"helper gone, {why}") if state == "gone"
                       else ("fail", why))
     if screen and content is None:

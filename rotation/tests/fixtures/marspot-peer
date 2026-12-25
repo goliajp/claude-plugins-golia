@@ -25,6 +25,7 @@ What marspot does not have yet, written ahead of it (the names follow the plan u
   stop of a closed one answers ok. closed_on_stop: somebody else closes it as the stop comes in
 - garble: a start is taken and the helper started, but the answer is not JSON
 - stuck: helper ids a stop acknowledges and leaves running; stop_refuses: helper ids a stop refuses (busy)
+- refuse_extend: a budget is not extended (busy)
 - stop_removes: a stop deletes the helper's directory, result.md with it, as marspot's HelperStop does"""
 import fcntl
 import hashlib
@@ -270,6 +271,8 @@ def main(argv):
     if row is None:
         refuse("no_such_pane", f"no helper {argv[2]}")
     if argv[1] == "extend":
+        if exists("refuse_extend"):
+            refuse("busy", f"{argv[2]} could not be extended")
         row["budget_left_s"] += 60 * int(argv[argv.index("--minutes") + 1])
         save("helpers.json", rows)
         answer({"name": argv[2], "budget_left_s": row["budget_left_s"]})
