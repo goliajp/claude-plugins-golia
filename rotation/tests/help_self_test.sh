@@ -13,7 +13,7 @@ if [ "$#" -eq 0 ]; then
   logs=$(mktemp -d /tmp/rotation-help.XXXXXXXX) || exit 1
   trap 'rm -rf "${logs:?}"' EXIT
   parts=(scripts commands options text) pids=() failed=0
-  for part in "${parts[@]}"; do bash "$0" "$part" > "$logs/$part" 2>&1 & pids+=("$!"); done
+  for part in ${parts[@]+"${parts[@]}"}; do bash "$0" "$part" > "$logs/$part" 2>&1 & pids+=("$!"); done
   for i in 0 1 2 3; do wait "${pids[$i]}" || failed=$((failed + 1)); cat "$logs/${parts[$i]}"; done
   echo "help self-test: $(cat "$logs"/* | awk '/^help self-test/ { p += $4; f += $7 } END { print p + 0 " pass / " f + 0 " fail" }'), $failed of ${#parts[@]} parts failed"
   [ "$failed" -eq 0 ]; exit
