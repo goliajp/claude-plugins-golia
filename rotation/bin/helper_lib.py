@@ -179,12 +179,10 @@ def vouched_copy(events, ident, saved):
     return content if hashlib.sha256(content).hexdigest() in shas else None
 
 
-def result_of(log, helper, saved, ident, closed=None):
+def result_of(events, helper, saved, ident, closed=None):
     """(the bytes of the helper's result, None): the copy an earlier `wait` took and recorded, else what marspot kept of
     it when its row is `closed`, else its own file; or (None, why there is none)"""
-    from dispatch_audit import read_events
-
-    content = vouched_copy(read_events(log), ident, saved)
+    content = vouched_copy(events, ident, saved)
     if content is not None:
         return content, None
     if closed:
