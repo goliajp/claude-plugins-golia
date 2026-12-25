@@ -40,29 +40,30 @@
 #   step.sh next                      the first step that is neither done nor dropped (its last note with it);
 #                                     prints nothing and exits 1 when none is left
 #
-# `-h` or `--help` in place of the id or the text prints this and records nothing; another unknown option there is
-# refused. Text that begins with an option goes after `--`.
+# `-h` or `--help` anywhere before a `--` prints this and records nothing; another unknown option in place of the id
+# or the text is refused. Text that begins with an option, or holds one of those two words, goes after `--`.
 #
 # done and fail run the arbiter (arbiter.sh) on the step; its line is advice and its failure never changes
 # this script's exit code. exit: 0 · 1 nothing left (next) · 2 usage or an id not planned / planned twice / closed twice
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
 usage() { echo "usage: step.sh add|start|retry|note|done|fail|replan|drop|rule <id> [options] [text...] | list [--json|--all] | next" >&2; exit 2; }
-help() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SCRIPT_DIR/step.sh"; exit 0; }
 [ "$#" -ge 1 ] || usage
 CMD=$1; shift
-case "$CMD:${1:-}" in -h:*|--help:*|*:-h|*:--help) help ;; esac
 RID=$(autorun_current_rotation_id)
 view() { python3 "$SCRIPT_DIR/step_lib.py" view "$EVENTS_LOG" "$RID" "$@"; }
 
 case "$CMD" in
   list)
+    [ "$#" -le 1 ] || usage
+    case "${1:-}" in ''|--json|--all) ;; *) usage ;; esac
     case "${1:-}" in --json) view json ;; --all) view all "$PROJECT_DIR" ;; *) view list "$PROJECT_DIR" ;; esac
     exit 0 ;;
-  next) view next; exit $? ;;
+  next) [ "$#" -eq 0 ] || usage; view next; exit $? ;;
   add|start|retry|note|done|fail|replan|drop|rule) ;;
   *) usage ;;
 esac
@@ -89,7 +90,6 @@ while [ "$#" -gt 0 ]; do
       # with a blank in it, it is a sentence about the option; a claim is refused all the same: it may list globs
       case "$1" in --claim=*) ;; *[[:space:]]*) WORDS+=("$1"); shift; continue ;; esac
       echo "step.sh: '$1' is not read as an option, nothing recorded: write ${1%%=*} <value> (as text it goes after --)" >&2; exit 2 ;;
-    -h|--help) [ "${#WORDS[@]}" -gt 0 ] || help; WORDS+=("$1"); shift ;;
     --[a-z]*) [ "${#WORDS[@]}" -gt 0 ] || case "$1" in *[!a-z0-9-]*) ;; *) echo "step.sh: unknown option '$1', nothing recorded (text that begins with one goes after --)" >&2; exit 2 ;; esac
       WORDS+=("$1"); shift ;;
     *) WORDS+=("$1"); shift ;;

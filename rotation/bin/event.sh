@@ -76,6 +76,7 @@
 # exit: 0 recorded · 2 usage, a refused kind, a required key missing, or a lane's tree without ROTATION_LANE
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 . "$SCRIPT_DIR/lane_lib.sh"
@@ -89,6 +90,7 @@ if [ -z "$ROTATION_LANE" ]; then
     exit 2
   fi
 fi
+refuse_options "$1"
 KIND=$1
 shift
 case "$KIND" in review.rejected|review.unlinked|step.redesign|step.rejected|step.carry|step.reopen) echo "event.sh: $KIND is recorded by review submission" >&2; exit 2 ;; esac

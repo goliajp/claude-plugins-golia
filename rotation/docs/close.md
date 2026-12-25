@@ -26,7 +26,7 @@ Every stamp the plan says to *run* must be at HEAD **before** `close_verdict_fil
 
 - no shas: the open round, `<last row's prevHead>..HEAD` (after the close trigger has written the next row, the row before it)
 - **the very first round** has no row to read: pass `<prev>` (the commit the round started from) **and** `--rid <id>` (there is no row whose id the verdict could take; choose one, e.g. `r-0-bootstrap`, and use the same id for `close_verdict_fill.sh` and `report_save.sh`). From the second round on both come from the row
-- the scripts print their usage on a wrong argument count or an unknown option (exit 2); there is no `--help`
+- the scripts print their usage on a wrong argument count or an unknown option (exit 2); `--help` prints it and runs nothing
 - per check: `git diff --name-only <its stamp's headSha>..HEAD` against the `paths` globs → **run**; otherwise **carry** from that sha
 - a missing stamp, a `-dirty` sha, a sha not in the repository, a stamp without a verdict or with a red one → run (red also turns the check sync)
 - a `gate.end` with fails in this round, or a hit on `sync_paths` → the check turns sync for this close

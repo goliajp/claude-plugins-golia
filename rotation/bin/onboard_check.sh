@@ -33,6 +33,7 @@
 # exit: 0 every step passed (WARN allowed) · 1 a step failed · 2 usage
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 usage() { echo "usage: onboard_check.sh [--lane <name>]" >&2; exit 2; }
 MODE=onboard

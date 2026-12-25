@@ -20,6 +20,8 @@
 # exit: 0 filled (regressions are reported, not an exit code) · 2 no verdict
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
+at_most 1 "$@"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"

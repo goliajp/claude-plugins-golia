@@ -9,6 +9,7 @@
 # exit: 0 · 1 nothing to show · 2 usage
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" \

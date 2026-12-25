@@ -25,6 +25,7 @@
 # exit: 0 recorded · 1 the mechanical check failed · 2 usage, a refused start, a file missing
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 # the head the lane is judged at: its own branch in a lane, not the main tree's HEAD

@@ -29,6 +29,8 @@
 # Always exits 0: a hook failure must never break the user's turn.
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
+(at_most 0 "$@") || exit 1
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # a project on a release runs the release's copy of this hook (exec, nothing below runs here)

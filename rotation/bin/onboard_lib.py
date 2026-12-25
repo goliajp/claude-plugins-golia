@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """rotation kernel — the onboarding checks (onboard_check.sh) and the plan.* rows of doctor.sh.
 
 Read-only: reads the project's vision, plan, handoff, lanes description, stamps and rules table, and
@@ -6,6 +7,13 @@ onboard_check.sh exports (the paths already resolved by lib.sh for the lane in q
 
 usage: onboard_lib.py onboard [--lane-required] | doctor
 """
+if __name__ == '__main__':
+    # before the imports and the environment they read
+    import sys
+    sys.dont_write_bytecode = True
+    from cli_help import show_help
+    show_help(__doc__)
+
 import os
 import re
 import sys
@@ -279,7 +287,7 @@ def step_lanes(required):
 
 
 def main(argv):
-    mode = argv[0] if argv else ""
+    mode = argv[0] if argv and argv[1:] in ([], ["--lane-required"]) else ""
     plan_path = E["ONBOARD_PLAN_FILE"]
     plan = read(plan_path)
     if mode == "onboard":

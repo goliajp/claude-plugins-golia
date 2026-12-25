@@ -8,6 +8,13 @@ their sha256 when they are accepted. Files live under <project>/.claude/bundles/
 Environment (bundle.sh sets it): ROTATION_CLAUDE_DIR, ROTATION_LANE_LABEL, ROTATION_EVENT_SH, ROTATION_WINDOW_LOGS
 (every lane's log), ROTATION_REPO.
 """
+if __name__ == '__main__':
+    # before the imports and the environment they read
+    import sys
+    sys.dont_write_bytecode = True
+    from cli_help import show_help
+    show_help(__doc__)
+
 import hashlib
 import json
 import os
@@ -148,9 +155,12 @@ def cmd_bundle(verb, args, events):
         un = last_unmet_close(events)
         if un:
             die(f"bundle {un['bundle']['id']} closed unmet at {un.get('at')}: record a plan revise first (bundle.sh plan revise)")
+        text = words(rest)
         os.makedirs(d, exist_ok=True)
-        record('bundle.open', **{'bundle.id': b, 'bundle.lane': LANE, 'bundle.text': ' '.join(rest)})
+        record('bundle.open', **{'bundle.id': b, 'bundle.lane': LANE, 'bundle.text': text})
     elif verb == 'accept':
+        if rest:
+            die('usage: bundle.sh accept <bundle>')
         opened_here(events, b)
         page = os.path.join(d, 'bundle.md')
         n = planned_rounds(read_text(page))
@@ -167,13 +177,24 @@ def cmd_bundle(verb, args, events):
     elif verb == 'close':
         if len(rest) < 2 or rest[0] not in ('met', 'unmet'):
             die('usage: bundle.sh close <bundle> met|unmet <reading…>')
-        record('bundle.close', **{'bundle.id': b, 'bundle.result': rest[0], 'bundle.reading': ' '.join(rest[1:])})
+        record('bundle.close', **{'bundle.id': b, 'bundle.result': rest[0], 'bundle.reading': words(rest[1:])})
+
+
+def words(args):
+    """the text of a call: its first word is no option; `--` before it lets any word through"""
+    if args[:1] == ['--']:
+        args = args[1:]
+    elif args and re.fullmatch(r'--?[A-Za-z]\S*', args[0]):
+        die(f"unknown option '{args[0]}', nothing recorded (text that begins with one goes after --)")
+    if not args:
+        die('the text is missing')
+    return ' '.join(args)
 
 
 def take_basis(rest):
     if len(rest) < 3 or rest[0] != '--basis':
         die('needs --basis <the evidence or reason> <text…>')
-    return rest[1], ' '.join(rest[2:])
+    return rest[1], words(rest[2:])
 
 
 def accepts(events, b, n):
@@ -186,6 +207,10 @@ def cmd_rplan(args, events, bundle_v2=False):
         die('usage: bundle.sh rplan accept|start|revise|check <bundle> <n> …')
     verb, b, n, rest = args[0], args[1], args[2], args[3:]
     plan = os.path.join(bundle_dir(b), f'r{n}.plan.md')
+    allowed = {'check': not rest or (len(rest) == 2 and rest[0] == '--base'), 'accept': rest in ([], ['--pre']),
+               'start': not rest}
+    if not allowed.get(verb, True):
+        die(f"usage: bundle.sh rplan {verb} <bundle> <n>{ {'check': ' [--base <sha>]', 'accept': ' [--pre]', 'start': ''}[verb] }")
     if verb == 'check':
         base = rest[1] if rest[:1] == ['--base'] and len(rest) > 1 else os.environ.get('ROTATION_HEAD') if bundle_v2 else None
         out = plan_check.check(open(plan, encoding='utf-8').read(), os.environ.get('ROTATION_REPO') or '.', base, bundle_v2=bundle_v2)
@@ -317,7 +342,7 @@ def main(argv):
         record('plan.revise', **{'plan.basis': basis, 'plan.text': text, 'plan.sha256': sha,
                                  'plan.file': rel(frozen) if frozen else None})
     elif verb == 'account' and rest[:1] == ['switch'] and rest[1:]:
-        record('account.switch', **{'account.text': ' '.join(rest[1:])})
+        record('account.switch', **{'account.text': words(rest[1:])})
     else:
         die(f"unknown command '{' '.join(argv)}'")
     return 0

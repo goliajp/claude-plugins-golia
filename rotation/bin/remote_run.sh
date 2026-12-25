@@ -44,6 +44,7 @@
 #       cannot be created, the job was not started (nothing recorded)
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # the conf (ROTATION_GATE_WRAP is a conf-only key) and the state directory of the run's liveness lock
 . "$SCRIPT_DIR/lib.sh"
@@ -54,6 +55,8 @@ CMD=$2
 shift 2
 case "$HOST" in ''|-*|*[!A-Za-z0-9._@-]*) echo "remote_run: '$HOST' is not a plain host name" >&2; exit 2 ;; esac
 for f in "$@"; do
+  # refused before the job starts: remote.start would be, once it runs
+  case "$f" in *=*) ;; *) echo "remote_run: '$f' is not a <key>=<value> field" >&2; exit 2 ;; esac
   case "$f" in remote.host=*|remote.pid=*|remote.pidStart=*|remote.launcher=*|remote.wrapped=*|remote.runLog=*)
     echo "remote_run: $f is set by remote_run.sh, not by the caller" >&2; exit 2 ;;
   esac

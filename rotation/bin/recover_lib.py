@@ -70,6 +70,13 @@ Environment (set by recover.sh / watchdog.sh from lib.sh and the project adapter
                              $CLAUDE_CONFIG_DIR, ~/.claude and every ~/.claude-* directory (several accounts may run
                              side by side, and the agent may live under any of them)
 """
+if __name__ == '__main__':
+    # before the imports and the environment they read
+    import sys
+    sys.dont_write_bytecode = True
+    from cli_help import show_help
+    show_help(__doc__)
+
 import datetime
 import glob
 import json
@@ -1320,14 +1327,14 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
 
 
 def main(argv):
-    if argv[:1] == ['recover']:
+    if argv[:1] == ['recover'] and set(argv[1:]) <= {'--json', '--no-probe'}:
         scene = build_scene(probe='--no-probe' not in argv)
         if '--json' in argv:
             print(json.dumps(scene, ensure_ascii=False, indent=1))
         else:
             print_scene(scene)
         return 0
-    if argv[:1] == ['watch']:
+    if argv[:1] == ['watch'] and set(argv[1::2]) <= {'--stale', '--wake', '--dirty', '--floor', '--stopped'}:
         opt = dict(zip(argv[1::2], argv[2::2]))
         reason, line = watch(int(opt['--stale']), int(opt['--wake']), int(opt['--dirty']), int(opt.get('--floor', 0)),
                              int(opt['--stopped']) if '--stopped' in opt else None)
@@ -1335,7 +1342,7 @@ def main(argv):
         return EXIT[reason] if reason else 0
     if argv[:1] == ['windows']:
         rest = [a for a in argv[1:] if a != '--json']
-        if len(rest) > 1:
+        if len(rest) > 1 or rest[:1] and rest[0].startswith('-'):
             print('usage: recover_lib.py windows [NAME] [--json]', file=sys.stderr)
             return 2
         st = window_states(clock())

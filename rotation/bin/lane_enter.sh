@@ -35,8 +35,10 @@
 # exit: 0 · 1 not a worktree of a project with that lane · 2 usage
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 [ "$#" -ge 1 ] || { echo "usage: lane_enter.sh <lane> [--share <dir>]..." >&2; exit 2; }
+refuse_options "$1"
 LANE=$1
 shift
 case "$LANE" in ''|*[!a-z0-9-]*) echo "lane_enter: lane must match [a-z0-9-]+, got '$LANE'" >&2; exit 2 ;; esac

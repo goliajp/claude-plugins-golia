@@ -11,6 +11,7 @@
 # exit: 0 · 2 usage, no codex row for the tier, or a table error
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 KDIR="$(cd "$(dirname "$0")/.." && pwd)"
 case "$#/${1:-}" in
   1/best|1/fable) tier=best ;;

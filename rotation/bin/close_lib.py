@@ -26,6 +26,13 @@ carried from that sha otherwise. There are no thresholds and no notion of
 "small enough to skip" — the table is the only judge, and changing it is a
 change to the table.
 """
+if __name__ == '__main__':
+    # before the imports and the environment they read
+    import sys
+    sys.dont_write_bytecode = True
+    from cli_help import show_help
+    show_help(__doc__)
+
 import datetime
 import json
 import os
@@ -824,7 +831,7 @@ def main():
         prev, head, rid = resolve_range(pos[0] if pos else None, pos[1] if len(pos) > 1 else None, rid, rotation_rows(), read_jsonl(EVENTS_LOG), git, die)
         plan(prev, head, rid, explain, force)
     elif cmd == "fill":
-        if len(argv) != 1:
+        if len(argv) != 1 or argv[0].startswith("-"):
             die("usage: close_verdict_fill.sh <rid>")
         fill(argv[0])
     elif cmd == "coverage":

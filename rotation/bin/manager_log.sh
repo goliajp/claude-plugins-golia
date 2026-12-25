@@ -22,6 +22,7 @@
 # exit: 0 recorded · 2 usage
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 usage() {
@@ -61,9 +62,11 @@ case "$VERB" in
     exec python3 -B "$SCRIPT_DIR/manager_auth.py" "$EVENTS_LOG" ;;
   spawn)
     [ "$#" -ge 1 ] && [ "$#" -le 2 ] && [ -n "$1" ] || usage
+    refuse_options "$@"
     exec bash "$SCRIPT_DIR/event.sh" manager.spawn "$session" "manager.agent=raw:$(agent_json "$1" "${2:-}")" ;;
   resume)
     [ "$#" -ge 2 ] && [ "$#" -le 3 ] && [ -n "$1" ] || usage
+    refuse_options "$@"
     case "$2" in quota|restart|wake) ;; *) usage ;; esac
     exec bash "$SCRIPT_DIR/event.sh" manager.resume "$session" "manager.agent=raw:$(agent_json "$1" "${3:-}")" "manager.reason=$2" ;;
   verify)
@@ -96,6 +99,7 @@ PY
       "manager.failed=raw:$(printf '%s\n' "$checks" | sed -n 3p)" ;;
   stop)
     [ "$#" -le 1 ] || usage
+    refuse_options "$@"
     if [ -n "${1:-}" ]; then
       exec bash "$SCRIPT_DIR/event.sh" manager.stop "$session" "manager.reason=$1"
     fi
