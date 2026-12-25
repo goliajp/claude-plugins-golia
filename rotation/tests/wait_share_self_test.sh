@@ -6,9 +6,11 @@
 #           not in the shared list yet is not taken for gone; without a place to share, each asks for itself
 #   refusal a refusal or a timeout another wait got does not end a wait: one that marspot answers again goes on, and
 #           one that marspot never answers ends
+#   stale   an answer another wait got may be older than what the helper did since: it ends no wait and changes nothing
 #   apart   waits that reach different marspots share nothing
 #   pace    a helper that has run long is asked after less often, and its end is seen within 30 s
-#   second  a second wait for a dispatch says so, asks nothing, takes the result, and takes over from a first that died
+#   second  a second wait for a dispatch says so, asks nothing, takes the result, and takes over from a first that died or
+#           is suspended
 #
 # exit: 0 every case passed · 1 otherwise
 set -u
@@ -20,7 +22,34 @@ looks() { grep -c '^helper list' "$STANDIN/calls"; }
 # the helper lists asked for in the next $1 seconds
 asked_in() { : > "$STANDIN/calls"; sleep "$1"; looks; }
 one_more() { started reviewer-plan --task-file "$TASK"; }
+verdicts() { py '[(d["design"]["verdict"], d["design"]["points"]) for d in of("design.review")]'; }
+budget_left() { helpers | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["budget_left_s"])'; }
+prompt_screen() { printf 'Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n'; }
+# another wait asked just now, and the only helper had these fields then; `null`: it was not in the list
+planted() {
+  PYTHONPATH="$BIN" ROTATION_MARSPOT_PEER="$TMP/path/marspot-peer" python3 -B - "$STANDIN/helpers.json" "$1" <<'PY'
+import json, os, sys, time
+from wait_share import SharedList
+with open(sys.argv[1]) as f:
+    rows = json.load(f)
+then = json.loads(sys.argv[2])
+rows = [] if then is None else [{**rows[0], **then}]
+shared = SharedList()
+with shared.locked():
+    shared.write({"rows": rows, "at": time.time()})
+PY
+}
 within_of() { if [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; then echo yes; else echo "no: $1"; fi; }
+
+# a copy of the kernel that gives up on a helper stopped without a result at the first look; IMPATIENT is its bin
+impatient_kernel() {
+  IMPATIENT="$TMP/impatient/bin"
+  [ ! -d "$IMPATIENT" ] || return 0
+  mkdir -p "$TMP/impatient"
+  cp -R "$BIN" "$KDIR/roles" "$KDIR"/*.tsv "$TMP/impatient/"
+  sed 's/^PATIENCE = 20$/PATIENCE = 1/' "$BIN/wait_poll.py" > "$IMPATIENT/wait_poll.py"
+  grep -q '^PATIENCE = 1$' "$IMPATIENT/wait_poll.py" || exit 1
+}
 
 for M in ${MANAGERS:-claude codex}; do
 # ── list ────────────────────────────────────────────────────────────────
@@ -101,6 +130,71 @@ touch "$STANDIN/down"
 eq "$M: marspot never answers again: both waits end, nothing recorded" \
   "$(over one 20) $(over two 20) $(cat "$TMP/one.out" "$TMP/two.out" | grep -c 'marspot does not answer') $(ends_of "$first")" 'yes yes 2 []'
 
+# ── stale ───────────────────────────────────────────────────────────────
+# the helper stopped at a question with a draft written; the wait says so and ends; answered, the helper goes on; the next
+# wait finds the list the first one left
+fresh "$M"
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+echo 'REVIEW pass n=0' > "$STANDIN/1701/result.md"
+prompt_screen > "$STANDIN/1701/screen"
+standin patch 1701 '{"state":"stopped"}'
+eq "$M: a question on the screen: the wait says so" "$(run "$BIN/hardev" agent wait "$ID" 2>&1 | grep -c '^PROMPT')" 1
+echo 'working' > "$STANDIN/1701/screen"
+standin patch 1701 '{"state":"running"}'
+called again 15
+eq "$M: …answered, the helper at work again on a draft: the next wait stays" "$(over again 1) $(ends_of "$ID") $(helpers | grep -c 1701)" 'no [] 1'
+put_down
+echo 'REVIEW changes n=3' > "$STANDIN/1701/result.md"
+standin patch 1701 '{"state":"stopped"}'
+called again 1
+eq "$M: …and the final result is the one recorded" "$(over again 6) $(verdicts)" "yes [('fail', 3)]"
+
+# the helper stopped for its own background command, a wait with a shorter interval asked, and the helper goes on
+fresh "$M"
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"; first=$ID
+one_more; other=$ID; ID=$first
+standin patch 1701 '{"state":"stopped","running_s":3600}'
+called other 6 "$other"; called again 3 "$first"
+: > "$STANDIN/calls"; until_true 15 '[ "$(looks)" -ge 1 ]'; sleep 0.5
+standin patch 1701 '{"state":"running"}'
+echo 'REVIEW pass n=0' > "$STANDIN/1701/result.md"
+eq "$M: a helper that went on after the shared list was asked for: its draft is not collected" \
+  "$(over again 12) $(ends_of "$first") $(helpers | grep -c 1701)" 'no [] 1'
+echo 'REVIEW changes n=3' > "$STANDIN/1701/result.md"
+standin patch 1701 '{"state":"stopped"}'
+eq "$M: …and its final result is" "$(over again 20) $(verdicts)" "yes [('fail', 3)]"
+put_down
+
+# every other way out of a wait, and its one change to a running helper, met with a list that is no longer true
+impatient_kernel
+for then in 'stopped, no result|{"state":"stopped"}' 'closed|{"state":"closed","result_path":null}' 'not there|null' \
+  'little budget left|{"budget_left_s":300}'; do
+  fresh "$M"
+  one_more
+  left=$(budget_left)
+  planted "${then#*|}"
+  BIN=$IMPATIENT called one 15
+  eq "$M: in another wait's list the helper was: ${then%%|*}. The wait asks itself, stays and changes nothing" \
+    "$(over one 1) $(looks) $(ends_of "$ID") $(($(budget_left) - left))" 'no 1 [] 0'
+done
+put_down
+
+fresh "$M"
+one_more
+prompt_screen > "$STANDIN/1701/screen"
+planted '{"state":"stopped"}'
+called one 15
+eq "$M: …stopped, a question still on its screen: the wait stays" "$(over one 1) $(looks)" 'no 1'
+put_down
+
+fresh "$M"
+one_more
+called one 8
+finish 1701
+sleep 2; planted '{"state":"running"}'
+drop one session
+eq "$M: the caller gone, the helper finished after the shared list: collected, not left behind" "$(over one 12) $(ends_of "$ID")" "yes [('ok', None)]"
+
 # ── apart ───────────────────────────────────────────────────────────────
 # another marspot has a closed helper of the same id, and a wait there asked just now
 for by in MARSPOT_CONTROL MARSPOT_STATE_DIR; do
@@ -141,6 +235,19 @@ has "$M: …and says whose wait it follows" "$(cat "$TMP/two.out")" "^agent wait
 kill "$(cut -d' ' -f1 "$TMP/one.pids")"
 finish 1701
 eq "$M: the first one killed: the second takes over and collects" "$(over two 8) $(ends_of "$ID") $(grep -c '^COLLECTED' "$TMP/two.out")" "yes [('ok', None)] 1"
+
+# suspended between two looks, not while it asks
+fresh "$M"
+one_more
+called one 6
+called two 1
+: > "$STANDIN/calls"; until_true 15 '[ "$(looks)" -ge 1 ]'; sleep 1
+kill -STOP "$(cut -d' ' -f1 "$TMP/one.pids")"
+finish 1701
+eq "$M: the first one suspended: the second asks after two intervals and collects" "$(over two 20) $(ends_of "$ID") $(grep -c '^COLLECTED' "$TMP/two.out")" "yes [('ok', None)] 1"
+has "$M: …and says why it asks" "$(cat "$TMP/two.out")" 'has not looked after .* for two intervals'
+kill -CONT "$(cut -d' ' -f1 "$TMP/one.pids")"
+eq "$M: …the first, resumed, ends with the same result, one end on record" "$(over one 10) $(grep -c '^COLLECTED .*status=ok' "$TMP/one.out") $(ends_of "$ID")" "yes 1 [('ok', None)]"
 
 fresh "$M"
 one_more

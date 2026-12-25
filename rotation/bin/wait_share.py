@@ -8,7 +8,8 @@ the others are behind the lock meanwhile and read the new one. Where the directo
 itself.
 
 The seat of a dispatch: the wait that holds the flock of rotation-state/results/<dispatch id>.wait asks after the
-helper, any other for the same dispatch follows the log. The system frees the lock when its holder dies."""
+helper, any other for the same dispatch follows the log. The system frees the lock when its holder dies; from a holder that is
+there and does not move, the others know by its beat."""
 import contextlib
 import fcntl
 import hashlib
@@ -114,21 +115,37 @@ def flocked(fd):
 
 
 class Seat:
+    """the file has the holder's pid and its interval, written again before every look"""
+
     def __init__(self, state_dir, ident):
         results = os.path.join(state_dir, "results")
         os.makedirs(results, exist_ok=True)
         self.path = os.path.join(results, ident + ".wait")
         self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        self.mine = False
+        self.beaten, self.since = None, 0  # the holder's last beat, and when this wait first saw it
 
     def take(self):
-        if not flocked(self.fd):
-            return False
-        os.ftruncate(self.fd, 0)
-        os.pwrite(self.fd, f"{os.getpid()}\n".encode(), 0)
-        return True
+        self.mine = self.mine or flocked(self.fd)
+        return self.mine
+
+    def beat(self, every):
+        if self.mine:  # a follower that asks as well leaves the file to the holder
+            os.pwrite(self.fd, f"{os.getpid():<10} {every:<12.3f}\n".encode(), 0)
+
+    def read(self):
+        return os.pread(self.fd, 64, 0).decode().split()
 
     def holder(self):
-        return os.pread(self.fd, 32, 0).decode().strip() or "?"
+        return (self.read() or "?")[0]
+
+    def still(self):
+        """whether the holder has not beaten for two of its intervals: suspended, or stuck in a call"""
+        beaten, now = os.fstat(self.fd).st_mtime_ns, time.monotonic()
+        if beaten != self.beaten:
+            self.beaten, self.since = beaten, now
+        every = float((self.read()[1:] or [SLOWEST])[0])
+        return now - self.since > 2 * every
 
     def clear(self):
         """with the end on record nobody needs the seat again; one who still has the file open finds the end first"""

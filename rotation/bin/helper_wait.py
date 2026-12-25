@@ -181,7 +181,7 @@ def main(argv):
     state = follow(seat, a.dispatch, a.interval, own.ended, caller)
     if state is None:
         state, row, screen = poll(helper, a.interval, lambda: result_of(own.read(), helper, saved, a.dispatch)[0] is not None,
-                                  own.ended, caller)
+                                  own.ended, caller, seat.beat)
     if state == "ended":
         seat.clear()
         return report(log, saved, origin, dispatch)
