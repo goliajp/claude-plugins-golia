@@ -297,8 +297,8 @@ if kind == "step.branch":
     from step_lib import steps
     from step_vcs import Vcs
     named = doc["step"]
-    if {"head", "cause", "basis"} & named.keys():
-        fail("step.head, step.cause and step.basis are assigned by the kernel")
+    if {"head", "authored", "committed", "cause", "basis"} & named.keys():
+        fail("step.head, step.authored, step.committed, step.cause and step.basis are assigned by the kernel")
     ledger = Reviews(read_events(events_log), os.environ.get("ROTATION_REVIEW_ROUND"))
     if (ledger.rid, named["id"]) not in steps(ledger.events, ledger.rid):
         fail(f"step.id: '{named['id']}' is not a step of this round")

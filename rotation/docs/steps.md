@@ -104,12 +104,16 @@ step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the s
   - a commit that changes nothing against one of those: the same tree, or the same lines removed and added since the
     branch left the others' work. An amend that only rewords, a rebase, a cherry-pick, a squash or an empty commit
     without a new line is the old design under a new id. It counts like the old commit: only through `review.files`
-    whose content changed. Up to 50 commits before each old one are compared
+    whose content changed. Up to 50 commits before each old one are compared. A commit that lies on `develop`, on the
+    round's own branch or another of the branches below is compared by what it changes itself, since others' commits may
+    lie under it: with the new line in a commit before it, have the pass recorded before the branch is landed by
+    fast-forward, or submit a later commit of the step
   - a commit others landed on `develop`, `main`, `master`, the default branch of `origin` or the round's own branch,
     and one a merge brought in. When the branch was merged by fast-forward the step's own commit looks the same: record
     it by its id, `step.sh branch <id> --branch <commit>`
   - a commit on the branch recorded for another step of the round
-  - a commit made before the clearance, unless it lies on top of the step's own commits at the recorded head
+  - a commit made before the clearance, by its commit time, also when the step's branch was moved onto it afterwards.
+    When it is new work of the step, amend it once without a change (`commit --amend --no-edit`) and submit the new commit
 - A commit on the round's own branch after the clearance counts as before, for example the merge of the step's branch into
   the tree, unless it is old or changes nothing by the rules above. The pass keeps the `step.branch` event it was judged
   by in `review.line`.
@@ -121,8 +125,10 @@ step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the s
   one after the other on one branch, record the first one's last commit (`step.sh branch <first> --branch <commit>`).
 - **What the kernel cannot see**: it believes the caller that a branch no other step has is the step's. A wrong branch or
   commit named there lets its commits pass, work made before the clearance on a branch nobody recorded and amended
-  since included; the `step.branch` event shows who relied on what. A commit that kept a time before the clearance
-  through a rebase is refused though it may be new: amend it once more.
+  since included; the `step.branch` event shows who relied on what, and the author time of the head. The same holds when
+  the step's branch is rebased onto a branch that is neither one of those above nor recorded for a step: the commits of
+  others under it count as the step's. For a step on the round's own tree the commit time is not looked at: a commit made
+  elsewhere before the clearance and brought into the tree after it counts.
 - **A step cleared under an older kernel** (2.10.8 or earlier) has no `step.branch` event, and its pass was refused as
   `stale-design`. After the upgrade run `step.sh branch <id> --branch <branch or commit>` once, submit the same
   `review.result` again with the same reviewer and dispatch (a refused result does not use the dispatch up), then

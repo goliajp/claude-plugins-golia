@@ -1,13 +1,16 @@
 """The commits of a step that is worked on another branch than the round's own tree.
 
 The log knows such a step's branch from step.start / step.try --branch, or from a step.branch event:
-  step.branch {id, branch, base, head, cause, basis}      (step_vcs.py reads the commits)
+  step.branch {id, branch, base, head, authored, committed, cause, basis}      (step_vcs.py reads the commits)
     cause=registered   step.sh branch; base is checked against the commits the step's reviews named
     cause=clearance    written by the kernel with the design clearance: where the branch stood at that moment; with no
                        branch registered and the last reviewed commit outside the round's tree, that commit
     branch             null when a commit was named in place of a branch
+    authored           author time of the head: an amend or a rebase renews `committed` and leaves this one, so work
+                       older than the clearance shows here
 """
 
+from copy import copy
 from itertools import islice
 
 from review_files import reviews_of
@@ -16,6 +19,7 @@ from step_lib import steps
 
 COMPARED = 50  # commits before each old one whose content is compared: each costs a few calls of the version control
 GENERIC = "review.sha must identify a commit after the recorded design clearance"
+FILES = "for files that are in no commit, name them in review.files"
 HINT = "for a step worked on another branch than the round's tree, record it: step.sh branch <id> --branch <branch>"
 
 
@@ -105,7 +109,13 @@ def register(vcs, ledger, step, name, base):
         base, basis = list(forks.items())[-1]
     else:
         base, basis = nearest(vcs, head, vcs.forks(head)) or head, "fork"
-    return None, {"id": step, "branch": branch, "base": base, "head": head, "cause": "registered", "basis": basis}
+    return None, body_of(vcs, step, branch, base, head, "registered", basis)
+
+
+def body_of(vcs, step, branch, base, head, cause, basis):
+    authored, committed = vcs.times(head)
+    return {"id": step, "branch": branch, "base": base, "head": head, "authored": authored, "committed": committed,
+            "cause": cause, "basis": basis}
 
 
 def nearest(vcs, sha, commits):
@@ -126,12 +136,11 @@ def at_clearance(vcs, ledger, step, release):
         head = tip_of(vcs, line)
         # a branch with nothing the tree lacks was not used when the last review was of a commit elsewhere
         if not outside or not vcs.ancestor(head, tree):
-            return {"id": step, "branch": line["branch"], "base": line["base"], "head": head, "cause": "clearance",
-                    "basis": line["event"]}
-    return {"id": step, "branch": None, "base": sha, "head": sha, "cause": "clearance", "basis": ident} if outside else None
+            return body_of(vcs, step, line["branch"], line["base"], head, "clearance", line["event"])
+    return body_of(vcs, step, None, sha, sha, "clearance", ident) if outside else None
 
 
-def judge(vcs, ledger, state, step, sha, with_files):
+def judge(vcs, ledger, state, step, sha, with_files, hints=True):
     """what the version control says of a pass on `sha` after the step's design clearance: {ok, old, why, line}. `old`
     is a commit from before the clearance or one with the content of such a commit, which counts only by the content of
     review.files"""
@@ -140,12 +149,18 @@ def judge(vcs, ledger, state, step, sha, with_files):
     on_tree = vcs.ancestor(tree, sha) and (with_files or sha != tree)
     known = [line for line in current(ledger.events, step, state.released)
              if line["cause"] != "try" or line["branch"] != vcs.round_branch()]
-    if not known:
-        return {"ok": True} if on_tree else {
-            "ok": False, "why": f"{GENERIC} (for files that are in no commit, name them in review.files; {HINT})"}
+    if not known and on_tree:
+        return {"ok": True}
 
     def refused(why):
         return {"ok": False, "why": f"{GENERIC}: {sha[:9]} {why}"}
+
+    def remedy(name, text):
+        """`text` with the command that records `name`, or why the pass would be refused after it as well"""
+        if not hints:
+            return ""
+        command, why = recording(vcs, ledger, state, step, name, sha, with_files)
+        return f"; {text}: {command}" if command else f"; recording it would not help: {why}"
 
     cleared = next(i for i, event in enumerate(ledger.log) if event is release)
     old = {commit for _, commit in reviewed(vcs, ledger, step, cleared)}
@@ -158,10 +173,13 @@ def judge(vcs, ledger, state, step, sha, with_files):
         content = same_content(vcs, old, bases, sha)
     if content and not with_files:
         what = "was already there" if content == sha else f"changes nothing against {content[:9]}, which was already there"
-        return refused(f"{what} at the clearance (for files that are in no commit, name them in review.files)")
+        return refused(f"{what} at the clearance ({FILES})")
+    if not known:
+        command, why = recording(vcs, ledger, state, step, sha, sha, with_files)
+        return {"ok": False, "why": f"{GENERIC} ({FILES}; {HINT if command else why})"}
     whys = []
     for line in reversed(known):
-        why = misplaced(vcs, ledger, step, line, sha, release["ts"], sha in old)
+        why = misplaced(vcs, ledger, step, line, sha, release["ts"], sha in old, remedy)
         if why is None:
             return {"ok": True, "old": bool(content), "line": {key: line[key] for key in ("event", "base", "head")}}
         whys.append(why)
@@ -171,12 +189,33 @@ def judge(vcs, ledger, state, step, sha, with_files):
     return refused(whys[0])
 
 
+def recording(vcs, ledger, state, step, name, sha, with_files):
+    """(the step.sh branch command that records `name` and lets a pass on `sha` count, None), or (None, why none does):
+    each command is tried on a copy of the log before it is told"""
+    whys = []
+    for base in dict.fromkeys((None, vcs.commit(sha + "^1"))):
+        problem, body = register(vcs, ledger, step, name, base)
+        if not problem:
+            event = {"id": "to be recorded", "kind": "step.branch", "step": body}
+            after = copy(ledger)
+            after.events, after.log = [*ledger.events, event], [*ledger.log, event]
+            found = judge(vcs, after, state, step, sha, with_files, hints=False)
+            if found["ok"]:
+                command = f"step.sh branch {step} --branch {name if body['branch'] else sha[:9]}"
+                return command + (" --base <the commit before the step's first>" if base else ""), None
+            problem = found["why"].removeprefix(f"{GENERIC}: ")
+        whys.append(problem)
+    return None, whys[0]
+
+
 def same_content(vcs, old, bases, sha):
     """the commit of `old`, or of the step's commits that lead to one, with the tree of `sha` or with the same change
     since it left the other branches: what an amend, a rebase or a cherry-pick without a new line gives; else None"""
+    def landed(commit):
+        return any(commit in vcs.line(trunk) for trunk in set(vcs.trunks().values()))
+
     def starts(commit):
-        landed = any(commit in vcs.line(trunk) for trunk in set(vcs.trunks().values()))  # its forks are not its own
-        return dict.fromkeys([*([] if landed else vcs.forks(commit)),
+        return dict.fromkeys([*([] if landed(commit) else vcs.forks(commit)),  # the forks of a landed one are not its own
                               *(base for base in bases if base != commit and vcs.ancestor(base, commit))])
 
     earlier = {}
@@ -188,41 +227,41 @@ def same_content(vcs, old, bases, sha):
     if same := next((commit for commit in earlier if vcs.tree(commit) == own), None):
         return same
     froms = starts(sha)
-    if vcs.commit(sha + "^2"):
-        froms[vcs.commit(sha + "^1")] = None  # what the merge brought in
+    if vcs.commit(sha + "^2") or landed(sha):
+        # what the merge brought in, or the landed commit alone: below it others' commits may lie. Empty ones are passed over
+        froms[next((below for below in islice(vcs.line(sha), 1, COMPARED) if vcs.tree(below) != own), None)] = None
+    froms.pop(None, None)
     changes = {vcs.change(start, sha) for start in froms} - {None}
     return next((commit for commit, parent in earlier.items() if changes and
                  any(vcs.change(start, commit) in changes for start in (*starts(commit), parent) if start)), None)
 
 
-def misplaced(vcs, ledger, step, line, sha, cleared_at, reviewed_before):
+def misplaced(vcs, ledger, step, line, sha, cleared_at, reviewed_before, remedy):
     """why `sha` is not a new commit of the step on this recorded branch, None when it is one"""
     head, base, tip = line["head"], line["base"], vcs.branch(line["branch"])
     named = f"the step's branch {line['branch'] or head[:9]} (step.branch {line['event']})"
-    again = f"step.sh branch {step} --branch"
     onward = sha != head and head in vcs.line(sha)
     if not (vcs.ancestor(sha, tip or head) or vcs.ancestor(sha, head) or onward and not tip):
-        return f"is not on {named}; if the step moved to another branch, record that one with {again} <branch>"
+        return f"is not on {named}" + remedy(sha, "if the step moved to another branch, record that branch or this commit")
     if reviewed_before and vcs.ancestor(base, sha):
         return None
-    rebase = (f"if the step's commits begin earlier, or the branch was amended or rebased since, record it again: {again} "
-              f"{line['branch'] or '<branch or commit>'} [--base <the commit before the step's first>]")
-    if sha == base:
-        return f"is the base of {named}, where the step's own commits begin; {rebase}"
-    if not vcs.ancestor(base, sha):
-        return f"does not descend from {base[:9]}, the base recorded for {named}; {rebase}"
+    if sha == base or not vcs.ancestor(base, sha):
+        where = (f"is the base of {named}, where the step's own commits begin" if sha == base else
+                 f"does not descend from {base[:9]}, the base recorded for {named}")
+        return where + remedy(line["branch"] or sha, "if the step's commits begin earlier, or the branch was amended or "
+                              "rebased since, record it again")
     if not (onward or sha in vcs.line(tip or head, base) or sha in vcs.line(head, base)):
-        return f"came to {named} by a merge; if it is the step's own work, record it: {again} {sha[:9]}"
+        return f"came to {named} by a merge" + remedy(sha, "if it is the step's own work, record it")
     if not (line["cause"] == "registered" and line["branch"] is None and sha == head):
         for name, trunk in vcs.trunks().items():
             if name.removeprefix("origin/") != line["branch"] and sha in vcs.line(trunk, base):
-                return f"is a commit of {name}, not of {named}; if it is the step's own work, record it: {again} {sha[:9]}"
+                return f"is a commit of {name}, not of {named}" + remedy(sha, "if it is the step's own work, record it")
     if owner := taken(vcs, ledger, step, sha):
         return (f"is on the branch recorded for step {owner}; if it is not {owner}'s, correct that record: step.sh branch "
                 f"{owner} --branch <branch or its last commit> [--base <commit>]")
-    # only what was made on top of the step's own commits, as the clearance found them, is later by its ancestry alone
-    if not (onward and head != base and line["cause"] == "clearance" and line["branch"]):
-        made = vcs.made(sha)
-        if made is None or made < cleared_at:
-            return "was committed before the clearance"
+    committed = vcs.times(sha)[1]
+    if committed is None or committed < cleared_at:
+        return ("was committed before the clearance; if it is new work of the step, amend it once without a change (commit "
+                "--amend --no-edit)" + ("" if line["branch"] else f", record it with step.sh branch {step} --branch <new "
+                                        "commit>") + " and submit the new commit")
     return None

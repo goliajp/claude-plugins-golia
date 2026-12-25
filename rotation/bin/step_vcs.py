@@ -50,9 +50,10 @@ class Vcs:
     def fork(self, one, other):
         return self.commit(self.ask("merge-base", one, other))
 
-    def made(self, sha):
-        when = self.ask("log", "-n", "1", "--format=%ct", sha)
-        return int(when) if when and when.isdigit() else None
+    def times(self, sha):
+        """(author time, commit time) of `sha`, None for one the version control does not tell"""
+        found = (self.ask("log", "-n", "1", "--format=%at %ct", sha) or "").split()
+        return tuple(int(when) for when in found) if len(found) == 2 and all(map(str.isdigit, found)) else (None, None)
 
     def tree(self, sha):
         return self.ask("rev-parse", "--verify", sha + "^{tree}")

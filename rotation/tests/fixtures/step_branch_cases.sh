@@ -18,7 +18,25 @@ begun() { on -b "w/$1" "${2:-$TRUNK}"; on round; new_step "$1" --branch "w/$1"; 
 landed() { on "$TRUNK"; commit "$1"; on round; }
 old='changes nothing against'
 
+followed() { # <label> <step> <reviewer> <commit>: refused with a command; the command, then the same pass
+  local out cmd
+  out=$(code "$2" "$3" pass "$4" 2>&1)
+  cmd=$(printf '%s' "$out" | sed -n 's/.*: step\.sh \(branch [^ ]* --branch [^ ;]*\).*/\1/p')
+  eq "$1: the refusal names a command" "$([ -n "$cmd" ] && echo yes || echo "$out")" yes
+  # shellcheck disable=SC2086  # the words of the command
+  recorded "$1: the command is taken" step_cmd $cmd
+  recorded "$1: then the pass is" code "$2" "$3-2" pass "$4"
+}
+# unhelped <label> <step> <reviewer> <commit>: refused without a command that would be refused as well
+unhelped() {
+  local out rc
+  out=$(code "$2" "$3" pass "$4" 2>&1); rc=$?
+  eq "$1" "$rc $(printf '%s' "$out" | grep -c -- "$old") $(printf '%s' "$out" | grep -c 'step.sh branch')" "2 1 0"
+}
+
 foreign_work() {
+  landed_cases
+  early_cases
   same_content_cases
   binary_cases
   same_files_cases
@@ -27,6 +45,70 @@ foreign_work() {
   round_head_cases
   merged_cases
   base_cases
+}
+
+# old content on the trunk or on the round's branch, others' commits below it
+landed_cases() {
+  local first last made
+  # two commits, rebased and landed by fast-forward
+  begun ff; commit ff >/dev/null; commit ff2 >/dev/null; on round
+  returned ff
+  landed ff.other >/dev/null
+  on w/ff; vcs rebase "$TRUNK"; made=$(id HEAD); on "$TRUNK"; vcs merge --ff-only w/ff; on round
+  unhelped "a rebased commit landed on the trunk is refused" ff ff-landed "$made"
+  recorded "ff: it is recorded by its id" step_cmd branch ff --branch "$made"
+  denied "ff: it stays refused" "$old" code ff ff-landed2 pass "$made"
+  denied "ff: nor does it close the step" "fresh code review pass" step_cmd done ff "$made"
+  on w/ff; vcs commit --allow-empty -m 'chore: nothing'; last=$(id HEAD); on "$TRUNK"; vcs merge --ff-only w/ff; on round
+  recorded "ff: the empty commit on top is recorded" step_cmd branch ff --branch "$last"
+  denied "an empty commit landed on top is refused" "$old" code ff ff-empty pass "$last"
+  on w/ff; made=$(commit ff2); on "$TRUNK"; vcs merge --ff-only w/ff; on round
+  followed "a new line landed by fast-forward" ff ff-new "$made"
+  recorded "ff: the pass closes the step" step_cmd done ff "$made"
+  # squashed into the trunk
+  begun sq; content sq.a 'a\n' >/dev/null; content sq.b 'b\n' >/dev/null; on round
+  returned sq
+  landed sq.other >/dev/null
+  on "$TRUNK"; printf 'a\n' > "$REPO/sq.a"; printf 'b\n' > "$REPO/sq.b"; vcs add sq.a sq.b; vcs commit -m 'feat: squashed'; made=$(id HEAD); on round
+  unhelped "a branch squashed into the trunk is refused" sq sq-landed "$made"
+  recorded "sq: it is recorded by its id" step_cmd branch sq --branch "$made"
+  denied "sq: it stays refused" "$old" code sq sq-landed2 pass "$made"
+  on "$TRUNK"; on -b sq.new "$made~1"
+  printf 'a\n' > "$REPO/sq.a"; printf 'b\nc\n' > "$REPO/sq.b"; vcs add sq.a sq.b; vcs commit -m 'feat: squashed'; made=$(id HEAD); on round
+  landed_at "$made"
+  followed "a squash with one more line" sq sq-new "$made"
+  recorded "sq: the pass closes the step" step_cmd done sq "$made"
+  # picked, then squashed, onto the round's branch
+  begun pick; content pick.a 'a\n' >/dev/null; first=$(content pick.b 'b\n'); on round
+  returned pick
+  commit pick.other >/dev/null
+  vcs cherry-pick "$first"
+  unhelped "a commit picked onto the round's branch is refused" pick pick-old "$(id HEAD)"
+  denied "pick: it does not close the step" "fresh code review pass" step_cmd done pick "$(id HEAD)"
+  recorded "pick: a new line there gets its pass" code pick pick-new pass "$(commit pick.b)"
+  begun squash; content squash.a 'a\n' >/dev/null; content squash.b 'b\n' >/dev/null; on round
+  returned squash
+  commit squash.other >/dev/null
+  printf 'a\n' > "$REPO/squash.a"; printf 'b\n' > "$REPO/squash.b"; vcs add squash.a squash.b; vcs commit -m 'feat: squashed'
+  unhelped "a branch squashed onto the round's branch is refused" squash squash-old "$(id HEAD)"
+  printf 'c\n' >> "$REPO/squash.b"; vcs add squash.b; vcs commit --amend -m 'feat: squashed'
+  recorded "the squash with one more line gets its pass" code squash squash-new pass "$(id HEAD)"
+  recorded "squash: the pass closes the step" step_cmd done squash "$(id HEAD)"
+}
+# the trunk at another commit, as after a push that replaced its head
+landed_at() { on "$TRUNK"; vcs reset --hard "$1"; on round; }
+
+# a commit made on top of the step's branch before the clearance, on it only after
+early_cases() {
+  local early made
+  begun soon; commit soon >/dev/null
+  on -b soon.next w/soon; early=$(GIT_COMMITTER_DATE='2020-01-01T00:00:00Z' commit soon); on round
+  returned soon
+  on w/soon; vcs merge --ff-only soon.next; on round
+  denied "a commit made before the clearance is refused on the branch it came to later" "amend it once" code soon soon-early pass "$early"
+  on w/soon; vcs commit --amend -m 'feat: soon'; made=$(id HEAD); on round
+  recorded "amended once it gets its pass" code soon soon-pass pass "$made"
+  recorded "soon: the pass closes the step" step_cmd done soon "$made"
 }
 
 same_content_cases() {

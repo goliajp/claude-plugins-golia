@@ -63,6 +63,14 @@ rows = [e["step"] for e in map(json.loads, open(sys.argv[1])) if e["kind"] == "s
 print(":".join(str(rows[-1][k]) for k in ("cause", "branch", "base", "head")) if rows else "none")
 PY
 }
+# last_times <step>: author and commit time of the head in its last step.branch event
+last_times() {
+  python3 - "$STATE/events.jsonl" "$1" <<'PY'
+import json, sys
+rows = [e["step"] for e in map(json.loads, open(sys.argv[1])) if e["kind"] == "step.branch" and e["step"]["id"] == sys.argv[2]]
+print(rows[-1].get("authored"), rows[-1].get("committed"))
+PY
+}
 # older_kernel: the log as a kernel without step.branch leaves it
 older_kernel() {
   python3 - "$STATE/events.jsonl" <<'PY'
@@ -106,6 +114,7 @@ started_with_branch() {
   recorded "own: second failed review" code own own-f2 fail "$second"
   recorded "own: design clearance" verdict design own own-d pass
   eq "the clearance records where the step's branch stands" "$(last own)" "clearance:w/own:$(id "$first~1"):$second"
+  eq "with the author and commit time of its head" "$(last_times own)" "$("$VCS" -C "$REPO" log -n 1 '--format=%at %ct' "$second")"
   denied "the commit at the clearance is refused" "already there at the clearance" code own own-same pass "$second"
   denied "a commit before the one at the clearance is refused" "history the step had" code own own-old pass "$between"
   on -b w/other "$TRUNK"; other=$(commit other); on round
@@ -148,6 +157,7 @@ older_round() {
   denied "late: a base before the fork is refused" "lies before the point" step_cmd branch late --branch w/late2 --base "$SEED"
   recorded "the branch of a cleared step is recorded afterwards" step_cmd branch late --branch w/late2
   eq "its base is where it left the reviewed commits" "$(last late)" "registered:w/late2:$fork:$made"
+  eq "late: the event has the times of the head" "$(last_times late)" "$("$VCS" -C "$REPO" log -n 1 '--format=%at %ct' "$made")"
   denied "late: a commit from before the clearance is refused" "already there at the clearance" code late late-first pass "$first"
   recorded "late: the pass is recorded" code late late-pass pass "$made"
   recorded "late: the pass closes the step" step_cmd done late "$made"
@@ -159,6 +169,10 @@ older_round() {
   older_kernel
   recorded "past: the branch is recorded afterwards" step_cmd branch past --branch w/late
   denied "a commit made before the clearance is refused" "committed before the clearance" code past past-old pass "$before"
+  # amended it counts, and the event shows how old the work is
+  on w/late; GIT_AUTHOR_DATE='2019-01-01T00:00:00Z' commit late >/dev/null; vcs commit --amend -m 'feat: late'; on round
+  recorded "past: the amended branch is recorded" step_cmd branch past --branch w/late
+  eq "the author time of amended work stays in the event" "$(last_times past)" "1546300800 $("$VCS" -C "$REPO" log -n 1 --format=%ct w/late)"
 }
 
 # reviewed files that are in no commit, on a branch whose commit stays the same
@@ -198,6 +212,7 @@ refusals() {
   denied "a base outside the branch is refused" "not a commit the branch descends from" step_cmd branch odd --branch w/other --base "$(id w/own)"
   denied "a step of no round is refused" "is not a step of this round" run bash "$BIN/event.sh" step.branch step.id=nobody step.branch=w/other
   denied "the caller cannot set the cause" "assigned by the kernel" run bash "$BIN/event.sh" step.branch step.id=odd step.branch=w/other step.cause=clearance
+  denied "the caller cannot set the times" "assigned by the kernel" run bash "$BIN/event.sh" step.branch step.id=odd step.branch=w/other step.authored=int:1
   denied "the caller cannot set review.line" "assigned by the kernel" code odd odd-line pass HEAD review.line=x
   denied "branch without --branch is a usage error" "usage:" step_cmd branch odd
 }
