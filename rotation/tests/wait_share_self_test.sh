@@ -195,6 +195,17 @@ sleep 2; planted '{"state":"running"}'
 drop one session
 eq "$M: the caller gone, the helper finished after the shared list: collected, not left behind" "$(over one 12) $(ends_of "$ID")" "yes [('ok', None)]"
 
+# a wait that another one with a shorter interval keeps in answers never has to ask because its own is old
+fresh "$M"
+one_more; first=$ID; one_more
+called other 1; called one 4 "$first"
+standin patch 1701 '{"budget_left_s":300}'
+eq "$M: a wait that only reads another's list extends its helper's budget all the same" "$(until_true 12 '[ "$(budget_left)" -gt 300 ]' && budget_left) $(over one 0)" '2100 no'
+drop one session
+eq "$M: …and leaves when its caller is gone" "$(over one 12) $(ends_of "$first")" 'yes []'
+has "$M: …with the budget at marspot's limit" "$(budget_left)" '^21[0-9]{3}$'
+put_down
+
 # ── apart ───────────────────────────────────────────────────────────────
 # another marspot has a closed helper of the same id, and a wait there asked just now
 for by in MARSPOT_CONTROL MARSPOT_STATE_DIR; do
