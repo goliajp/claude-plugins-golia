@@ -6,7 +6,8 @@
 # usage: gate_export.sh <sha> <parent dir>
 #
 # Writes <parent dir>/<the project directory's name>/ (the name a runner copy is kept under stays the same):
-#   - the files of <sha>: git archive; on alt, a local clone switched to <sha> with its .alt store removed
+#   - the files of <sha>: git archive; on alt, checked out by commit id from a temporary `alt export` of the store,
+#     removed again. The project may be the main directory or an attached workspace; neither is written to
 #   - a git repository whose index holds every exported file, so a sync that copies what git does not ignore sends
 #     exactly the commit, a tracked file matching an ignore pattern included; on git the main tree's info/exclude
 #     is copied (alt has none)
@@ -29,14 +30,18 @@ TREE="$PARENT/$(basename "$PROJECT_DIR")"
 [ ! -e "$TREE" ] || { echo "gate_export: $TREE exists already" >&2; exit 1; }
 
 if [ "$ROTATION_VCS_KIND" = alt ]; then
-  ALT_NO_DAEMON=1 "$ROTATION_VCS_BIN" clone -q "$PROJECT_DIR" "$TREE" >/dev/null 2>&1 \
-    || ALT_NO_DAEMON=1 "$ROTATION_VCS_BIN" clone "$PROJECT_DIR" "$TREE" >/dev/null 2>&1 \
-    || { echo "gate_export: alt clone of $PROJECT_DIR failed" >&2; exit 1; }
-  ALT_NO_DAEMON=1 "$ROTATION_VCS_BIN" -C "$TREE" switch -c rotation-gate-export "$full" >/dev/null 2>&1 \
-    || { echo "gate_export: alt switch to $full failed" >&2; exit 1; }
-  got=$(ALT_NO_DAEMON=1 "$ROTATION_VCS_BIN" -C "$TREE" rev-parse HEAD 2>/dev/null)
-  [ "$got" = "$full" ] || { echo "gate_export: the clone is at '$got', not $full" >&2; exit 1; }
-  rm -rf "${TREE:?}/.alt"
+  # not `alt clone`: it refuses an attached workspace (its .alt is a file naming the main directory). `alt export` takes
+  # one, with every commit of the store, but its HEAD is the main directory's: the files are read by commit id
+  STORE=$(mktemp -d "$PARENT/.alt-export.XXXXXX") || { echo "gate_export: no temporary directory in $PARENT" >&2; exit 1; }
+  trap 'rm -rf "${STORE:?}"' EXIT
+  err=$(ALT_NO_DAEMON=1 "$ROTATION_VCS_BIN" -C "$PROJECT_DIR" export "$STORE/repo" 2>&1) \
+    || { echo "gate_export: alt export of $PROJECT_DIR failed: $err" >&2; exit 1; }
+  mkdir -p "$TREE"
+  # not `git archive`: export-ignore would leave files of the commit out, export-subst would change some
+  store_git() { git --git-dir="$STORE/repo/.git" --work-tree="$TREE" "$@"; }
+  store_git read-tree "$full" && store_git checkout-index -a -f \
+    || { echo "gate_export: checking out $full from the alt export failed" >&2; exit 1; }
+  rm -rf "${STORE:?}"
 else
   mkdir -p "$TREE"
   "$ROTATION_VCS_BIN" -C "$PROJECT_DIR" archive --format=tar "$full" | tar -x -C "$TREE" \
