@@ -30,6 +30,13 @@
 #   step.sh done <id> <evidence...>   finished; the evidence is a sha, a log, a reading — not a sentence. When the
 #                                     first word is a commit, step.features is computed from base..sha and checked
 #                                     against the class (step.misclassified)
+#   step.sh reword <id> <commit> --changes <file>
+#                                     the last code review found only wording to change, and <commit> holds the changes:
+#                                     the file is a JSON list of {"finding": <n>, "before": "…", "after": "…"}, one or
+#                                     more for each finding. The kernel compares the commit with the reviewed one and
+#                                     refuses when more than the commit message and whole-line comments of
+#                                     Rust and Python files changed (docs/steps.md).
+#                                     `done` on this commit then needs no further review
 #   step.sh fail <id> <evidence...> [--final]
 #                                     this try did not work; --final closes the step as failed
 #   step.sh replan <id> --plan .claude/bundles/main/parser/r2.plan.md#s3
@@ -50,7 +57,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-usage() { echo "usage: step.sh add|start|retry|note|done|fail|replan|drop|rule <id> [options] [text...] | list [--json|--all] | next" >&2; exit 2; }
+usage() { echo "usage: step.sh add|start|retry|note|reword|done|fail|replan|drop|rule <id> [options] [text...] | list [--json|--all] | next" >&2; exit 2; }
 help() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SCRIPT_DIR/step.sh"; exit 0; }
 [ "$#" -ge 1 ] || usage
 CMD=$1; shift
@@ -63,29 +70,29 @@ case "$CMD" in
     case "${1:-}" in --json) view json ;; --all) view all "$PROJECT_DIR" ;; *) view list "$PROJECT_DIR" ;; esac
     exit 0 ;;
   next) view next; exit $? ;;
-  add|start|retry|note|done|fail|replan|drop|rule) ;;
+  add|start|retry|note|reword|done|fail|replan|drop|rule) ;;
   *) usage ;;
 esac
 [ "$#" -ge 1 ] || usage
 ID=$1; shift
 case "$ID" in ''|-*|*[!A-Za-z0-9._-]*) echo "step.sh: id '$ID' must be letters, digits, . _ - and not begin with -" >&2; exit 2 ;; esac
 
-CLASS=""; PLAN=""; BY=""; AS=""; BRANCH=""; WORKTREE=""; TIER=""; FINAL=0; INTO=""; FROM=""; REASON=""; CLAIMS=(); WORDS=()
+CLASS=""; PLAN=""; BY=""; AS=""; BRANCH=""; WORKTREE=""; TIER=""; FINAL=0; INTO=""; FROM=""; REASON=""; CHANGES=""; CLAIMS=(); WORDS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --class|--plan|--by|--as|--branch|--worktree|--tier|--claim|--into|--from|--reason)
+    --class|--plan|--by|--as|--branch|--worktree|--tier|--claim|--into|--from|--reason|--changes)
       [ "$#" -ge 2 ] || usage
       case "$1" in
         --class) CLASS=$2 ;; --plan) PLAN=$2 ;; --by) BY=$2 ;; --as) AS=$2 ;; --branch) BRANCH=$2 ;;
         --worktree) WORKTREE=$2 ;;
-        --into) INTO=$2 ;; --from) FROM=$2 ;; --reason) REASON=$2 ;; --tier) TIER=$2 ;;
+        --into) INTO=$2 ;; --from) FROM=$2 ;; --reason) REASON=$2 ;; --changes) CHANGES=$2 ;; --tier) TIER=$2 ;;
         --claim) while IFS= read -r l; do [ -z "$l" ] || CLAIMS+=("$l"); done < <(printf '%s\n' "$2" | tr -s '[:space:]' '\n') ;;
       esac
       shift 2 ;;
     --final) FINAL=1; shift ;;
     # an option before the text begins is a call that means something else, not evidence; `--` ends the options
     --) shift; WORDS+=("$@"); break ;;
-    --class=*|--plan=*|--by=*|--as=*|--branch=*|--worktree=*|--tier=*|--claim=*|--into=*|--from=*|--reason=*|--final=*)
+    --class=*|--plan=*|--by=*|--as=*|--branch=*|--worktree=*|--tier=*|--claim=*|--into=*|--from=*|--reason=*|--changes=*|--final=*)
       # with a blank in it, it is a sentence about the option; a claim is refused all the same: it may list globs
       case "$1" in --claim=*) ;; *[[:space:]]*) WORDS+=("$1"); shift; continue ;; esac
       echo "step.sh: '$1' is not read as an option, nothing recorded: write ${1%%=*} <value> (as text it goes after --)" >&2; exit 2 ;;
@@ -121,30 +128,9 @@ plan_kv() {
   case "$file" in /*) ;; *) file="$PROJECT_DIR/$file" ;; esac
   [ -f "$file" ] || { echo "step.sh: plan file '$file' not found" >&2; exit 2; }
   dir=$(cd "$(dirname "$file")" && pwd -P) || exit 2
-  file=$(python3 - "$dir/${file##*/}" <<'PYPLAN'
-import os
-import sys
-
-directory, name = os.path.split(os.path.realpath(sys.argv[1]))
-entries = os.listdir(directory)
-if name not in entries:
-    name = next((entry for entry in entries if entry.casefold() == name.casefold()), name)
-print(os.path.join(directory, name))
-PYPLAN
-  ) || exit 2
+  out=$(python3 "$SCRIPT_DIR/plan_path.py" "$dir/${file##*/}" "$PROJECT_DIR" "$CLAUDE_DIR") || exit 2
+  file=${out%%$'\n'*} relative=${out#*$'\n'}
   out=$(python3 "$SCRIPT_DIR/step_lib.py" planver "$file" "$sec") || exit 2
-  relative=$(python3 - "$file" "$PROJECT_DIR" "$CLAUDE_DIR" <<'PYREL'
-import os
-import sys
-
-file, project, config = sys.argv[1:]
-bundles = os.path.realpath(os.path.join(config, "bundles"))
-if os.path.commonpath((file, bundles)) == bundles:
-    print(os.path.join(".claude", "bundles", os.path.relpath(file, bundles)))
-else:
-    print(os.path.relpath(file, os.path.realpath(project)))
-PYREL
-  ) || exit 2
   printf '%s\n' "step.plan=$relative$suffix" "step.planVersion=${out%% *}" "step.planScope=${out#* }"
 }
 # commit_of <word>: the full commit id the word names, empty when it names none. A word read as an option is
@@ -253,6 +239,11 @@ case "$CMD" in
     [ -n "$TEXT" ] || { echo "step.sh: note needs text" >&2; exit 2; }
     need planned started
     rec step.note "step.id=$ID" "step.text=$TEXT" ;;
+  reword)
+    [ -n "$TEXT" ] && [ -n "$CHANGES" ] || { echo "step.sh: reword needs the commit and --changes <file>" >&2; exit 2; }
+    need planned started
+    out=$(cat -- "$CHANGES") || exit 2
+    rec step.reword "step.id=$ID" "step.sha=$TEXT" "step.changes=raw:$out" ;;
   done)
     [ -n "$TEXT" ] || { echo "step.sh: done needs the evidence (a sha, a log, a reading)" >&2; exit 2; }
     need planned started

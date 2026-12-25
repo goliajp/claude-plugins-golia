@@ -54,7 +54,7 @@ step.sh done s3 <sha>
 | 0 | `pass` | no failure, and the records are there: a commit, a passing check on it, a passing review when the class requires one |
 | 1 | `launch-chain` | the try failed and its agent ran on the wrong model or effort, or there is no evidence of what it ran on |
 | 2 | `rerun-same` | a failure without a verdict: a job that timed out or was abandoned, an adapter exit 64, 75, 124 or 255, a quota, `debug.result cause=env` |
-| 3 | `retry-same` | a failure with a verdict (a failing gate or pre-flight, a failing review, `step.fail`) |
+| 3 | `retry-same` | a failure with a verdict (a failing gate or pre-flight, a failing review with a finding of `code`, `step.fail`) |
 | 4 | `escalate` | the same, after the retry, when the try runs below the best tier |
 | 5 | `debug` | the same, after the escalation |
 | 6 | `replan` | `debug.result cause=plan`, or a class without a debug budget after rungs 3 and 4 |
@@ -78,6 +78,79 @@ every file under it, links followed, so name none that also collects logs or oth
 and stores the sha256 of each one in place of the list. It refuses a path that is missing, unreadable, neither a file
 nor a directory, or in the reviewed commit (also through a link), and a list too long for one event (100,000 bytes,
 about 700 files).
+
+### A review with only wording to change
+
+A failed implementation review carries `review.categories=list:<word>,<word>`: `code` or `wording` for each finding, in
+the order of the findings, written by the reviewer (the `categories:` line of its result). A public interface described
+wrongly is `code`; an internal comment that is wrong while the code is right is `wording` (the full definition is in
+`roles/reviewer.md`). When every finding is `wording`, the review does not count towards a redesign and the arbiter
+suggests no retry. In every other case the review counts as it always did: one finding of `code` is enough, and so is a
+missing list, another word, or a number of words other than `review.points`. The event keeps what the reviewer wrote.
+
+The step cannot close until the changes are recorded, finding by finding, on the commit that holds them:
+
+```bash
+step.sh reword s3 <commit> --changes changes.json   # [{"finding": 1, "before": "old text", "after": "new text"}]
+step.sh done s3 <commit>
+```
+
+Each finding needs at least one entry; an empty `before` or `after` stands for text that was added or removed. The
+kernel compares the files of the reviewed commit with those of the new one, which may be an amended commit, and records
+`step.reword` only when nothing but this changed:
+
+| where | what may change |
+|---|---|
+| the commit message | everything, also when no file changed |
+| `.rs` | lines that hold only a `//` comment |
+| `.py` | lines that hold only a `#` comment |
+
+Everything else is code, and so is whatever the kernel cannot tell apart with certainty:
+
+- files of any other kind, Markdown and TOML included; a file added, removed or renamed; a changed mode
+- a changed comment line that has fewer than three words, separated by spaces, before or after the change
+- in Rust `///`, `//!` and `/* … */`; in both languages a comment behind code on the same line; a blank line in a source
+  file
+- a block of comment lines with a word that tools read anywhere in it (`noqa`, `type:`, `NOLINT`, `SAFETY`, `@…`), or
+  that begins like a setting (`word: …`, `word=…`)
+- a comment next to a line that ends in a backslash; a file with a NUL byte; a Python file with `# /// script` or an
+  encoding line
+- a program that may read its own source: a Python file with `__file__`, `argv[0]`, `inspect` or `linecache`, a Rust file
+  with `file!`
+- any file under `expected`, `fixtures`, `golden`, `prompts`, `snapshots`, `templates` or `testdata`, or under `tests/ui`
+- when any Rust file of the commit uses `include_str!`, another `include…!` macro, `flate!`, `#[files(…)]`, an
+  embedding or a template:
+  - every Python file
+  - a Rust file whose name is in a string of any Rust file
+  - a Rust file under a directory with the name of an embedded one (`include_dir!("…")`, `#[folder = "…"]`)
+  - every Rust file, when the path of an embedded directory is not a plain string (a variable, the parameter of a macro,
+    parts put together, a variable of the environment other than a leading `$CARGO_MANIFEST_DIR`) or is the package itself
+  - every Rust file, when a `concat!` in any Rust file puts a name ending in `.rs` together from parts, except one that
+    stands directly inside `include!`
+
+The kernel does not see:
+
+- a source file that another program reads in some other way, for example a script that prints it
+- a Rust file whose name `include_str!` or `include_bytes!` takes from a variable of the environment
+  (`include_str!(env!("PAGE"))`) or from a string with an escape (`"src\x2fa.rs"`)
+- a Rust file that `#[files("src/*.rs")]` of `rstest` finds by a pattern: only a file named in full is looked up
+
+A commit with the same files and message as the reviewed one is refused, and so is every record while a review with a
+finding of `code` on the same commit has no later pass: the arbiter then goes by that review. This holds for the same
+commit only, and for a commit already recorded as its rewording. When a finding of `code` is on one commit and a later
+commit that was not recorded gets a review of wording, the kernel does not hold the earlier finding against it, because
+that review covers the later commit.
+
+Only the last review of wording has to be answered. When an earlier one was never recorded and no pass came after it,
+`reword` names it, its commit and the number of its findings, whether it records the changes or refuses them.
+
+A refusal does not make the review count. Have the new commit reviewed again: a pass answers the review, and another
+review of wording needs its own `step.reword`. The same holds for a review that names `review.files`, whose earlier text
+the kernel does not have, and for a commit that contains other work landed since the review: record the changes on the
+reviewed branch. After a design clearance the reviewed commit and the new one must both come after the clearance; the
+new one then closes the step without a further pass, unless a later review fails it.
+
+### After a design clearance
 
 After a design clearance a pass must show something new: a commit after the clearance that no earlier review names, or,
 on an old commit (the one at the clearance included), files whose content differs from every review before the clearance
@@ -134,7 +207,8 @@ closure is saved as a rejection in the dispatch's original lane and round with t
 complete the review. The observed round's close report automatically includes the rejection and names the original
 round. Re-filling the original round also includes the later evidence.
 
-Two effective implementation review failures return a step to design and record the result ids in `step.redesign`.
+Two effective implementation review failures, those with [only wording to change](#a-review-with-only-wording-to-change)
+left out, return a step to design and record the result ids in `step.redesign`.
 While the redesign is open, the kernel refuses implementation passes and completion, including submissions from the
 executor. A qualifying design pass clears the current batch. Completion after clearance needs a fresh trusted code
 review pass for the exact new commit descended from the clearance head. A late review confirmation can reopen a
