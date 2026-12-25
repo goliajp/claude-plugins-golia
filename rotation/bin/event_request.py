@@ -270,7 +270,8 @@ if kind in ("review.result", "design.review"):
             from dispatch_audit import read_events
             from review_accounting import Reviews
             from rework_lib import calculate
-            from step_branch import Vcs, judge
+            from step_branch import judge
+            from step_vcs import Vcs
             ledger = Reviews(read_events(events_log), os.environ.get("ROTATION_REVIEW_ROUND"))
             state = calculate(ledger, verdict["step"])
             if state.released >= 0:
@@ -292,8 +293,9 @@ if kind == "step.done" and os.environ.get("ROTATION_REVIEW_ROUND"):
 if kind == "step.branch":
     from dispatch_audit import read_events
     from review_accounting import Reviews
-    from step_branch import Vcs, register
+    from step_branch import register
     from step_lib import steps
+    from step_vcs import Vcs
     named = doc["step"]
     if {"head", "cause", "basis"} & named.keys():
         fail("step.head, step.cause and step.basis are assigned by the kernel")

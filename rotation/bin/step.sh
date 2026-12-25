@@ -29,7 +29,8 @@
 #   step.sh branch <id> --branch <branch or commit> [--base <commit>]
 #                                     the step is worked on another branch than the round's tree: its code reviews are
 #                                     judged by that branch after a redesign. The base (where the step's own commits
-#                                     begin) is taken from the commits its reviews named, else the branch's head now
+#                                     begin) is taken from the commits its reviews named, else where the branch left the
+#                                     others' work
 #   step.sh note <id> <text...>       a checkpoint inside the step: what exists now and where it is
 #   step.sh done <id> <evidence...>   finished; the evidence is a sha, a log, a reading — not a sentence. When the
 #                                     first word is a commit, step.features is computed from base..sha and checked

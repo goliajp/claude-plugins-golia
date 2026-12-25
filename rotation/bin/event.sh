@@ -99,7 +99,9 @@ case "$KIND" in review.rejected|review.unlinked|step.redesign|step.rejected|step
 case "$KIND" in
   review.result|design.review|agent.start|agent.end|step.done|step.drop|step.replan|step.ruling|step.add|step.branch) export ROTATION_REVIEW_ROUND="$(autorun_current_rotation_id)" ;;
 esac
-pairs=$(AUTORUN_EVENT_PROJECT="$PROJECT_DIR" python3 "$SCRIPT_DIR/event_request.py" "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@") || exit 2
+ref=HEAD
+[ -z "$ROTATION_LANE" ] || ref="${ROTATION_BASE_BRANCH:-HEAD}"
+pairs=$(AUTORUN_EVENT_PROJECT="$PROJECT_DIR" AUTORUN_EVENT_REF="$ref" python3 "$SCRIPT_DIR/event_request.py" "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@") || exit 2
 args=()
 while IFS= read -r line; do
   [ -n "$line" ] && args+=("$line")

@@ -14,8 +14,9 @@ from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_pr
 from review_lifecycle import originating_round
 from review_results import result_problem
 from rework_lib import calculate, design_review_limit
-from step_branch import Vcs, at_clearance
+from step_branch import at_clearance
 from step_lib import steps
+from step_vcs import Vcs
 
 
 def read_marker(name):

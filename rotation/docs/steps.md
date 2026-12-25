@@ -86,7 +86,7 @@ the list, nor both together; a file edited, removed, copied over another one, or
 is. On an old commit the pass is also refused when the last review before the clearance recorded no `review.files`.
 
 "After the clearance" is read from the round's own tree: the commit descends from the tree's head at the clearance.
-A step worked on another branch never does, so its commits are compared with the branch recorded for the step:
+A step worked on another branch mostly does not, so its commits are compared with the branch recorded for the step:
 
 ```
 step.sh start s3 --branch w/s3                    # before the work: the usual way
@@ -96,15 +96,34 @@ step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the s
 - With the clearance the kernel records a `step.branch` event of its own (`cause: clearance`): the branch, its base (where
   the step's own commits begin) and its head at that moment. When no branch is recorded and the last reviewed commit
   lies outside the round's tree, that commit takes the place of the branch. A step on the round's tree gets no event.
-- A pass is recorded for a commit that descends from the recorded head, or lies between the base and the branch's
-  present head (an amended or rebased commit), and is not in the history of the head at the clearance or of a commit
-  reviewed before it. Unless it descends from the head the clearance found on a named branch, it must also have been
-  committed after the clearance. Any other commit is refused with the reason. The pass keeps the `step.branch` event
-  it was judged by in `review.line`.
+- With a branch recorded, a pass is judged by the branch first, also when the branch left the tree's present head. The
+  commit has to be made on the branch: between the base and the branch's present head, or on top of the recorded head
+  when a commit is recorded or the branch is gone.
+- Refused, each with its reason:
+  - the head at the clearance, a commit reviewed before it, and everything in their history or in that of the tree's head
+  - a commit that changes nothing against one of those: the same tree, or the same lines removed and added since the
+    branch left the others' work. An amend that only rewords, a rebase, a cherry-pick, a squash or an empty commit
+    without a new line is the old design under a new id. It counts like the old commit: only through `review.files`
+    whose content changed. Up to 50 commits before each old one are compared
+  - a commit others landed on `develop`, `main`, `master`, the default branch of `origin` or the round's own branch,
+    and one a merge brought in. When the branch was merged by fast-forward the step's own commit looks the same: record
+    it by its id, `step.sh branch <id> --branch <commit>`
+  - a commit on the branch recorded for another step of the round
+  - a commit made before the clearance, unless it lies on top of the step's own commits at the recorded head
+- A commit on the round's own branch after the clearance counts as before, for example the merge of the step's branch into
+  the tree, unless it is old or changes nothing by the rules above. The pass keeps the `step.branch` event it was judged
+  by in `review.line`.
 - `step.sh branch` takes a commit in place of a branch, for work on a detached head. Without `--base`, the base is the
-  point where the branch left the last commit the step's reviews named, or its head when no review named one; a
-  `--base` before all of those points is refused. The kernel believes the caller that the branch is the step's.
-- **A step cleared under an older kernel** (2.10.7 or earlier) has no `step.branch` event, and its pass was refused as
+  point where the branch left the last commit the step's reviews named, or where it left the others' work when no review
+  named one; a `--base` before all of the reviewed points is refused. Run it again when a refusal says that the commit
+  does not descend from the recorded base: the branch was amended or rebased past it, or had commits before `step.sh start`.
+- A branch recorded for another step of the round that was not dropped is refused, and so is a commit on it. For two steps
+  one after the other on one branch, record the first one's last commit (`step.sh branch <first> --branch <commit>`).
+- **What the kernel cannot see**: it believes the caller that a branch no other step has is the step's. A wrong branch or
+  commit named there lets its commits pass, work made before the clearance on a branch nobody recorded and amended
+  since included; the `step.branch` event shows who relied on what. A commit that kept a time before the clearance
+  through a rebase is refused though it may be new: amend it once more.
+- **A step cleared under an older kernel** (2.10.8 or earlier) has no `step.branch` event, and its pass was refused as
   `stale-design`. After the upgrade run `step.sh branch <id> --branch <branch or commit>` once, submit the same
   `review.result` again with the same reviewer and dispatch (a refused result does not use the dispatch up), then
   `step.sh done <id> <commit>`. This works within the round that holds the review; the clearance itself is not repeated.

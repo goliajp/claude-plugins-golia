@@ -3,7 +3,7 @@
 # branch recorded for the step. One run on a git repository and one on a native alt repository, with Codex
 # reviewers except in the last case, where Claude reviewers answer through the hooks.
 #
-# usage: step_branch_self_test.sh [git|alt]
+# usage: step_branch_self_test.sh [git|alt] [own_work|foreign_work]     each part has a repository of its own
 # exit: 0 every case passed (an absent alt is a skip) · 1 otherwise
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -15,6 +15,7 @@ printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n' > "$HO
 trap 'rm -rf "${TMP:?}"' EXIT
 export ALT_NO_DAEMON=1  # an altd started for the fixture would outlive its deleted repository
 . "$HERE/fixtures/worker_backend.sh"; worker_backend subagent
+. "$HERE/fixtures/step_branch_cases.sh"
 pass=0
 fail=0
 skip=0
@@ -72,7 +73,7 @@ PY
 }
 new_step() { step_cmd add "$1" --class general "work on $1" >/dev/null && step_cmd start "$@" >/dev/null || eq "step $1" fail ok; }
 
-cases() {
+cases() { # <own_work|foreign_work>
   mkdir -p "$STATE" "$REPO/.claude/rotation"
   printf 'r-branch\n' > "$STATE/rotation.current"
   : > "$TMP/conf"
@@ -81,6 +82,10 @@ cases() {
   SEED=$(id HEAD)
   on -b round "$TRUNK"; commit tree >/dev/null
   run bash "$BIN/manager_log.sh" start >/dev/null || { eq "manager log" fail ok; return; }
+  "$1"
+}
+
+own_work() {
   started_with_branch
   no_branch_recorded
   older_round
@@ -103,7 +108,7 @@ started_with_branch() {
   denied "a commit before the one at the clearance is refused" "history the step had" code own own-old pass "$between"
   on -b w/other "$TRUNK"; other=$(commit other); on round
   denied "a commit of another branch is refused" "is not on the step's branch w/own" code own own-other pass "$other"
-  denied "the base branch is refused" "is not on the step's branch w/own" code own own-seed pass "$SEED"
+  denied "the base branch is refused" "history the step had" code own own-seed pass "$SEED"
   on w/own; made=$(commit own); on round
   recorded "a failed review on the branch is still recorded" code own own-f3 fail "$made"
   on w/own; made=$(commit own --amend); on round
@@ -141,7 +146,7 @@ older_round() {
   denied "late: a base before the fork is refused" "lies before the point" step_cmd branch late --branch w/late2 --base "$SEED"
   recorded "the branch of a cleared step is recorded afterwards" step_cmd branch late --branch w/late2
   eq "its base is where it left the reviewed commits" "$(last late)" "registered:w/late2:$fork:$made"
-  denied "late: a commit from before the clearance is refused" "is not on the step's branch" code late late-first pass "$first"
+  denied "late: a commit from before the clearance is refused" "already there at the clearance" code late late-first pass "$first"
   recorded "late: the pass is recorded" code late late-pass pass "$made"
   recorded "late: the pass closes the step" step_cmd done late "$made"
   # the branch named afterwards holds a commit made before the clearance that no review ever named
@@ -231,22 +236,23 @@ claude_reviewers() {
 }
 
 ONLY=${1:-}
-if [ "$ONLY" != alt ]; then
-  BACKEND=git REPO="$TMP/git-repo" STATE="$TMP/state-git" VCS=git
-  git init -q -b develop "$REPO"
-  cases
-fi
 ALT=$(command -v alt || true)
-if [ "$ONLY" = git ]; then
-  :
-elif [ -z "$ALT" ]; then
+if [ "$ONLY" != git ] && [ -z "$ALT" ]; then
   skip=$((skip + 1)); echo "SKIP native alt: no alt on PATH"
-else
-  BACKEND=alt REPO="$TMP/alt-repo" STATE="$TMP/state-alt" VCS=$ALT
-  mkdir -p "$REPO"
-  (cd "$REPO" && "$ALT" init >/dev/null 2>&1)
-  cases
 fi
+for part in ${2:-own_work foreign_work}; do
+  if [ "$ONLY" != alt ]; then
+    BACKEND=git REPO="$TMP/git-$part" STATE="$TMP/state-git-$part" VCS=git
+    git init -q -b develop "$REPO"
+    cases "$part"
+  fi
+  if [ "$ONLY" != git ] && [ -n "$ALT" ]; then
+    BACKEND=alt REPO="$TMP/alt-$part" STATE="$TMP/state-alt-$part" VCS=$ALT
+    mkdir -p "$REPO"
+    (cd "$REPO" && "$ALT" init >/dev/null 2>&1)
+    cases "$part"
+  fi
+done
 
 echo "step_branch_self_test: $pass passed, $fail failed, $skip skipped"
 [ "$fail" -eq 0 ]
