@@ -34,7 +34,21 @@ What the reason of a stop says:
 
 Give `manager_log.sh stop` a reason that says one of the first two.
 
-In steps 3, 4 and 6 the move is the manager's while its pane is there. When it is gone, the move is the owner's: start the next manager. When the owner's pane is gone too, or when a helper that may be the manager runs and nothing ties it to the registration, it goes to the pane reports go to. A lane with `ROTATION_BUNDLE_MODE` set is reported once as not supported.
+In steps 3, 4 and 6 the move is the manager's while its pane is there. When it is gone, the move is the owner's: start the next manager. When the owner's pane is gone too, or when a helper that may be the manager runs and nothing ties it to the registration, it goes to the pane reports go to.
+
+On a lane with `ROTATION_PLAN_MODE=bundles` and `ROTATION_BUNDLE_MODE` set, step 6 names the decision that is due, the one [`recover.sh`](recovery.md) and `hardev round next` name:
+
+| Action | When | What the manager does |
+|---|---|---|
+| `bundle-open` | no bundle is open | have the next bundle page designed and reviewed and open it, or record `stop no-work` |
+| `bundle-bind` | the open bundle has rounds left, and no round is open | bind its next plan and start the round's executor |
+| `bundle-decide` | the bundle has used its rounds, or several are open or returned at once | revise the budget, close or park |
+| `bundle-unbound` | the open round has no binding, and nobody works on it | bind it, or declare it out of bundle |
+| `bundle-ruling` | nobody works on the open round, and a step of it waits for the manager's ruling | rule, then start the next executor |
+| `bundle-executor` | nobody works on the open round | start its next executor |
+| `recover` | recovery has something to settle first: an executor to continue, a dirty tree, an open remote job, foreign commits | what the last line of `recover.sh` says |
+
+The order differs there too. The manager launches designers and reviewers of the next plan beside a running round, so step 5 comes before step 4: a helper that was not collected is named once nothing else runs. `next` reads the watchdog pass of step 3 without the helpers that stopped, so its answer about the round's executor is the same with and without them; `hardev watch --once` still names such a helper as a `dead?` worker. An open round without a binding is not named while its executor runs, in `enforce` either: the binding is due before the next executor is dispatched, and the manager's own `watchdog.sh` says `UNBOUND` before that.
 
 The manager's pane is found by, in this order: the helper whose `thread_id` is the registered session; the helper launched as the registered session's process started; the helper named `<project>-hardev-manager…` (`<project>-hardev-manager-<lane>…` for a lane other than the first) under the owner's pane, launched before the registration. A helper with another `thread_id` is never taken for it. When the session runs and is no helper, the owner's pane is the manager, unless another pane that is no helper has an agent in this project: then nothing says which of them it is, and the lane is reported. `watch add --manager` with the owner's own pane settles it.
 

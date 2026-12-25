@@ -48,7 +48,11 @@
 #                     — one escalated dispatch of that type and step, in the round it is issued in (the event's
 #                     rotationId). Anyone who can run this script can issue one: who may is not checked yet
 #   review.result     review.step= review.sha=<commit> review.verdict=pass|fail review.points=int: review.reviewer=
-#                     review.dispatch= [review.files=list:<path>,<path>] [review.filesChanged=<text>]
+#                     review.dispatch= [review.files=list:<path>,<path>] [review.categories=list:<code|wording>,…]
+#                     [review.filesChanged=<text>]
+#                     review.categories has one word per finding, in the order of the findings. A fail whose findings
+#                     are all wording does not count towards a redesign; with none, another word or a number of words
+#                     other than review.points, every finding counts as code. step.sh reword records the changes
 #                     review.files names reviewed files that are in no commit (paths from the project directory); the
 #                     kernel stores their sha256. After a design clearance a pass on an old commit counts only when
 #                     these files changed since the reviews before it. review.filesChanged says what
@@ -97,7 +101,7 @@ case "$KIND" in review.rejected|review.unlinked|step.redesign|step.rejected|step
 # a wait on a window is checked against every lane's log (a lane waits on a window another lane opened)
 [ "$KIND" != executor.waiting ] || export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
 case "$KIND" in
-  review.result|design.review|agent.start|agent.end|step.done|step.drop|step.replan|step.ruling|step.add) export ROTATION_REVIEW_ROUND="$(autorun_current_rotation_id)" ;;
+  review.result|design.review|agent.start|agent.end|step.done|step.drop|step.replan|step.ruling|step.add|step.reword) export ROTATION_REVIEW_ROUND="$(autorun_current_rotation_id)" ;;
 esac
 pairs=$(AUTORUN_EVENT_PROJECT="$PROJECT_DIR" python3 "$SCRIPT_DIR/event_request.py" "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@") || exit 2
 args=()

@@ -10,7 +10,7 @@
               worker its session took down). An abandoned end frees the slot only on evidence that the worker has
               stopped (silent_since); a worker that cannot be told to have stopped keeps it, until whoever knows that
               it has records the end of its dispatch (RELEASE).
-  redesign    two effective review failures return a step to design. Only a pass that releases a hold starts a
+  redesign    two effective review failures with a finding of code return a step to design. Only a pass that releases a hold starts a
               new failure batch. The second redesign needs a manager ruling.
 
 The dispatch hook records the holds in agent.dispatch (`held`) in every mode and refuses the call in enforce mode.

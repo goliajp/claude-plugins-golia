@@ -11,8 +11,8 @@ import re
 import time
 
 from dispatch_audit import read_events
-from helper_lib import STOP, MarspotError, ending, find_dispatch, find_start, listed, marspot, record, \
-    round_of
+from helper_lib import STOP, MarspotError, by_id, ending, find_dispatch, find_start, helper_rows, kept_result, labelled, marspot, \
+    record, round_of
 from review_identity import fields
 from tables_lib import project_name
 from work_lock import locked
@@ -97,32 +97,42 @@ def status_of(ident):
 
 
 def by_label(ident):
-    return next((r for r in listed().values() if r.get("label") == ident), None)
+    """the helper that is there under this label; a closed one is none"""
+    return labelled(helper_rows()[0], ident)
 
 
 def keep_draft(state_dir, ident, row):
-    """copy what the helper has written so far: marspot deletes its files when it stops it"""
-    path = row.get("result_path") or ""
-    if not os.path.isfile(path):
-        return
+    """copy what the helper has written so far, since marspot deletes its files when it stops it; of a closed one, the
+    result marspot kept, when it is whole"""
+    if row.get("state") == "closed":
+        content, _ = kept_result(row)
+        if content is None:
+            return
+    else:
+        path = row.get("result_path") or ""
+        if not os.path.isfile(path):
+            return
+        with open(path, "rb") as f:
+            content = f.read()
     saved = os.path.join(state_dir, "results", ident + ".md")
-    with open(path, "rb") as f:
-        content = f.read()
     with open(saved + ".part", "wb") as f:
         f.write(content)
     os.replace(saved + ".part", saved)
 
 
 def stop_row(state_dir, ident, row):
-    """keep its draft, stop it and see it gone from the list: None, or why it is still there"""
+    """keep its draft, stop it and see it gone from the list, or closed in it: None, or why it is still there"""
     keep_draft(state_dir, ident, row)
     try:
         marspot("helper", "stop", row["name"], "--json")
     except MarspotError as e:
         if e.code != "no_such_pane":
             return f"{row['name']} could not be stopped ({e.code}: {e})"
-    if str(row["id"]) in listed():
+    present, closed = map(by_id, helper_rows())
+    if str(row["id"]) in present:
         return f"{row['name']} is still in marspot's list after its stop"
+    if kept := closed.get(str(row["id"])):
+        keep_draft(state_dir, ident, kept)  # it may have written more since the draft was copied
     return None
 
 
@@ -155,11 +165,13 @@ def stop_dispatch(log, state_dir, ident, reason):
 
 
 def halt(state_dir, ident, event, agent):
-    """stop the dispatch's helper or queued start: (None, the row stopped or None), or (why it is not confirmed gone,
-    None)"""
+    """stop the dispatch's helper or queued start: (None, the row stopped or found closed, or None), or (why it is not
+    confirmed gone, None)"""
     try:
-        row = listed().get(agent["helper"]["id"]) if agent else None
-        row = row or by_label(ident)
+        row, gone = (by_id(rows).get(agent["helper"]["id"] if agent else None) or labelled(rows, ident) for rows in helper_rows())
+        if row is None and gone:
+            keep_draft(state_dir, ident, gone)
+            return None, gone
         state = status_of(ident) if row is None else None
         if state not in (None, "running"):
             seen(state_dir, ident)
@@ -196,8 +208,25 @@ def stop_late(log, state_dir, ident):
         return stop_row(state_dir, ident, row) if row else None
 
 
-def registered(log, state_dir, event, adopt):
-    """the dispatch's agent, registered now from the helper `adopt` finds when its launch did not get that far;
+def adopt(dispatch):
+    """a launch cut off between marspot's answer and agent.start: the helper, there or closed since, still carries the
+    dispatch id as its label"""
+    present, closed = helper_rows()
+    row = labelled(present, dispatch["id"]) or labelled(closed, dispatch["id"])
+    if row is None:
+        return None
+    return {"name": f"{dispatch['type']}-{dispatch['id']}", "role": dispatch["role"], "model": dispatch["model"],
+            "task": dispatch["description"], "report": None, "id": f"marspot-{row['id']}", "type": dispatch["type"],
+            "family": dispatch["family"], "via": "helper",
+            "helper": {"name": row["name"], "id": str(row["id"]), "account": row.get("account"),
+                       "threadId": row.get("thread_id"), "resultPath": row.get("result_path")},
+            **({"review": {"type": dispatch["type"], "family": dispatch["family"], "dispatch": dispatch["id"],
+                           "step": dispatch["step"], "attempt": dispatch["attempt"]}}
+               if dispatch["role"] == "reviewer" and dispatch["step"] else {})}
+
+
+def registered(log, state_dir, event):
+    """the dispatch's agent, registered now from the helper that carries its label when its launch did not get that far;
     None when there is none or the dispatch has ended meanwhile"""
     ident = event["dispatch"]["id"]
     with locked(state_dir):

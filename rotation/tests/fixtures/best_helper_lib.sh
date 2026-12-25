@@ -67,9 +67,12 @@ PY
 # standin patch <helper id> <json>: change its row · text | argv: the task and arguments of the last start
 standin() {
   python3 - "$STANDIN" "$@" <<'PY'
-import json, os, sys
+import fcntl, json, os, sys
 state, what, *args = sys.argv[1:]
 if what == "patch":
+    # the stand-in's own lock: a wait may be closing another helper just now, and one of the two changes would be lost
+    lock = os.open(os.path.join(state, ".lock"), os.O_CREAT | os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
     path = os.path.join(state, "helpers.json")
     with open(path) as f:
         rows = json.load(f)
@@ -85,15 +88,21 @@ else:
 PY
 }
 
-# a new round r-1 managed by the family, the stand-in without helpers, on a machine whose worker implementation is helper
+# the helpers that are there: a closed one the stand-in still lists is none
+helpers() { python3 -c 'import json,os,sys; p=sys.argv[1]; print(json.dumps([r for r in (json.load(open(p)) if os.path.exists(p) else []) if r["state"] != "closed"]))' "$STANDIN/helpers.json"; }
+
+# a new round r-1 managed by the family, the stand-in without helpers, on a machine whose worker implementation is helper.
+# With a Codex manager the stand-in goes on listing closed helpers as marspot does since 0.26.0, with a Claude one not
 fresh() {
   MANAGER=$1
   n=$((n + 1))
   STATE="$TMP/state-$n"
   EV="$STATE/events.jsonl"
   mkdir -p "$STATE"
-  rm -rf "${STANDIN:?}"
+  # its helper ids start over, which marspot's never do: nothing an earlier case shared may be read for them
+  rm -rf "${STANDIN:?}" "${HOME:?}/.local/state/rotation-kernel/waits"
   mkdir -p "$STANDIN"
+  [ "$MANAGER" = claude ] || touch "$STANDIN/keeps_closed"
   printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
   worker_backend helper "$TMP/path/marspot-peer"
   printf 'r-1\n' > "$STATE/rotation.current"

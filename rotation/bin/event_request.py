@@ -31,7 +31,7 @@ for arg in args:
             fail(f"{key}: not valid JSON")
     node = doc
     parts = key.split('.')
-    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound', 'reviewBasis', 'reviewedFiles', 'splitCarry', 'managerProof', 'managerProofProblem', 'managerStart', '_managerInitial', 'planReview', 'planSha256') or not all(parts):
+    if parts[0] in ('at', 'ts', 'kind', 'rotationId', 'head', 'id', 'run', 'reviewHookRound', 'reviewBasis', 'reviewedFiles', 'wordingCheck', 'splitCarry', 'managerProof', 'managerProofProblem', 'managerStart', '_managerInitial', 'planReview', 'planSha256') or not all(parts):
         fail(f"key '{key}' is reserved or empty")
     for p in parts[:-1]:
         node = node.setdefault(p, {})
@@ -239,66 +239,12 @@ if gone:
     fail(f"{kind} needs " + ' '.join(f'{k}=' for k in gone))
 # an acceptance or a round's binding carries a sha256 bundle.sh computed after the mechanical check; written by hand
 # it would bind a plan nobody checked
-if kind in ("review.result", "design.review"):
-    key = "review" if kind == "review.result" else "design"
-    verdict = doc[key]
-    if "ordinal" in verdict or "type" in verdict:
-        fail(f"{key}.ordinal and {key}.type are assigned by the kernel")
-    if key == "review":
-        if not isinstance(verdict.get("sha"), str) or not verdict["sha"]:
-            fail("review.result needs review.sha=<reviewed commit>")
-        # alt has no --end-of-options, so a value that would parse as an option is refused here
-        if verdict["sha"].startswith("-"):
-            fail("review.sha does not resolve to a commit")
-        vcs = [os.environ.get("ROTATION_VCS_BIN") or "git", "-C", os.environ.get("ROTATION_PROJECT_DIR") or os.getcwd()]
-        sha = subprocess.run([*vcs, "rev-parse", "--verify", verdict["sha"] + "^{commit}"],
-                             text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        # git resolves ^HEAD to "^<sha>": only a bare commit id counts
-        if sha.returncode or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha.stdout.strip()):
-            fail("review.sha does not resolve to a commit")
-        verdict["sha"] = sha.stdout.strip()
-        if {"contentBasis", "fileRoots"} & verdict.keys():
-            fail("review.contentBasis and review.fileRoots are assigned by the kernel")
-        if "files" in verdict:
-            from review_files import ReviewedFiles, Unreadable
-            try:
-                verdict["files"], verdict["fileRoots"] = ReviewedFiles(
-                    os.environ["AUTORUN_EVENT_PROJECT"], vcs[0], verdict["sha"]).read(verdict["files"])
-            except Unreadable as problem:
-                fail(f"review.files: {problem}")
-        if "filesChanged" in verdict:
-            stated = verdict["filesChanged"]
-            if not isinstance(stated, str) or not stated.strip():
-                fail("review.filesChanged says in words what changed in the files")
-            if "files" not in verdict or verdict.get("verdict") != "pass":
-                fail("review.filesChanged goes with a pass that names review.files")
-        if verdict.get("verdict") == "pass":
-            from dispatch_audit import read_events
-            from review_accounting import Reviews
-            from rework_lib import calculate
-            ledger = Reviews(read_events(events_log), os.environ.get("ROTATION_REVIEW_ROUND"))
-            state = calculate(ledger, verdict["step"])
-            if state.released >= 0:
-                clearance = ledger.events[state.released]
-                head = clearance.get("head")
-                if head:
-                    ago = subprocess.run([*vcs, "merge-base", "--is-ancestor", head, verdict["sha"]],
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    if ago.returncode == 0 and ("files" in verdict or not verdict["sha"].startswith(head)):
-                        doc["reviewBasis"] = state.release_event
-    elif "sha" in verdict:
-        fail("design.review uses design.planVersion")
-if kind == "step.done" and os.environ.get("ROTATION_REVIEW_ROUND"):
-    # read before the log is locked: other events would wait for large files
-    from dispatch_audit import read_events
-    from review_accounting import Reviews
-    from review_files import ReviewedFiles
-    from rework_lib import calculate
-    done = doc["step"]
-    state = calculate(Reviews(read_events(events_log), os.environ["ROTATION_REVIEW_ROUND"]), done["id"])
-    if isinstance(done.get("sha"), str) and (passed := state.content_passes.get(done["sha"])):
-        reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git", done["sha"])
-        doc["reviewedFiles"] = {ident: reader.pass_problem(review) for ident, review in passed.items()}
+if kind in ("review.result", "design.review", "step.done", "step.reword"):
+    import review_request
+    try:
+        review_request.prepare(kind, doc, events_log)
+    except review_request.Refused as problem:
+        fail(problem)
 if kind == "step.ruling":
     if "managerSession" in doc or "managerAgent" in doc:
         fail("manager identity is taken from the calling session")

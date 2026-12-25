@@ -20,12 +20,18 @@ What marspot does not have yet, written ahead of it (the names follow the plan u
   permission
 - limit: {"error": "limit_count" | "limit_rate", "retry_after": s}: a start is refused for the pane limit
 - slow_start: seconds a start takes before its helper is listed and the answer comes
+- keeps_closed, or MARSPOT_KEEPS_CLOSED in the environment: a helper that is stopped, or taken away by steps.jsonl, stays
+  in the list as marspot 0.26.0 has it: closed, with its result kept in results/<id>.md and its own files deleted. A
+  stop of a closed one answers ok. closed_on_stop: somebody else closes it as the stop comes in
 - garble: a start is taken and the helper started, but the answer is not JSON
 - stuck: helper ids a stop acknowledges and leaves running; stop_refuses: helper ids a stop refuses (busy)
+- refuse_extend: a budget is not extended (busy)
 - stop_removes: a stop deletes the helper's directory, result.md with it, as marspot's HelperStop does"""
 import fcntl
+import hashlib
 import json
 import os
+import shutil
 import sys
 import time
 
@@ -153,6 +159,29 @@ def dequeue(label):
     return new_helper(request["argv"])
 
 
+def without(rows, gone):
+    """the rows once the helpers `gone` were closed"""
+    if not (exists("keeps_closed") or os.environ.get("MARSPOT_KEEPS_CLOSED")):
+        return [r for r in rows if r not in gone]
+    return [closed(r) if r in gone else r for r in rows]
+
+
+def closed(row):
+    """the row marspot lists for a helper it closed, and the result it keeps of it"""
+    kept, own = path("results", f"{row['id']}.md"), path(row["id"], "result.md")
+    os.makedirs(path("results"), exist_ok=True)
+    if os.path.exists(own):
+        shutil.copy(own, kept)
+    shutil.rmtree(path(row["id"]), ignore_errors=True)
+    there = os.path.exists(kept)
+    sha = None
+    if there:
+        with open(kept, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+    return {**{k: row[k] for k in ("name", "id", "parent", "agent", "account", "task", "label")}, "state": "closed",
+            "stopped_ms": int(time.time() * 1000), "result_path": kept if there else None, "result_sha": sha, "dispatch_id": None}
+
+
 def listing():
     rows = load("helpers.json", [])
     if exists("steps.jsonl"):
@@ -161,8 +190,8 @@ def listing():
         with open(path("steps.jsonl"), "w") as f:
             f.write(rest)
         for ident, change in json.loads(first or "{}").items():
-            rows = [dict(r, **(change or {})) if str(r["id"]) == ident else r for r in rows
-                    if str(r["id"]) != ident or change is not None]
+            mine = [r for r in rows if str(r["id"]) == ident and r["state"] != "closed"]
+            rows = without(rows, mine) if change is None else [dict(r, **change) if r in mine else r for r in rows]
         save("helpers.json", rows)
     answer({"helpers": rows})
 
@@ -182,7 +211,7 @@ def query(argv):
         time.sleep(5)
     label = argv[2] if len(argv) > 2 else ""
     override = load("query_states", {})
-    row = next((r for r in load("helpers.json", []) if r.get("label") == label), None)
+    row = next((r for r in load("helpers.json", []) if r.get("label") == label and r["state"] != "closed"), None)
     queued = load("queue.json", {}).get(label)
     state = override.get(label) or (queued["state"] if queued else "running" if row else "absent")
     answer({"dispatch": label, "state": state, **({"helper": row} if row and state == "running" else {})})
@@ -190,7 +219,9 @@ def query(argv):
 
 def stop(argv):
     rows, target = load("helpers.json", []), argv[2]
-    row = next((r for r in rows if r["name"] == target), None)
+    row = next((r for r in rows if r["name"] == target and r["state"] != "closed"), None)
+    if row is None and any(r["name"] == target for r in rows):
+        answer({"stopped": [target], "state": "closed"})
     if row is None:
         queue = load("queue.json", {})
         if target in queue:
@@ -204,7 +235,9 @@ def stop(argv):
     if row["id"] in load("stop_refuses", []):
         refuse("busy", f"{target} could not be stopped")
     if row["id"] not in load("stuck", []):
-        save("helpers.json", [r for r in rows if r is not row])
+        save("helpers.json", without(rows, [row]))
+        if exists("closed_on_stop"):
+            refuse("no_such_pane", f"no helper {target}")
         if exists("stop_removes"):
             for name in ("result.md", "screen"):
                 if os.path.exists(path(row["id"], name)):
@@ -234,10 +267,12 @@ def main(argv):
     if argv[:2] not in (["helper", "extend"], ["pane", "read"]):
         refuse("bad_request", "unknown call: " + " ".join(argv))
     rows = load("helpers.json", [])
-    row = next((r for r in rows if r["name"] == argv[2]), None)
+    row = next((r for r in rows if r["name"] == argv[2] and r["state"] != "closed"), None)
     if row is None:
         refuse("no_such_pane", f"no helper {argv[2]}")
     if argv[1] == "extend":
+        if exists("refuse_extend"):
+            refuse("busy", f"{argv[2]} could not be extended")
         row["budget_left_s"] += 60 * int(argv[argv.index("--minutes") + 1])
         save("helpers.json", rows)
         answer({"name": argv[2], "budget_left_s": row["budget_left_s"]})
