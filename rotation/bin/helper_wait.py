@@ -57,11 +57,11 @@ def read_screen(name):
 
 
 def extend(row, below=EXTEND_BELOW, by=EXTEND_BY):
-    """whether the helper's budget needed no change or was extended"""
+    """whether the helper's budget needed no change or was extended; None while it is not known (a helper starting)"""
     left, ran = row.get("budget_left_s"), row.get("running_s")
-    if not isinstance(left, int) or not isinstance(ran, int) or left >= below:
-        return True
-    minutes = min(by, LONGEST - -(-(ran + left) // 60))
+    if not isinstance(left, int) or not isinstance(ran, int):
+        return None
+    minutes = 0 if left >= below else min(by, LONGEST - -(-(ran + left) // 60))
     if minutes < 1:
         return True
     try:
@@ -100,26 +100,28 @@ def poll(helper, interval, answered, ended, caller):
                 return "unreachable", row, None
             time.sleep(interval)
             continue
-        deaf = 0
+        deaf, question = 0, None
         if helper["id"] not in present:
             return "gone", {**(row or {}), **closed.get(helper["id"], {})}, None
         row = present[helper["id"]]
         if row.get("state") == "stopped":
             screen = read_screen(row["name"])
             if question := prompt_on(screen):
-                return "prompt", row, question
-            if answered():
+                if not caller.gone():
+                    return "prompt", row, question
+            elif answered():
                 return "done", row, None
-            idle += 1
-            if idle >= PATIENCE:
-                return "silent", row, screen
+            else:
+                idle += 1
+                if idle >= PATIENCE:
+                    return "silent", row, screen
         else:
             idle = 0
-            extending = extending and extend(row)
+            extending = extending and extend(row) is not False
             remarked = remarked or remark(row, answered)
         # nobody extends the budget from here on, and marspot closes a helper whose budget has run out
         if caller.gone() and extend(row, LONGEST * 60, LONGEST):
-            return "left", row, None
+            return "prompt" if question else "left", row, question
         time.sleep(interval)
 
 
@@ -284,8 +286,6 @@ def main(argv):
     if state in ("unreachable", "left"):
         return 6
     if state == "prompt":
-        if caller.gone():
-            extend(row, LONGEST * 60, LONGEST)
         print(f"PROMPT dispatch={a.dispatch} helper={helper['name']} is stopped at a question; nothing is recorded. "
               f"Answer it in its pane, then wait again.\n{screen}")
         return 3

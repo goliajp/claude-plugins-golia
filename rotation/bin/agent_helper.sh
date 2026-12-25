@@ -18,7 +18,8 @@
 #           works; then copies its result to rotation-state/results/<dispatch id>.md, records the check
 #           (agent.verified | agent.deviation | agent.unverified), for a review the verdict in the result's first line
 #           (design.review, or plan.review for --plan), and agent.end, and stops the helper. An interrupted
-#           wait is run again with the same id.
+#           wait is run again with the same id. A wait ends as well when the end is on record, and when the process
+#           that started it is gone (a helper still at work is left to the next wait, its budget extended).
 #
 # Needs this machine's worker implementation to be helper (~/.config/rotation/worker-backend) and the marspot-peer it
 # names, else one on PATH; there is no fallback to a subagent.
@@ -33,7 +34,7 @@
 # exit, wait:   0 result collected · 1 the helper finished without a result file · 2 usage · 3 it is stopped at a prompt
 #               (nothing recorded: answer it, then wait again) · 4 the helper is gone and left no whole result · 5 the round had
 #               closed: the result is kept, the review does not count, or stale · 6 marspot does not answer, the start is
-#               queued, or the end could not be recorded (wait again). cancelled is 4
+#               queued, the end could not be recorded, or the caller is gone and the helper at work (wait again). cancelled is 4
 # exit, cancel: 0 cancelled, also a work whose launch waits on quota or a full pane (that rev is then refused) · 1 nothing
 #               open · 2 usage · 3 refused · 6 a helper could not be confirmed gone, or the cancel not recorded
 

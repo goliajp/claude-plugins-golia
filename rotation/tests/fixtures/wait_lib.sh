@@ -4,13 +4,14 @@
 
 # called <name> <interval> [dispatch]: a session (a shell that goes by the name of the CLI) starts a shell that starts
 # the wait. The output goes through a pipe whose reader dies with the session, then to $TMP/<name>.out; <name>.pids has
-# the pids of the wait, its parent and the session. Returns once the wait has asked marspot or said that it does not
+# the pids of the wait, its parent and the session, <name>.rc the exit code of a wait whose parent outlived it. Returns
+# once the wait has asked marspot or said that it does not
 called() {
   local name=$1 ident=${3:-$ID} cli i=0
   cli=claude; [ "$MANAGER" = claude ] || cli=codex
   mkdir -p "$TMP/cli"
   [ -e "$TMP/cli/$cli" ] || ln -s /bin/bash "$TMP/cli/$cli"
-  rm -f "${TMP:?}/${name:?}.pids" "${TMP:?}/${name:?}.pipe" "${TMP:?}/${name:?}.out"
+  rm -f "${TMP:?}/${name:?}.pids" "${TMP:?}/${name:?}.pipe" "${TMP:?}/${name:?}.out" "${TMP:?}/${name:?}.rc"
   mkfifo "$TMP/$name.pipe"
   : > "$TMP/$name.out"
   cat > "$TMP/$name.session.sh" <<SH
@@ -23,7 +24,7 @@ SH
     declare -p MANAGER REPO STATE CONF THREAD BIN
     declare -f run
     echo "run bash -c 'echo \"\$\$ \$PPID\" > \"$TMP/$name.pids\"; exec \"$BIN/hardev\" agent wait $ident --interval $2'"
-    echo 'exit $?'
+    echo "echo \$? > \"$TMP/$name.rc\""
   } > "$TMP/$name.parent.sh"
   (unset CLAUDE_PID; exec "$TMP/cli/$cli" "$TMP/$name.session.sh" 2>/dev/null) &
   echo $! > "$TMP/$name.session"
