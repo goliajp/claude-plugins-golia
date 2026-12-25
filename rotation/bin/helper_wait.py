@@ -59,11 +59,11 @@ def read_screen(name):
 
 
 def extend(row, below=EXTEND_BELOW, by=EXTEND_BY):
-    """whether the helper's budget needed no change or was extended"""
+    """whether the helper's budget needed no change or was extended; None while it is not known (a helper starting)"""
     left, ran = row.get("budget_left_s"), row.get("running_s")
-    if not isinstance(left, int) or not isinstance(ran, int) or left >= below:
-        return True
-    minutes = min(by, LONGEST - -(-(ran + left) // 60))
+    if not isinstance(left, int) or not isinstance(ran, int):
+        return None
+    minutes = 0 if left >= below else min(by, LONGEST - -(-(ran + left) // 60))
     if minutes < 1:
         return True
     try:
@@ -87,8 +87,8 @@ def remark(row, answered):
 def poll(helper, interval, answered, ended, caller):
     """wait until the helper has finished or is gone: (state, its last row, screen), state being done | silent | gone |
     prompt | unreachable, or ended when its end is on record, or left when the caller is gone and the helper still at
-    work. A closed row is laid over the last one before it, which has what the helper ran on. `answered` tells whether
-    its result is there"""
+    work, or undelivered when its budget stayed unknown too long for that. A closed row is laid over the last one before
+    it, which has what the helper ran on. `answered` tells whether its result is there"""
     row, idle, deaf, extending, remarked, shared, doubt = None, 0, 0, True, False, SharedList(), False
     turn = SLOWEST / max(interval, SLOWEST)  # looks closer together than --interval use up no more patience
     while True:
@@ -108,26 +108,31 @@ def poll(helper, interval, answered, ended, caller):
             if not doubt:  # else ask at once: a refusal another wait got is no reason to end
                 shared.rest(every)
             continue
-        deaf, doubt = 0, False
+        deaf, doubt, question = 0, False, None
         if helper["id"] not in present:
             return "gone", {**(row or {}), **closed.get(helper["id"], {})}, None
         row = present[helper["id"]]
         if row.get("state") == "stopped":
             screen = read_screen(row["name"])
             if question := prompt_on(screen):
-                return "prompt", row, question
-            if answered():
+                if not caller.gone():
+                    return "prompt", row, question
+            elif answered():
                 return "done", row, None
-            idle += turn
-            if idle >= PATIENCE:
-                return "silent", row, screen
+            else:
+                idle += turn
+                if idle >= PATIENCE:
+                    return "silent", row, screen
         else:
             idle = 0
-            extending = extending and extend(row)
+            extending = extending and extend(row) is not False
             remarked = remarked or remark(row, answered)
         # nobody extends the budget from here on, and marspot closes a helper whose budget has run out
-        if caller.gone() and extend(row, LONGEST * 60, LONGEST):
-            return "left", row, None
+        if caller.gone():
+            if extended := extend(row, LONGEST * 60, LONGEST):
+                return "prompt" if question else "left", row, question
+            if caller.outstayed(extended is None and row.get("state") == "starting"):
+                return "undelivered", row, None
         shared.rest(pace(interval, row))
 
 
@@ -309,14 +314,17 @@ def main(argv):
         return report(log, saved, origin, dispatch)
     if state == "left":
         say(f"{helper['name']} is still at work and nothing is recorded yet: run the same command again to collect it")
-    if state in ("unreachable", "left"):
+    if state == "undelivered":
+        say(f"{helper['name']} is still starting and marspot gives no budget for it: the budget was NOT extended and nothing "
+            f"is recorded. Look at it with `marspot-peer pane read {helper['name']}`, close it with `marspot-peer helper stop "
+            f"{helper['name']}`, then run the same command again")
+    if state in ("unreachable", "left", "undelivered"):
         return 6
     if state == "prompt":
-        if caller.gone():
-            extend(row, LONGEST * 60, LONGEST)
         print(f"PROMPT dispatch={a.dispatch} helper={helper['name']} is stopped at a question; nothing is recorded. "
               f"Answer it in its pane, then wait again.\n{screen}")
         return 3
+    caller.gone()  # a dead caller's pipe is let go of before anything is recorded
     content, why = result_of(own.read(), helper, saved, a.dispatch, row if row and row.get("state") == "closed" else None)
     status, reason = (("ok", None) if content is not None else ("abandoned", f"helper gone, {why}") if state == "gone"
                       else ("fail", why))
