@@ -14,9 +14,7 @@ from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_pr
 from review_lifecycle import originating_round
 from review_results import result_problem
 from rework_lib import calculate, design_review_limit
-from step_branch import at_clearance
 from step_lib import steps
-from step_vcs import Vcs
 
 
 def read_marker(name):
@@ -139,6 +137,9 @@ def check_submission(kind, doc, ledger, release_proof):
 
 def with_branch(records, record, events, rid, step):
     """the records, and where the step's own branch stands when `record` is the design clearance"""
+    # every launch of a helper loads this file, and no bytecode is kept: only a clearance pays for these
+    from step_branch import at_clearance
+    from step_vcs import Vcs
     ledger = Reviews(events + [record], rid)
     if calculate(ledger, step).release_event == record["id"]:
         if line := at_clearance(Vcs(), ledger, step, record):
