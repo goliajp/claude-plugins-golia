@@ -1,0 +1,135 @@
+"""How a `hardev agent wait` waits: asking marspot after its helper, or following another wait for the same dispatch."""
+import re
+import sys
+import time
+
+from helper_lib import MarspotError, by_id, marspot
+from wait_share import SLOWEST, SharedList, pace
+
+EXTEND_BELOW = 600  # seconds of budget left
+EXTEND_BY = 30      # minutes
+LONGEST = 360       # minutes, marspot's own limit
+# polls a helper may be stopped with neither a result nor a prompt (it can be waiting on its own background command),
+# and polls marspot may fail to answer, before `wait` gives up
+PATIENCE = 20
+FOLLOW = 5   # seconds at most between two looks of a second wait at the log
+QUIET = 300  # seconds without output after which a running helper with a result file is remarked on
+CHOICE = re.compile(r"^\s*[│|]?\s*[❯›>]\s*\d+\.\s", re.M)
+CONFIRM = re.compile(r"(esc to cancel|enter to (confirm|select|continue)|\(esc\))", re.I)
+
+
+def say(message):
+    try:
+        print(f"agent wait: {message}", file=sys.stderr, flush=True)
+    except OSError:  # nobody reads it any more; what the wait has to record comes first
+        pass
+
+
+def prompt_on(screen):
+    """the lines of a question the helper is stopped at, or None. Both a marked numbered choice and the key hint are
+    required near the end of the screen: a reply that merely quotes one of them is no prompt"""
+    tail = "\n".join([line.rstrip() for line in screen.rstrip().split("\n")][-25:])
+    return tail.strip("\n") if CHOICE.search(tail) and CONFIRM.search(tail) else None
+
+
+def read_screen(name):
+    try:
+        return marspot("pane", "read", name, "--json").get("text") or ""
+    except MarspotError as e:
+        say(f"{name}: its screen cannot be read ({e.code}: {e})")
+        return ""
+
+
+def extend(row, below=EXTEND_BELOW, by=EXTEND_BY):
+    """whether the helper's budget needed no change or was extended; None while it is not known (a helper starting)"""
+    left, ran = row.get("budget_left_s"), row.get("running_s")
+    if not isinstance(left, int) or not isinstance(ran, int):
+        return None
+    minutes = 0 if left >= below else min(by, LONGEST - -(-(ran + left) // 60))
+    if minutes < 1:
+        return True
+    try:
+        marspot("helper", "extend", row["name"], "--minutes", str(minutes), "--json")
+    except MarspotError as e:
+        say(f"{row['name']} has {left // 60} min left and could not be extended ({e.code}: {e})")
+        return False
+    say(f"{row['name']}: budget extended by {minutes} min")
+    return True
+
+
+def remark(row, answered):
+    """whether it was said that a helper marspot reports running looks finished; `wait` goes on waiting all the same"""
+    quiet = row.get("quiet_s")
+    if looks_done := isinstance(quiet, int) and quiet > QUIET and answered():
+        say(f"{row['name']} has a result file and no output for {quiet // 60} min, but marspot still reports it running: look "
+            "at its pane. Still waiting")
+    return looks_done
+
+
+def poll(helper, interval, answered, ended, caller):
+    """wait until the helper has finished or is gone: (state, its last row, screen), state being done | silent | gone |
+    prompt | unreachable, or ended when its end is on record, or left when the caller is gone and the helper still at
+    work, or undelivered when its budget stayed unknown too long for that. A closed row is laid over the last one before
+    it, which has what the helper ran on. `answered` tells whether its result is there"""
+    row, idle, deaf, extending, remarked, shared, doubt = None, 0, 0, True, False, SharedList(), False
+    turn = SLOWEST / max(interval, SLOWEST)  # looks closer together than --interval use up no more patience
+    while True:
+        if ended():
+            return "ended", row, None
+        every = pace(interval, row)
+        try:
+            present, closed = map(by_id, shared.look(every, doubt=doubt))
+            if helper["id"] not in present | closed and not shared.asked:  # a shared list may be older than the helper
+                present, closed = map(by_id, shared.look(every, fresh=True))
+        except MarspotError as e:
+            deaf += turn
+            doubt = e.code in ("not_installed", "timeout") or deaf >= PATIENCE
+            if doubt and shared.asked:
+                say(f"marspot does not answer ({e.code}): {e}")
+                return "unreachable", row, None
+            if not doubt:  # else ask at once: a refusal another wait got is no reason to end
+                shared.rest(every)
+            continue
+        deaf, doubt, question = 0, False, None
+        if helper["id"] not in present:
+            return "gone", {**(row or {}), **closed.get(helper["id"], {})}, None
+        row = present[helper["id"]]
+        if row.get("state") == "stopped":
+            screen = read_screen(row["name"])
+            if question := prompt_on(screen):
+                if not caller.gone():
+                    return "prompt", row, question
+            elif answered():
+                return "done", row, None
+            else:
+                idle += turn
+                if idle >= PATIENCE:
+                    return "silent", row, screen
+        else:
+            idle = 0
+            extending = extending and extend(row) is not False
+            remarked = remarked or remark(row, answered)
+        # nobody extends the budget from here on, and marspot closes a helper whose budget has run out
+        if caller.gone():
+            if extended := extend(row, LONGEST * 60, LONGEST):
+                return "prompt" if question else "left", row, question
+            if caller.outstayed(extended is None and row.get("state") == "starting"):
+                return "undelivered", row, None
+        shared.rest(pace(interval, row))
+
+
+def follow(seat, ident, interval, ended, caller):
+    """leave the questions to the wait that has the dispatch's seat until its end is on record (ended), this wait's
+    caller is gone (left), or the seat is free: None, this wait asks from here on"""
+    if seat.take():
+        return None
+    say(f"pid {seat.holder()} already waits for {ident}: this wait asks marspot nothing, takes the result when that one has "
+        "recorded it, and goes on in its place if it ends without")
+    while not ended():
+        if seat.take():
+            say(f"the other wait for {ident} ended without a result: this one asks marspot now")
+            return None
+        if caller.gone():
+            return "left"
+        time.sleep(min(interval, FOLLOW))
+    return "ended"
