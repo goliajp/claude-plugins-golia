@@ -21,7 +21,8 @@
 # -h or --help anywhere before a `--` prints the command's rows and its script's own usage, and runs nothing. It is
 # answered here, not by the project's pinned kernel, which may be one that runs the command instead. A `--` right after
 # the noun or the verb is a shim's: the script then reads its arguments as if called directly, --help included. After
-# any other argument, what follows `--` is text.
+# any other argument, what follows `--` is text, and so it is right after `account switch` and `manager stop`, whose
+# arguments are text from the first on.
 #
 # HARDEV_DRY_RUN=1 prints what would be exec'd (one `hardev-dry-run:` line) and exits 0.
 #
@@ -214,7 +215,9 @@ has_noun "$NOUN" || { echo "hardev: unknown command '$NOUN'" >&2; print_help >&2
 # not a verb of the noun falls to the noun's `-` row when it has one (an argument of the script), and is an
 # error when it came before `--` and the noun has no `-` row
 ROW=""
+VERB_GIVEN=0
 if [ "${#POS[@]}" -ge 1 ]; then
+  VERB_GIVEN=1
   next=${POS[0]}
   if [ "$next" = help ]; then print_help "$NOUN"; exit 0; fi
   case "$next" in -*) ;; *) ROW=$(lookup "$next"); [ -z "$ROW" ] || POS=("${POS[@]:1}") ;; esac
@@ -323,7 +326,10 @@ if [ "${HARDEV_DRY_RUN:-}" = 1 ]; then
 fi
 
 # text after a `--` of the caller's own stays text; one right after the noun or the verb is a shim's
-[ "${#POS[@]}" -eq 0 ] || [ "$RAW_SET" -eq 0 ] || export HARDEV_LITERAL_ARGS=1
+TEXT_FROM=${#POS[@]}
+case "$VERB_GIVEN:$LABEL" in "1:account switch"|"1:manager stop") TEXT_FROM=1 ;; esac
+# --json, put after them, is counted with them
+[ "$TEXT_FROM" -eq 0 ] || [ "${#RAW[@]}" -eq 0 ] || export HARDEV_LITERAL_ARGS=$((${#RAW[@]} + JSON))
 if [ "$R_SCRIPT" = "-" ]; then
   self_cmd
   exit 0

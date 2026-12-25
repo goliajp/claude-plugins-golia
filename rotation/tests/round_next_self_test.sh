@@ -76,7 +76,7 @@ expect_refusal "$BIN/hardev" round bind --none merge 'already declared'
 : > "$marker"
 "$BIN/hardev" manager start >/dev/null
 expect_refusal "$BIN/hardev" round bind --none repair --for missing 'gate recovery'
-"$BIN/hardev" round bind --none close-only 'close out documentation'
+"$BIN/hardev" round bind --none close-only -- --quick 'close out, --help included'
 [ "$("$BIN/hardev" round next)" = 'UNBUNDLED close-only' ]
 expect_refusal "$BIN/hardev" round bind --none merge 'second declaration'
 python3 - "$log" "$marker" <<'PY'
@@ -88,6 +88,6 @@ rows = map(json.loads, Path(sys.argv[1]).read_text().splitlines())
 row, = [event for event in rows if event["kind"] == "round.unbundled"]
 assert row["rotationId"] == Path(sys.argv[2]).read_text().strip()
 assert row["kind"] == "round.unbundled"
-assert row["round"] == {"kind": "close-only", "text": "close out documentation"}
+assert row["round"] == {"kind": "close-only", "text": "--quick close out, --help included"}
 PY
 echo 'round_next_self_test: replay and round write checks passed'

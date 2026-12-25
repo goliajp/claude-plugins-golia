@@ -34,7 +34,7 @@ export ROTATION_VERDICT_DIR="${ROTATION_VERDICT_DIR:?project.sh must set ROTATIO
 export ROTATION_ROTATIONS_LOG="$ROTATIONS_LOG"
 export ROTATION_EVENTS_LOG="$EVENTS_LOG"
 
-out=$(python3 "$SCRIPT_DIR/close_lib.py" fill "$@")
+out=$(HARDEV_LITERAL_ARGS="$LITERAL_ARGS" python3 "$SCRIPT_DIR/close_lib.py" fill "$@")
 rc=$?
 printf '%s\n' "$out"
 [ "$rc" -eq 0 ] || exit "$rc"

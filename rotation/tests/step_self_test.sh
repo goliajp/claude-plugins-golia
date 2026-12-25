@@ -120,6 +120,11 @@ printf '{"rotationId":"r-four","at":"x","ts":%s,"project":"repo","trigger":"self
 out=$(step list --all); expect_has "46 list --all: an open step of an earlier round" "$out" "r-three [ ] c2 (mech)"
 expect_not() { case "$2" in *"$3"*) bad "$1" "[$3] in [$2]" ;; *) ok "$1" ;; esac; }
 expect_not "47 … not the closed ones" "$out" "r-three [!] c1"
+pick() { python3 -c 'import json, sys; print(" ".join("%s/%s/%s" % (s["rid"], s["id"], s["state"]) for s in json.load(sys.stdin)))'; }
+step add z1 --class mech "of this round" >/dev/null
+expect_eq "46a list --all --json: the earlier round's open steps, then this round's" "$(step list --all --json | pick)" "r-three/cz/planned r-three/c2/planned r-three/c3/planned r-four/z1/planned"
+expect_eq "46b either order" "$(step list --json --all)" "$(step list --all --json)"
+expect_eq "46c --json alone keeps to this round" "$(step list --json | pick)" "r-four/z1/planned"
 out=$(step list); expect_not "48 plain list keeps to this round" "$out" "r-three"
 
 # a step with no branch of its own: its base..sha is a range of the tree, never judged against its class

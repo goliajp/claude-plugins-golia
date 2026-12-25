@@ -3,11 +3,22 @@
 # called with -h and --help, first and after other arguments, in a wired project with a round in progress and a
 # registered process alive, under a stand-in for the CLI process the reaper looks for. Each call exits 0, prints
 # something, leaves every file of the project, of HOME and of the kernel as it was, and ends no process. Then an
-# option no command knows: refused, and again nothing changed.
+# option no command knows: refused, and again nothing changed. And what stands after a `--`: recorded as text.
+# The four parts run side by side, each in its own fixture; `help_self_test.sh <part>` runs one.
 set -u
 unset HARDEV_KERNEL HARDEV_HANDOFF_DEPTH HARDEV_DRY_RUN ROTATION_LANE ROTATION_PROJECT_DIR ROTATION_STATE_DIR
 unset CLAUDE_PLUGIN_ROOT CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID HARDEV_EVENTS_LOG ROTATION_EVENTS_LOG
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
+if [ "$#" -eq 0 ]; then
+  logs=$(mktemp -d /tmp/rotation-help.XXXXXXXX) || exit 1
+  trap 'rm -rf "${logs:?}"' EXIT
+  parts=(scripts commands options text) pids=() failed=0
+  for part in "${parts[@]}"; do bash "$0" "$part" > "$logs/$part" 2>&1 & pids+=("$!"); done
+  for i in 0 1 2 3; do wait "${pids[$i]}" || failed=$((failed + 1)); cat "$logs/${parts[$i]}"; done
+  echo "help self-test: $(cat "$logs"/* | awk '/^help self-test/ { p += $4; f += $7 } END { print p + 0 " pass / " f + 0 " fail" }'), $failed of ${#parts[@]} parts failed"
+  [ "$failed" -eq 0 ]; exit
+fi
+case "$1" in scripts|commands|options|text) ;; *) echo "usage: help_self_test.sh [scripts|commands|options|text]" >&2; exit 2 ;; esac
 T=$(mktemp -d /tmp/rotation-help.XXXXXXXX) || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "${T:?}"' EXIT
@@ -43,9 +54,11 @@ printf '# handoff\n' > "$P/.claude/handoff.md"
 cat > "$T/drive.py" <<'PY'
 import hashlib, json, os, signal, subprocess, sys, time
 
-top = sys.argv[1]
+top, part = sys.argv[1:]
 bin_dir, project, home = (os.path.join(top, d) for d in ("kernel/bin", "project", "home"))
 events = os.path.join(project, ".claude/rotation-state/events.jsonl")
+# what follows these is text from the first word on: a `--` right after them is not a shim's
+TEXT_ONLY = (["account", "switch"], ["manager", "stop"])
 passed = failed = 0
 victims = []
 
@@ -144,69 +157,107 @@ try:
     report("every script of commands.tsv can be run", [n for n in named if n not in runnable])
     report("there is something to check", [] if len(runnable) > 50 and len(rows) > 80 else [f"{len(runnable)} {len(rows)}"])
 
-    for name in runnable:
-        path = f"{bin_dir}/{name}"
-        first = {"trigger.sh": "self", "gen_agents.sh": "--check"}.get(name, "x")
-        for args in (["--help"], ["-h"], [first, "--help"], [first, "y", "z", "-h"]):
-            check(" ".join([name, *args]), [path, *args], True)
-    for row in rows:
-        words = row[:1] + [w for w in row[1:2] if w != "-"]
-        for args in (["--help"], ["x", "-h"], ["--lane", "shims", "--help"], ["--", "--help"]):
-            if args[0] == "--" and row[2] == "-":
-                continue
-            check(" ".join(["hardev", *words, *args]), [bin_dir + "/hardev", *words, *args], True)
-    for noun in sorted({r[0] for r in rows}):
-        check(f"hardev {noun} --help", [bin_dir + "/hardev", noun, "--help"], True)
-    for folder in ("rotation", "rotation-lanes/shims"):
-        for name in sorted(os.listdir(f"{project}/.claude/{folder}")):
-            if name.endswith(".sh") and name not in ("lib.sh", "project.sh"):
-                check(f"{folder}/{name} --help", ["bash", f"{project}/.claude/{folder}/{name}", "--help"], True)
-    check("rotation/trigger.sh self --help", ["bash", f"{project}/.claude/rotation/trigger.sh", "self", "--help"], True)
+    if part == "scripts":
+        for name in runnable:
+            path = f"{bin_dir}/{name}"
+            first = {"trigger.sh": "self", "gen_agents.sh": "--check"}.get(name, "x")
+            for args in (["--help"], ["-h"], [first, "--help"], [first, "y", "z", "-h"]):
+                check(" ".join([name, *args]), [path, *args], True)
+        for folder in ("rotation", "rotation-lanes/shims"):
+            for name in sorted(os.listdir(f"{project}/.claude/{folder}")):
+                if name.endswith(".sh") and name not in ("lib.sh", "project.sh"):
+                    check(f"{folder}/{name} --help", ["bash", f"{project}/.claude/{folder}/{name}", "--help"], True)
+        check("rotation/trigger.sh self --help", ["bash", f"{project}/.claude/rotation/trigger.sh", "self", "--help"], True)
 
-    # the pinned kernel is not asked for help: an older one would run the command
-    pin = f"{project}/.claude/rotation/kernel.path"
-    kept = open(pin).read()
-    os.makedirs(top + "/old/bin")
-    with open(top + "/old/bin/hardev", "w") as f:
-        f.write(f"#!/bin/sh\necho ran >> '{home}/old-kernel-ran'\n")
-    os.chmod(top + "/old/bin/hardev", 0o755)
-    with open(pin, "w") as f:
-        f.write(top + "/old\n")
-    before = snapshot()
-    check("hardev trigger self --help over an older pinned kernel", [bin_dir + "/hardev", "trigger", "self", "--help"], True)
-    with open(pin, "w") as f:
-        f.write(kept)
-    before = snapshot()
+        # the pinned kernel is not asked for help: an older one would run the command
+        pin = f"{project}/.claude/rotation/kernel.path"
+        kept = open(pin).read()
+        os.makedirs(top + "/old/bin")
+        with open(top + "/old/bin/hardev", "w") as f:
+            f.write(f"#!/bin/sh\necho ran >> '{home}/old-kernel-ran'\n")
+        os.chmod(top + "/old/bin/hardev", 0o755)
+        with open(pin, "w") as f:
+            f.write(top + "/old\n")
+        before = snapshot()
+        check("hardev trigger self --help over an older pinned kernel", [bin_dir + "/hardev", "trigger", "self", "--help"], True)
+        with open(pin, "w") as f:
+            f.write(kept)
+        before = snapshot()
 
-    for name in runnable:
-        if name != "collect_lib.py":  # a library: running it does nothing
-            check(f"{name} --no-such-option", [f"{bin_dir}/{name}", "--no-such-option"], False)
-    for row in rows:
-        words = row[:1] + [w for w in row[1:2] if w != "-"]
-        check(" ".join(["hardev", *words, "--no-such-option"]), [bin_dir + "/hardev", *words, "--no-such-option"], False)
-    for args in ("trigger.sh self --no-such-option", "check.sh r-1 --no-such-option", "step.sh list --no-such-option",
-                 "step.sh next --no-such-option", "state.sh plan --no-such-option", "manager_log.sh stop --no-such-option",
-                 "agent_log.sh end w worker opus --no-such-option", "bundle.sh open b --no-such-option",
-                 "bundle.sh rplan accept b 1 --no-such-option", "remote_run.sh host true --no-such-option",
-                 "round.sh bind --none merge --no-such-option"):
-        name, *rest = args.split()
-        check(args, [f"{bin_dir}/{name}", *rest], False)
+    if part == "commands":
+        for row in rows:
+            words = row[:1] + [w for w in row[1:2] if w != "-"]
+            for args in (["--help"], ["x", "-h"], ["--lane", "shims", "--help"], ["--", "--help"]):
+                if args[0] == "--" and (row[2] == "-" or words in TEXT_ONLY):
+                    continue
+                check(" ".join(["hardev", *words, *args]), [bin_dir + "/hardev", *words, *args], True)
+        for noun in sorted({r[0] for r in rows}):
+            check(f"hardev {noun} --help", [bin_dir + "/hardev", noun, "--help"], True)
 
-    # after `--` the two words are text
-    subprocess.run([bin_dir + "/step.sh", "add", "s1", "a", "step"], cwd=project, check=True, stdout=subprocess.DEVNULL)
-    subprocess.run([bin_dir + "/step.sh", "start", "s1"], cwd=project, check=True, stdout=subprocess.DEVNULL)
-    for name, command in (("step.sh note s1 --", [bin_dir + "/step.sh", "note", "s1", "--"]),
-                          ("hardev step note s1 --", [bin_dir + "/hardev", "step", "note", "s1", "--"])):
-        rc, _ = call([*command, "added", "--help", "to", name.split()[0]])
-        last = json.loads(open(events, encoding="utf-8").read().splitlines()[-1])
-        want = f"added --help to {name.split()[0]}"
-        report(f"{name} … --help … is recorded", [] if rc == 0 and want in json.dumps(last) else [f"exit {rc}, {last}"])
+    if part == "options":
+        for name in runnable:
+            if name != "collect_lib.py":  # a library: running it does nothing
+                check(f"{name} --no-such-option", [f"{bin_dir}/{name}", "--no-such-option"], False)
+        for row in rows:
+            words = row[:1] + [w for w in row[1:2] if w != "-"]
+            check(" ".join(["hardev", *words, "--no-such-option"]), [bin_dir + "/hardev", *words, "--no-such-option"], False)
+        for args in ("trigger.sh self --no-such-option", "check.sh r-1 --no-such-option", "step.sh list --no-such-option",
+                     "step.sh next --no-such-option", "state.sh plan --no-such-option", "manager_log.sh stop --no-such-option",
+                     "agent_log.sh end w worker opus --no-such-option", "bundle.sh open b --no-such-option",
+                     "bundle.sh rplan accept b 1 --no-such-option", "remote_run.sh host true --no-such-option",
+                     "round.sh bind --none merge --no-such-option"):
+            name, *rest = args.split()
+            check(args, [f"{bin_dir}/{name}", *rest], False)
+
+    if part == "text":
+        # after `--` everything is text: one more event, holding all of it
+        def recorded(command, text):
+            """the call exits 0 and adds one event, which holds `text` as a value"""
+            held = open(events, encoding="utf-8").read().splitlines()
+            rc, _ = call(command)
+            lines = open(events, encoding="utf-8").read().splitlines()[len(held):]
+            found = [line for line in lines if json.dumps(text) in json.dumps(json.loads(line))]
+            report(" ".join([os.path.basename(command[0]), *command[1:]]) + " is recorded",
+                   [] if rc == 0 and len(lines) == 1 and found else [f"exit {rc}, {len(lines)} events: {lines}"])
+
+        hardev, step, bundle = (f"{bin_dir}/{name}" for name in ("hardev", "step.sh", "bundle.sh"))
+        subprocess.run([step, "add", "s1", "a", "step"], cwd=project, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([step, "start", "s1"], cwd=project, check=True, stdout=subprocess.DEVNULL)
+        calls = (
+            [step, "note", "s1"], [hardev, "step", "note", "s1"],
+            [bundle, "open", "b1"], [hardev, "bundle", "open", "b2"],
+            [bundle, "revise", "b1", "--basis", "why"], [hardev, "bundle", "revise", "b1", "--basis", "why"],
+            [bundle, "rplan", "revise", "b1", "1", "--basis", "why"], [hardev, "rplan", "revise", "b1", "1", "--basis", "why"],
+            [bundle, "plan", "revise", "--basis", "why"], [hardev, "plan", "revise", "--basis", "why"],
+            [bundle, "account", "switch"], [hardev, "account", "switch"],
+            [hardev, "bundle", "close", "b1", "met"],
+        )
+        for number, command in enumerate(calls):
+            for first in ("the tool prints --help now", "-h was run", "--basis is new"):
+                if command[1:3] == ["bundle", "open"] or command[1:2] == ["open"]:
+                    command = [*command[:-1], f"b{number}-{first.split()[0].strip('-')}"]
+                recorded([*command, "--", *first.split()], first)
+        # words on both sides of the `--` are one text
+        recorded([hardev, "account", "switch", "moved", "--", "because", "--help", "ran"], "moved because --help ran")
+        recorded([hardev, "bundle", "open", "bz", "goal", "--", "with", "--help", "inside"], "goal with --help inside")
+        recorded([hardev, "manager", "stop", "--", "--help"], "--help")
+        recorded([hardev, "manager", "stop", "--", "--quick"], "--quick")
+        recorded([hardev, "agent", "end", "w1", "worker", "opus", "--", "--quick"], "--quick")
+        # a command that takes no text refuses them, and does not answer with the usage and exit 0
+        before = snapshot()
+        for args in ("round bind b1 -- --help", "close plan a b -- --help", "close fill r-1 -- --help",
+                     "state plan x -- --help", "trigger manual -- --bogus", "reap -- --bogus"):
+            check(f"hardev {args}", [hardev, *args.split()], False)
+        # before it they are not
+        for args in ("account switch moved --help -- text", "plan revise --basis why -h -- text",
+                     "bundle open bn --help -- text", "rplan revise b1 1 --basis why --help -- text"):
+            check(f"hardev {args}", [hardev, *args.split()], True)
 finally:
     for child in victims:
         child.kill()
-print(f"help self-test: {passed} pass / {failed} fail")
+print(f"help self-test {part}: {passed} pass / {failed} fail")
 sys.exit(1 if failed else 0)
 PY
 # the reaper ends only descendants of the CLI process it finds by name
 ln -s "$(command -v bash)" "$T/claude"
-"$T/claude" -c 'python3 "$1" "$2"; exit $?' _ "$T/drive.py" "$T"
+"$T/claude" -c 'python3 "$1" "$2" "$3"; exit $?' _ "$T/drive.py" "$T" "$1"

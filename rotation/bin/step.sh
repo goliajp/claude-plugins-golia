@@ -35,8 +35,9 @@
 #   step.sh replan <id> --plan .claude/bundles/main/parser/r2.plan.md#s3
 #                                     the step continues under a new plan version (step.replan from → to), using the same path rules as add
 #   step.sh drop <id> <reason...>     will not be done this round; the reason goes to the handoff
-#   step.sh list [--json | --all]     the round's steps in order: [x] done, [>] started, [-] dropped, [!] failed,
-#                                     [ ] planned; --all lists open steps of earlier rounds first
+#   step.sh list [--all] [--json]     the round's steps in order: [x] done, [>] started, [-] dropped, [!] failed,
+#                                     [ ] planned; --all lists open steps of earlier rounds first,
+#                                     --json prints the same steps as a JSON list
 #   step.sh next                      the first step that is neither done nor dropped (its last note with it);
 #                                     prints nothing and exits 1 when none is left
 #
@@ -51,7 +52,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-usage() { echo "usage: step.sh add|start|retry|note|done|fail|replan|drop|rule <id> [options] [text...] | list [--json|--all] | next" >&2; exit 2; }
+usage() { echo "usage: step.sh add|start|retry|note|done|fail|replan|drop|rule <id> [options] [text...] | list [--all] [--json] | next" >&2; exit 2; }
 [ "$#" -ge 1 ] || usage
 CMD=$1; shift
 RID=$(autorun_current_rotation_id)
@@ -59,9 +60,11 @@ view() { python3 "$SCRIPT_DIR/step_lib.py" view "$EVENTS_LOG" "$RID" "$@"; }
 
 case "$CMD" in
   list)
-    [ "$#" -le 1 ] || usage
-    case "${1:-}" in ''|--json|--all) ;; *) usage ;; esac
-    case "${1:-}" in --json) view json ;; --all) view all "$PROJECT_DIR" ;; *) view list "$PROJECT_DIR" ;; esac
+    ALL=""; FORMAT=list
+    for arg in "$@"; do
+      case "$arg" in --all) ALL=all ;; --json) FORMAT=json ;; '') ;; *) usage ;; esac
+    done
+    case "$ALL$FORMAT" in json) view json ;; alljson) view all-json ;; alllist) view all "$PROJECT_DIR" ;; *) view list "$PROJECT_DIR" ;; esac
     exit 0 ;;
   next) [ "$#" -eq 0 ] || usage; view next; exit $? ;;
   add|start|retry|note|done|fail|replan|drop|rule) ;;
@@ -73,6 +76,7 @@ case "$ID" in ''|-*|*[!A-Za-z0-9._-]*) echo "step.sh: id '$ID' must be letters, 
 
 CLASS=""; PLAN=""; BY=""; AS=""; BRANCH=""; WORKTREE=""; TIER=""; FINAL=0; INTO=""; FROM=""; REASON=""; CLAIMS=(); WORDS=()
 while [ "$#" -gt 0 ]; do
+  [ "$#" -gt "$LITERAL_ARGS" ] || { WORDS+=("$@"); break; }
   case "$1" in
     --class|--plan|--by|--as|--branch|--worktree|--tier|--claim|--into|--from|--reason)
       [ "$#" -ge 2 ] || usage

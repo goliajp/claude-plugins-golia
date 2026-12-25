@@ -12,7 +12,7 @@ In 2.x both spellings work: `hardev event add …` and `bash .claude/rotation/ev
 
 Accepted anywhere before a `--`; after `--` every argument goes to the script untouched.
 
-`-h` or `--help` anywhere before a `--` prints the command's rows and its script's usage, exits 0 and runs nothing: no event, no file, no process ended. The launcher answers it itself, also in a project pinned to another kernel, because an older kernel may run the command instead. A `--` right after the noun or the verb is a shim's, and the script then reads its arguments as if called directly, so `.claude/rotation/trigger.sh self --help` prints the usage too. After any other argument, what follows `--` is text: `hardev step note s1 -- added --help` records it.
+`-h` or `--help` anywhere before a `--` prints the command's rows and its script's usage, exits 0 and runs nothing: no event, no file, no process ended. The launcher answers it itself, also in a project pinned to another kernel, because an older kernel may run the command instead. A `--` right after the noun or the verb is a shim's, and the script then reads its arguments as if called directly, so `.claude/rotation/trigger.sh self --help` prints the usage too. After any other argument, what follows `--` is text, whatever it begins with or holds: `hardev step note s1 -- added --help` records it. So it is right after `account switch` and `manager stop`, which take nothing but text: `hardev account switch -- --help was run`.
 
 | Option | Effect |
 |---|---|

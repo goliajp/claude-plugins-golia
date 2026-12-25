@@ -78,4 +78,4 @@ case " $* " in *" --json "*) ;; *) bash "$SCRIPT_DIR/step.sh" list 2>/dev/null; 
 if [[ ${ROTATION_PLAN_MODE:-}/${ROTATION_BUNDLE_MODE:-} =~ ^bundles/(observe|enforce)$ ]]; then
   exec python3 "$SCRIPT_DIR/bundle_recover.py" "$ROTATION_RECOVER_MARKER" "$@"
 fi
-exec python3 "$SCRIPT_DIR/recover_lib.py" recover "$@"
+HARDEV_LITERAL_ARGS="$LITERAL_ARGS" exec python3 "$SCRIPT_DIR/recover_lib.py" recover "$@"

@@ -36,7 +36,7 @@ case "$verb" in
     ;;
   bind)
     [ "$#" -gt 0 ] || usage
-    [ "$1" = --none ] || exec bash "$SCRIPT_DIR/bundle.sh" bind "$@"
+    [ "$1" = --none ] || HARDEV_LITERAL_ARGS="$LITERAL_ARGS" exec bash "$SCRIPT_DIR/bundle.sh" bind "$@"
     [ "$#" -ge 3 ] && [ "$1" = --none ] || usage
     kind=$2; shift 2
     case "$kind" in

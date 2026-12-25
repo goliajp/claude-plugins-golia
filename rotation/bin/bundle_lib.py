@@ -8,12 +8,13 @@ their sha256 when they are accepted. Files live under <project>/.claude/bundles/
 Environment (bundle.sh sets it): ROTATION_CLAUDE_DIR, ROTATION_LANE_LABEL, ROTATION_EVENT_SH, ROTATION_WINDOW_LOGS
 (every lane's log), ROTATION_REPO.
 """
+TEXT_ARGS = 0  # how many of the last arguments came after a `--` that is no longer among them
 if __name__ == '__main__':
     # before the imports and the environment they read
     import sys
     sys.dont_write_bytecode = True
     from cli_help import show_help
-    show_help(__doc__)
+    TEXT_ARGS = show_help(__doc__)
 
 import hashlib
 import json
@@ -182,9 +183,9 @@ def cmd_bundle(verb, args, events):
 
 def words(args):
     """the text of a call: its first word is no option; `--` before it lets any word through"""
-    if args[:1] == ['--']:
+    if args[:1] == ['--'] and len(args) > TEXT_ARGS:
         args = args[1:]
-    elif args and re.fullmatch(r'--?[A-Za-z]\S*', args[0]):
+    elif len(args) > TEXT_ARGS and re.fullmatch(r'--?[A-Za-z]\S*', args[0]):
         die(f"unknown option '{args[0]}', nothing recorded (text that begins with one goes after --)")
     if not args:
         die('the text is missing')

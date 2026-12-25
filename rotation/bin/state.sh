@@ -14,4 +14,4 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" \
   ROTATION_WINDOW_LOGS="$(autorun_window_logs)" ROTATION_REPO="${ROTATION_REPO:-$PROJECT_DIR}" \
-  exec python3 "$SCRIPT_DIR/state_lib.py" "$@"
+  HARDEV_LITERAL_ARGS="$LITERAL_ARGS" exec python3 "$SCRIPT_DIR/state_lib.py" "$@"

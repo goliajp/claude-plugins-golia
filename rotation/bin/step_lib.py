@@ -215,17 +215,18 @@ def line_of(st, repo, prefix=''):
 
 def view(log, rid, mode, arg=None, repo=None):
     events = read_events(log)
-    if mode == 'all':
+    if mode in ('all', 'all-json'):
         allst = steps(events)
         old = [st for (r, _), st in allst.items() if r != rid and st['state'] in ('planned', 'started')]
         cur = [st for (r, _), st in allst.items() if r == rid]
-        for st in old:
-            print(line_of(st, repo, prefix=f"{st['rid']} "))
-        mode = 'list'
         rows = cur
+        if mode == 'all':
+            for st in old:
+                print(line_of(st, repo, prefix=f"{st['rid']} "))
+            mode = 'list'
     else:
         rows = list(steps(events, rid).values())
-    if mode in ("list", "json", "next"):
+    if mode in ("list", "json", "all-json", "next"):
         from review_accounting import Reviews
         from rework_lib import calculate, effective_order
 
@@ -237,6 +238,9 @@ def view(log, rid, mode, arg=None, repo=None):
                 st["state"] = "started"
                 st["note"] = f"{state.status}: redesign {state.count}"
                 st["rework"] = state.status
+    if mode == 'all-json':
+        rows = old + rows
+        mode = 'json'
     if mode == 'bound':
         # the bundles this round's rplan.start events bound it to, one per line, in order
         seen = []
