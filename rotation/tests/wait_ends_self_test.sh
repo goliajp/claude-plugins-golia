@@ -5,7 +5,8 @@
 #   recorded  the end is on record while marspot goes on listing the helper as running
 #   caller    the process that started the wait is killed: with the helper at work the wait leaves, its budget
 #             extended, and the next wait records the verdict; with the helper finished the wait records it itself;
-#             with its budget not known yet, or refused, the wait stays, but not for ever with one that never starts
+#             with its budget not known yet, or refused, the wait stays, but not for ever with one that never starts.
+#             Where ps cannot be run, the parent alone is watched
 #   hangup    SIGHUP does not end the wait
 #
 # exit: 0 every case passed · 1 otherwise
@@ -30,11 +31,12 @@ sed 's/^UNKNOWN_FOR = 300 /UNKNOWN_FOR = 3 /' "$BIN/wait_ends.py" > "$TMP/short/
 
 for M in ${MANAGERS:-claude codex}; do
 # ── recorded ────────────────────────────────────────────────────────────
-# two waits for one helper; the first to see it finished records the end, and marspot does not close the helper
+# two waits for one helper; the first sees it finished and records the end, marspot does not close the helper, and by the
+# next look of the second lists it as running again
 fresh "$M"
 started reviewer-plan --step s1 --try 1 --task-file "$TASK"
 echo '[1701]' > "$STANDIN/stuck"
-called one 0.2; called two 0.2
+called one 0.2; called two 3
 echo 'REVIEW pass n=0' > "$STANDIN/1701/result.md"
 standin patch 1701 '{"state":"stopped"}'
 until_true 10 'ends_of "$ID" | grep -q ok'
@@ -42,6 +44,29 @@ standin patch 1701 '{"state":"running"}'
 eq "$M: the end on record, the helper still listed as running: both waits end" "$(over one) $(over two)" 'yes yes'
 eq "$M: …each with the result" "$(cat "$TMP/one.out" "$TMP/two.out" | grep -c "^COLLECTED dispatch=$ID .*status=ok result=/")" 2
 eq "$M: …one end and one verdict" "$(ends_of "$ID") $(verdicts)" "[('ok', None)] [('pass', 0)]"
+
+# the first wait closes the helper before the second looks again, and marspot lists it as closed from then on
+fresh "$M"
+touch "$STANDIN/keeps_closed"
+started designer --task-file "$TASK"
+called one 0.2; called two 3
+echo 'the design' > "$STANDIN/1701/result.md"
+standin patch 1701 '{"state":"stopped"}'
+eq "$M: a design collected by one wait and its helper closed: the other wait ends too" \
+  "$(over one) $(over two) $(cat "$TMP/one.out" "$TMP/two.out" | grep -c "^COLLECTED dispatch=$ID .*status=ok")" 'yes yes 2'
+
+# the same for the wait that asks marspot itself: the end is written past it
+fresh "$M"
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+called one 0.5
+python3 - "$EV" "$ID" <<'PY'
+import json, sys
+with open(sys.argv[1], "a") as f:
+    f.write(json.dumps({"id": "past", "ts": 1, "at": "x", "kind": "agent.end", "rotationId": "r-1", "hook": {"event": "HelperStop"},
+                        "dispatch": {"id": sys.argv[2]}, "agent": {"id": "marspot-1701", "status": "abandoned", "reason": "cancelled"}}) + "\n")
+PY
+eq "$M: a dispatch cancelled while its helper stays listed as running: its only wait ends" "$(over one)" yes
+eq "$M: …says so, and leaves the one end" "$(grep -c "status=abandoned .*reason=cancelled" "$TMP/one.out") $(ends_of "$ID")" "1 [('abandoned', 'cancelled')]"
 
 # ── caller ──────────────────────────────────────────────────────────────
 for who in parent session; do
@@ -134,6 +159,16 @@ kill -HUP "$(cut -d' ' -f1 "$TMP/one.pids")"
 eq "$M: SIGHUP: the wait goes on" "$(over one 1)" no
 drop one session
 eq "$M: …and sees that its caller is gone" "$(over one) $(code one) $(budget)" 'yes 6 21600'
+done
+
+# ps is missing, or there and refused, as a sandbox has it
+mkdir -p "$TMP/refused"; : > "$TMP/refused/ps"
+for at in missing refused; do
+  eq "ps $at: the caller is the parent alone, and it is there" "$(PATH="$TMP/$at" PYTHONPATH="$BIN" "$(command -v python3)" -B -c '
+import os
+from wait_ends import Caller
+c = Caller()
+print(c.pids == [os.getppid()], c.gone())' 2>&1 | tail -1)" 'True False'
 done
 
 echo

@@ -59,14 +59,22 @@ def marspot(*args, text=None):
     return fields(answer.get("result"))
 
 
-def helper_rows():
-    """the rows of the helper list: (the helpers that are there, the closed ones). Since 0.26.0 marspot goes on listing
-    a helper after it was closed, with the state `closed` and the result it kept; before that it left the list"""
+def all_rows():
+    """marspot's helper list as it answers it, closed helpers too"""
     rows = marspot("helper", "list", "--all", "--json").get("helpers")
     if not isinstance(rows, list):
         raise MarspotError("no_answer", "the helper list has no `helpers`")
-    rows = [row for row in rows if isinstance(row, dict)]
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def split(rows):
+    """(the helpers that are there, the closed ones). Since 0.26.0 marspot goes on listing a helper after it was closed,
+    with the state `closed` and the result it kept; before that it left the list"""
     return [r for r in rows if r.get("state") != "closed"], [r for r in rows if r.get("state") == "closed"]
+
+
+def helper_rows():
+    return split(all_rows())
 
 
 def by_id(rows):

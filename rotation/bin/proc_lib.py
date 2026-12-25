@@ -40,12 +40,15 @@ def session_process():
 
 
 def starters():
-    """the pids from the parent up to the nearest Claude Code or Codex process; the parent alone when none is above, and
-    nothing under pid 1"""
+    """the pids from the parent up to the nearest Claude Code or Codex process; the parent alone when none is above or ps
+    cannot be run (a sandbox), and nothing under pid 1"""
     named, chain, pid = os.environ.get('CLAUDE_PID'), [], os.getppid()
     while pid > 1:
         chain.append(pid)
-        r = subprocess.run(['ps', '-o', 'ppid=,comm=', '-p', str(pid)], capture_output=True, text=True)
+        try:
+            r = subprocess.run(['ps', '-o', 'ppid=,comm=', '-p', str(pid)], capture_output=True, text=True)
+        except OSError:
+            break
         parent, _, comm = r.stdout.strip().partition(' ')
         if str(pid) == named or os.path.basename(comm) in ('claude', 'codex') or '/claude/versions/' in comm:
             return chain

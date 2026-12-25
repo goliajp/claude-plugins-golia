@@ -11,6 +11,7 @@ from dispatch_lib import manager_session
 from review_accounting import Reviews
 from review_append import ancillary, current_round, round_end
 from review_identity import fields
+from review_wording import earlier_note, reword_problem
 from rework_lib import calculate
 from step_lib import steps
 
@@ -175,6 +176,7 @@ def checked_step(record, path, rid):
     kind = record["kind"]
     step = record["step"]
     on_disk = record.pop("reviewedFiles", {})
+    compared = record.pop("wordingCheck", None)
     state = calculate(ledger, step["id"])
     active = current_round()
     closed = round_end(events, rid) if rid else {}
@@ -198,12 +200,24 @@ def checked_step(record, path, rid):
                                          f"end {held} (step drop, or the manager's step rule {held} abandon) and add this one with --from {held}")
         if parent and (rid, step["id"]) in steps(ledger.events, rid):
             return reject(record, state, "this split child has already been added")
+    if kind == "step.reword":
+        note = earlier_note(state)
+        if problem := reword_problem(step, state, compared):
+            return reject(record, state, "\n".join(filter(None, (problem, note))))
+        if note:
+            print(f"step {step['id']}: {note}", file=sys.stderr)
+        step.update(review=state.wording["id"], reviewed=state.wording["sha"])
     if kind == "step.done":
         if state.status != "clear":
             return reject(record, state, f"the step is held for {state.status}")
+        if state.wording and (not state.reworded or step.get("sha") != state.reworded):
+            return reject(record, state, f"the last code review ({state.wording['id']}) asks for wording changes: record them with "
+                                         "step reword <id> <commit> --changes <file> and close the step on that commit; "
+                                         "after a change of code have the commit reviewed again")
         if state.released >= 0:
             reviewed = state.content_passes.get(step.get("sha"), {})
-            if not reviewed and step.get("sha") not in state.passes:
+            answered = state.reworded and step.get("sha") == state.reworded
+            if not reviewed and not answered and step.get("sha") not in state.passes:
                 return reject(record, state,
                               "completion requires a fresh code review pass on this commit after redesign")
             problems = [on_disk.get(ident, "a code review pass was recorded meanwhile; run step done again")

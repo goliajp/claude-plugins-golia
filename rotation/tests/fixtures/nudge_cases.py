@@ -506,16 +506,14 @@ def a_stop_that_tells_of_stopped_workers_is_not_the_end(lab):
         assert len(lab.sends()) == n and '"case": "stop-unclear"' in lab.sends()[-1]["text"], reason
 
 
-def a_lane_at_work_is_not_reported_with_every_event(lab):
-    conf = lab.project / ".claude/rotation/rotation.conf"
-    plain = conf.read_text()
-    conf.write_text(plain + "ROTATION_BUNDLE_MODE=enforce\n")
-    lane(lab)
+def a_state_is_not_reported_with_every_event(lab):
+    owner_lane(lab)
+    del lab.words["proj#1"]
     sent = []
     for _ in range(30):
         sent += lab.tick(5 * MIN)
         lab.ev(0, "x.y")
-    assert to(sent) == ["devops#1"] and '"case": "mode-unsupported"' in sent[0]["text"], sent
+    assert to(sent) == ["devops#1"] and '"case": "owner-gone"' in sent[0]["text"], sent
 
 
 # ── the pass itself ──

@@ -4,13 +4,12 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import sys
 import time
 
 from dispatch_audit import CHECK_KINDS, checked_ids, read_events
 from dispatch_lib import compare
-from helper_lib import OUTSIDE, STOP, MarspotError, by_id, causes_in, ending, find_dispatch, helper_rows, marspot, outcome, \
+from helper_lib import OUTSIDE, STOP, MarspotError, causes_in, ending, find_dispatch, marspot, outcome, \
     record, result_of, verdict_in, vouched_copy
 import plan_review
 from review_accounting import Reviews
@@ -18,114 +17,13 @@ from review_append import current_round, round_end
 from review_identity import reviewer_type
 from transcript_lib import find_transcript
 from wait_ends import Caller, OwnEvents
+from wait_poll import follow, poll, say
+from wait_share import SLOWEST, Seat
 from work_lib import LAUNCHING, locked, registered, stop_late, unfound
 from work_marks import planned_end, unmark_ending
 
-EXTEND_BELOW = 600  # seconds of budget left
-EXTEND_BY = 30      # minutes
-LONGEST = 360       # minutes, marspot's own limit
-# polls a helper may be stopped with neither a result nor a prompt (it can be waiting on its own background command),
-# and polls marspot may fail to answer, before `wait` gives up
-PATIENCE = 20
-QUIET = 300  # seconds without output after which a running helper with a result file is remarked on
 EXITS = {"ok": 0, "fail": 1, "abandoned": 4, "late": 5}
 REASONS = {"cancelled": 4, "stale": 5}  # an abandoned dispatch ended by cancel, or by a launch of a higher rev
-CHOICE = re.compile(r"^\s*[│|]?\s*[❯›>]\s*\d+\.\s", re.M)
-CONFIRM = re.compile(r"(esc to cancel|enter to (confirm|select|continue)|\(esc\))", re.I)
-
-
-def say(message):
-    try:
-        print(f"agent wait: {message}", file=sys.stderr, flush=True)
-    except OSError:  # nobody reads it any more; what the wait has to record comes first
-        pass
-
-
-def prompt_on(screen):
-    """the lines of a question the helper is stopped at, or None. Both a marked numbered choice and the key hint are
-    required near the end of the screen: a reply that merely quotes one of them is no prompt"""
-    tail = "\n".join([line.rstrip() for line in screen.rstrip().split("\n")][-25:])
-    return tail.strip("\n") if CHOICE.search(tail) and CONFIRM.search(tail) else None
-
-
-def read_screen(name):
-    try:
-        return marspot("pane", "read", name, "--json").get("text") or ""
-    except MarspotError as e:
-        say(f"{name}: its screen cannot be read ({e.code}: {e})")
-        return ""
-
-
-def extend(row, below=EXTEND_BELOW, by=EXTEND_BY):
-    """whether the helper's budget needed no change or was extended; None while it is not known (a helper starting)"""
-    left, ran = row.get("budget_left_s"), row.get("running_s")
-    if not isinstance(left, int) or not isinstance(ran, int):
-        return None
-    minutes = 0 if left >= below else min(by, LONGEST - -(-(ran + left) // 60))
-    if minutes < 1:
-        return True
-    try:
-        marspot("helper", "extend", row["name"], "--minutes", str(minutes), "--json")
-    except MarspotError as e:
-        say(f"{row['name']} has {left // 60} min left and could not be extended ({e.code}: {e})")
-        return False
-    say(f"{row['name']}: budget extended by {minutes} min")
-    return True
-
-
-def remark(row, answered):
-    """whether it was said that a helper marspot reports running looks finished; `wait` goes on waiting all the same"""
-    quiet = row.get("quiet_s")
-    if looks_done := isinstance(quiet, int) and quiet > QUIET and answered():
-        say(f"{row['name']} has a result file and no output for {quiet // 60} min, but marspot still reports it running: look "
-            "at its pane. Still waiting")
-    return looks_done
-
-
-def poll(helper, interval, answered, ended, caller):
-    """wait until the helper has finished or is gone: (state, its last row, screen), state being done | silent | gone |
-    prompt | unreachable, or ended when its end is on record, or left when the caller is gone and the helper still at
-    work, or undelivered when its budget stayed unknown too long for that. A closed row is laid over the last one before
-    it, which has what the helper ran on. `answered` tells whether its result is there"""
-    row, idle, deaf, extending, remarked = None, 0, 0, True, False
-    while True:
-        if ended():
-            return "ended", row, None
-        try:
-            present, closed = map(by_id, helper_rows())
-        except MarspotError as e:
-            deaf += 1
-            if e.code in ("not_installed", "timeout") or deaf >= PATIENCE:
-                say(f"marspot does not answer ({e.code}): {e}")
-                return "unreachable", row, None
-            time.sleep(interval)
-            continue
-        deaf, question = 0, None
-        if helper["id"] not in present:
-            return "gone", {**(row or {}), **closed.get(helper["id"], {})}, None
-        row = present[helper["id"]]
-        if row.get("state") == "stopped":
-            screen = read_screen(row["name"])
-            if question := prompt_on(screen):
-                if not caller.gone():
-                    return "prompt", row, question
-            elif answered():
-                return "done", row, None
-            else:
-                idle += 1
-                if idle >= PATIENCE:
-                    return "silent", row, screen
-        else:
-            idle = 0
-            extending = extending and extend(row) is not False
-            remarked = remarked or remark(row, answered)
-        # nobody extends the budget from here on, and marspot closes a helper whose budget has run out
-        if caller.gone():
-            if extended := extend(row, LONGEST * 60, LONGEST):
-                return "prompt" if question else "left", row, question
-            if caller.outstayed(extended is None and row.get("state") == "starting"):
-                return "undelivered", row, None
-        time.sleep(interval)
 
 
 def codex_ran_on(thread):
@@ -247,7 +145,7 @@ def main(argv):
     caller = Caller()
     p = argparse.ArgumentParser(prog="hardev agent wait")
     p.add_argument("dispatch")
-    p.add_argument("--interval", type=float, default=15, metavar="SECONDS")
+    p.add_argument("--interval", type=float, default=15, metavar="SECONDS", help=f"at first; {SLOWEST} at most")
     a = p.parse_args(rest)
     saved = os.path.join(state_dir, "results", a.dispatch + ".md")
     events = read_events(log)
@@ -279,10 +177,13 @@ def main(argv):
     if dispatch["role"] != "manager" and not dispatch.get("plan"):
         # the reaper ends it with the round. no process.end: that would read as the executor having moved on
         record("process.start", process={"pid": os.getpid(), "what": f"helper wait {a.dispatch}"})
-    own = OwnEvents(log, a.dispatch)
-    state, row, screen = poll(helper, a.interval, lambda: result_of(own.read(), helper, saved, a.dispatch)[0] is not None,
-                              own.ended, caller)
+    own, seat = OwnEvents(log, a.dispatch), Seat(state_dir, a.dispatch)
+    state = follow(seat, a.dispatch, a.interval, own.ended, caller)
+    if state is None:
+        state, row, screen = poll(helper, a.interval, lambda: result_of(own.read(), helper, saved, a.dispatch)[0] is not None,
+                                  own.ended, caller, seat.beat)
     if state == "ended":
+        seat.clear()
         return report(log, saved, origin, dispatch)
     if state == "left":
         say(f"{helper['name']} is still at work and nothing is recorded yet: run the same command again to collect it")
@@ -303,6 +204,8 @@ def main(argv):
     if screen and content is None:
         say(f"{helper['name']} stopped without a result file. The end of its screen:\n" + "\n".join(screen.rstrip().split("\n")[-20:]))
     ended = collect(log, saved, origin, dispatch, agent, helper, row, status, reason, content)
+    if ended:
+        seat.clear()
     if state != "gone" and ended:  # an end not on record is collected again, from this helper
         try:
             marspot("helper", "stop", helper["name"], "--json")

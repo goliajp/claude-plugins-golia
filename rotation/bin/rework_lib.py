@@ -9,6 +9,7 @@ from dispatch_audit import CHECK_KINDS
 from review_accounting import Reviews
 from review_files import recorded
 from review_identity import fields
+from review_wording import wording_only
 from step_lib import steps
 
 
@@ -28,6 +29,15 @@ class Rework:
     transitions: list = field(default_factory=list)
     design_failures: list = field(default_factory=list)
     ruled: int = -1
+    wording: dict | None = None  # the last code review, with its event id, when all its findings are about wording
+    unrecorded: list = field(default_factory=list)  # earlier reviews of wording that a later one took the place of
+    reworded: str | None = None  # the commit whose changes answer it (step.reword)
+    open_code: dict = field(default_factory=dict)  # commit id: the last review with a finding of code no pass answers
+    same_code: dict = field(default_factory=dict)  # reworded commit: the first one reviewed with the same code
+
+    def code_fail(self, sha):
+        """the review whose finding of code still stands on this commit, or on the reviewed one it was recorded for"""
+        return self.open_code.get(self.same_code.get(sha, sha))
 
     def release(self, at):
         self.status = "clear"
@@ -39,6 +49,8 @@ class Rework:
     def clear_passes(self):
         self.passes.clear()
         self.content_passes.clear()
+        self.wording = self.reworded = None
+        self.unrecorded.clear()
 
 
 def design_review_limit():
@@ -104,7 +116,7 @@ def calculate(ledger, step, ordered=None, before=None):
         if body.get("step") == step:
             relevant.append((active, submitted, launched, event, counted_only))
     relevant.extend((i, i, i, e, False) for i, e in enumerate(events)
-                    if e["kind"] in ("step.add", "step.carry", "step.replan", "step.ruling")
+                    if e["kind"] in ("step.add", "step.carry", "step.replan", "step.ruling", "step.reword")
                     and fields(e.get("step")).get("id") == step)
     for at, submitted, launch, event, counted_only in sorted(relevant):
         if before is not None and at >= before:
@@ -131,6 +143,11 @@ def calculate(ledger, step, ordered=None, before=None):
             state.entered = at
             state.status = "design-required" if body["action"] == "change-plan" else "closed"
             state.clear_passes()
+        elif kind == "step.reword":
+            if state.wording and body.get("review") == state.wording["id"]:
+                state.reworded = body["sha"]
+                state.unrecorded.clear()
+                state.same_code[body["sha"]] = state.same_code.get(state.wording["sha"], state.wording["sha"])
         elif kind == "design.review":
             if (body.get("verdict") == "pass" and state.status in ("redesign", "design-required")
                     and launch > state.entered
@@ -143,7 +160,11 @@ def calculate(ledger, step, ordered=None, before=None):
                                       or fields(prior.get("step")).get("id") == step}
                 state.earlier_shas.add(event.get("head"))
         elif state.status == "clear" and min(submitted, launch) > state.released:
+            if state.wording and not state.reworded:
+                state.unrecorded.append(state.wording)
+            state.wording = state.reworded = None
             if body.get("verdict") == "pass":
+                state.unrecorded.clear()
                 fresh = body.get("dispatch") and body.get("sha") and body["sha"] not in state.earlier_shas
                 if fresh or (body.get("contentBasis") and body["contentBasis"] == state.release_event):
                     if recorded(body):
@@ -151,9 +172,14 @@ def calculate(ledger, step, ordered=None, before=None):
                     else:
                         state.passes.add(body["sha"])
                     state.pass_events.add(event.get("id"))
+                    state.open_code.pop(state.same_code.get(body["sha"], body["sha"]), None)
+            elif wording_only(body) and event.get("id"):
+                state.accepted_failures.add(event["id"])
+                state.wording = dict(body, id=event["id"])
             elif body.get("verdict") == "fail":
                 state.failures.append(event.get("id") or f"line-{submitted + 1}")
                 state.accepted_failures.add(event.get("id"))
+                state.open_code[state.same_code.get(body.get("sha"), body.get("sha"))] = body | {"id": state.failures[-1]}
                 if len(state.failures) == 2:
                     state.count += 1
                     state.entered = at

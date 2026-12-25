@@ -12,6 +12,9 @@
 #   off       ROTATION_GATE_EXPORT=0, and the default with no key: no tree handed over, no gate.export
 #   bad sha   exit 2, the gate command never runs
 #   alt       the same export from a native alt repository (skipped without alt on PATH)
+#   attached  the project is an attached workspace of that repository, at another commit than the main directory: the
+#             export has exactly the tree of the workspace's commit, attributes that change a `git archive` included;
+#             the main directory's own export has the tree of its commit; neither writes into the main directory
 #
 # exit: 0 every case passed (skips included) · 1 otherwise
 
@@ -23,6 +26,7 @@ cleanup() { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "${TMP:?}"; }
 trap cleanup EXIT
 export HOME="$TMP/home"  # the kernel's own tables, not ones published on this machine
 mkdir -p "$HOME"
+export ALT_NO_DAEMON=1  # an altd started for a fixture would outlive its deleted repository
 . "$SCRIPT_DIR/fixtures/worker_backend.sh"; worker_backend subagent
 pass=0
 fail=0
@@ -135,6 +139,49 @@ else
   expect_eq "alt: the export carries no .alt store" "$(has "$R/.alt")" no
   expect_eq "alt: gate.export records the full sha" "$(export_field altproj 'e["export"]["sha"]')" "$AC2"
   expect_eq "alt: the main tree is left as the gate command left it" "$(cat "$A/a.txt")" during
+
+  # ── an attached workspace ─────────────────────────────────────────────
+  W="$TMP/attached"
+  (cd "$A" && "$ALT" workspace add attached "$W") >/dev/null 2>&1
+  expect_eq "attached: its .alt is a file" "$([ -f "$W/.alt" ] && echo yes || echo no)" yes
+  (cd "$W" && mkdir -p sub && printf '#!/bin/sh\n' > sub/run.sh && chmod +x sub/run.sh && ln -s a.txt link \
+    && echo ignored-by-archive > left-out.txt && printf '$Format:%%H$\n' > subst.txt \
+    && printf 'left-out.txt export-ignore\nsubst.txt export-subst\n' > .gitattributes && echo side > a.txt \
+    && "$ALT" add . && "$ALT" commit -m 'feat: side') >/dev/null 2>&1
+  WC=$("$ALT" -C "$W" rev-parse HEAD 2>/dev/null)
+  expect_eq "attached: its commit is not the main directory's" "$([ -n "$WC" ] && [ "$WC" != "$("$ALT" -C "$A" rev-parse HEAD)" ] && echo yes || echo no)" yes
+  echo dirty > "$W/a.txt"; echo stray > "$W/stray.txt"
+  # every file under the main directory, its store included: content, and when it was last written
+  main_state() { python3 - "$A" <<'PY'
+import hashlib, os, sys
+for top, dirs, files in sorted(os.walk(sys.argv[1])):
+    for n in sorted(dirs + files):
+        p = os.path.join(top, n); st = os.lstat(p)
+        print(p, st.st_mode, st.st_mtime_ns, hashlib.sha256(open(p, "rb").read()).hexdigest() if os.path.isfile(p) else "")
+PY
+  }
+  # export_of <project> <sha>: exit code, the tree id of what was exported, what else is in the parent directory
+  export_of() {
+    local parent t rc
+    parent=$(mktemp -d "$TMP/parent.XXXXXX")
+    printf 'ROTATION_CONF_KERNEL=1\n' > "$TMP/rotation.conf"
+    ROTATION_PROJECT_DIR="$1" ROTATION_CONF="$TMP/rotation.conf" ROTATION_PROJECT_SH="$TMP/project.sh" \
+      ROTATION_STATE_DIR="$TMP/state-export" bash "$KBIN/gate_export.sh" "$2" "$parent" >/dev/null 2>"$TMP/export-err"; rc=$?
+    t=$(git -C "$parent/$(basename "$1")" write-tree 2>/dev/null)
+    printf '%s %s %s\n' "$rc" "${t:-none}" "$(ls -A "$parent" | tr '\n' ' ')"
+  }
+  before=$(main_state)
+  expect_eq "attached: the export has exactly the tree of the workspace's commit, and nothing is left beside it" \
+    "$(export_of "$W" "$WC")" "0 $("$ALT" -C "$W" rev-parse "$WC^{tree}") attached "
+  [ ! -s "$TMP/export-err" ] || sed 's/^/     | /' "$TMP/export-err"
+  expect_eq "attached: the main directory's export has the tree of its own commit" \
+    "$(export_of "$A" "$AC2")" "0 $("$ALT" -C "$A" rev-parse "$AC2^{tree}") altproj "
+  expect_eq "attached: no file of the main directory or its .alt was written" "$([ "$(main_state)" = "$before" ] && echo same || echo changed)" same
+  out=$(run_gate "$W" "$WC"); rc=$?
+  expect_eq "attached: the gate exits 0" "$rc" 0
+  [ "$rc" -eq 0 ] || printf '%s\n' "$out" | tail -5
+  expect_eq "attached: the runner copy has the workspace's commit and no stray file" "$(cat "$R/a.txt" 2>/dev/null):$(has "$R/left-out.txt"):$(has "$R/stray.txt")" "side:yes:no"
+  expect_eq "attached: gate.export records the workspace's sha" "$(export_field attached 'e["export"]["sha"]')" "$WC"
 fi
 
 echo
