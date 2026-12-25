@@ -11,6 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 from review_identity import fields
+from review_wording import wording_only
 
 # the list is one argument of a process: Linux takes at most 128 KiB for one
 LIST_BYTES = 100_000
@@ -261,9 +262,10 @@ def reviews_of(ledger, step):
     return sorted(found.items())
 
 
-def content_problem(reader, ledger, release, verdict, old_commit):
+def content_problem(reader, ledger, release, verdict, old_commit, on_branch=False):
     """why the review.files of a pass after the clearance event `release` do not count; None when they do, and the
-    pass then answers for every path the step's reviews named"""
+    pass then answers for every path the step's reviews named. `on_branch`: the commit was judged by the step's branch,
+    where files refused after the clearance are old as well"""
     reviews = reviews_of(ledger, verdict["step"])
     if reviews is None:
         return "the event log does not show which step this one came from, so its earlier reviews are unknown"
@@ -277,13 +279,19 @@ def content_problem(reader, ledger, release, verdict, old_commit):
         return f"review.files leaves out {missing}, which is among the paths a review of this step named"
     stated = "filesChanged" in verdict
     cleared = next(i for i, event in enumerate(ledger.log) if event is release)
-    earlier = [review for i, review in reviews if i < cleared]
+    earlier = [(i, review) for i, review in reviews if i < cleared
+               or on_branch and review.get("verdict") == "fail" and not wording_only(review)]
     # `old_commit` knows this round only; a carried step or a split child was reviewed in an earlier one
-    if old_commit or any(review.get("sha") == verdict["sha"] for review in earlier):
-        if earlier and recorded(earlier[-1]):
+    if old_commit or any(i < cleared and review.get("sha") == verdict["sha"] for i, review in earlier):
+        after = bool(earlier) and earlier[-1][0] > cleared
+        when = "after" if after else "before"
+        if earlier and recorded(earlier[-1][1]):
             if stated:
-                return (f"{UNUSED}: the last review before design clearance recorded the content, and the kernel "
+                return (f"{UNUSED}: the last review {when} design clearance recorded the content, and the kernel "
                         "compares it")
+        elif after:
+            return ("the last review after design clearance recorded no review.files, so nothing shows that the "
+                    "reviewed files changed")
         elif not stated and not earlier:
             return ("no code review of this step is recorded before design clearance, so the kernel has no content to "
                     "compare the files with. If they were made or changed for the cleared design, record this pass "
@@ -292,8 +300,10 @@ def content_problem(reader, ledger, release, verdict, old_commit):
             return ("the last review before design clearance recorded no content of the reviewed files, so the kernel "
                     "cannot tell whether they changed. If they did, record this pass again with "
                     "review.filesChanged=<what changed in them since that review>")
-        if not reader.changed(verdict["files"], [old for old in earlier if recorded(old)]):
-            return "the reviewed files have the same content as in a review recorded before design clearance"
+        for kept, until in (("recorded before", cleared), ("that failed after", len(ledger.log))):
+            # with those before it: a file renamed in between is no change
+            if not reader.changed(verdict["files"], [old for i, old in earlier if i < until and recorded(old)]):
+                return f"the reviewed files have the same content as in a review {kept} design clearance"
     elif stated:
         return f"{UNUSED}: the reviewed commit is a new one"
     verdict["fileRoots"] = sorted(roots)

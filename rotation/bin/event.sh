@@ -64,6 +64,7 @@
 #                     that do not pass also record a step.redesign with cause design (schema 3, hold observe) and a
 #                     line on stderr: a record only, nothing is held and the manager has nothing to do for it. A pass
 #                     or a step.ruling starts the count again. A step.redesign without cause is the code reviews' one.
+#   step.branch       step.id= step.branch=<branch or commit> [step.base=<commit>] — step.sh branch; call it, not this
 #   step names        a dispatch names its step and try as <step>#<try> (review.step / design.step, agent.review.step
 #                     with agent.review.attempt). With ROTATION_DISPATCH_STEP=require every dispatch but a review's
 #                     names one, work outside any step taking the reserved step round (round#<n>); a review never
@@ -101,9 +102,11 @@ case "$KIND" in review.rejected|review.unlinked|step.redesign|step.rejected|step
 # a wait on a window is checked against every lane's log (a lane waits on a window another lane opened)
 [ "$KIND" != executor.waiting ] || export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
 case "$KIND" in
-  review.result|design.review|agent.start|agent.end|step.done|step.drop|step.replan|step.ruling|step.add|step.reword) export ROTATION_REVIEW_ROUND="$(autorun_current_rotation_id)" ;;
+  review.result|design.review|agent.start|agent.end|step.done|step.drop|step.replan|step.ruling|step.add|step.reword|step.branch) export ROTATION_REVIEW_ROUND="$(autorun_current_rotation_id)" ;;
 esac
-pairs=$(AUTORUN_EVENT_PROJECT="$PROJECT_DIR" python3 "$SCRIPT_DIR/event_request.py" "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@") || exit 2
+ref=HEAD
+[ -z "$ROTATION_LANE" ] || ref="${ROTATION_BASE_BRANCH:-HEAD}"
+pairs=$(AUTORUN_EVENT_PROJECT="$PROJECT_DIR" AUTORUN_EVENT_REF="$ref" python3 "$SCRIPT_DIR/event_request.py" "$SCRIPT_DIR/../roles.tsv" "$EVENTS_LOG" "$KIND" "$@") || exit 2
 args=()
 while IFS= read -r line; do
   [ -n "$line" ] && args+=("$line")

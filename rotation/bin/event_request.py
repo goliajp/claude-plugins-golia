@@ -245,6 +245,21 @@ if kind in ("review.result", "design.review", "step.done", "step.reword"):
         review_request.prepare(kind, doc, events_log)
     except review_request.Refused as problem:
         fail(problem)
+if kind == "step.branch":
+    from dispatch_audit import read_events
+    from review_accounting import Reviews
+    from step_branch import register
+    from step_lib import steps
+    from step_vcs import Vcs
+    named = doc["step"]
+    if {"head", "authored", "committed", "cause", "basis"} & named.keys():
+        fail("step.head, step.authored, step.committed, step.cause and step.basis are assigned by the kernel")
+    ledger = Reviews(read_events(events_log), os.environ.get("ROTATION_REVIEW_ROUND"))
+    if (ledger.rid, named["id"]) not in steps(ledger.events, ledger.rid):
+        fail(f"step.id: '{named['id']}' is not a step of this round")
+    problem, doc["step"] = register(Vcs(), ledger, named["id"], named["branch"], named.get("base"))
+    if problem:
+        fail(problem)
 if kind == "step.ruling":
     if "managerSession" in doc or "managerAgent" in doc:
         fail("manager identity is taken from the calling session")

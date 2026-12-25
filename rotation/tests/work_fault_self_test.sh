@@ -19,13 +19,14 @@ echo 'Review the plan at plan.md, second version.' > "$TASK2"
 RP=repo.r-1.s1-reviewer-plan
 quick_kernel
 KERNEL_BIN=$BIN
-# a copy whose lock waiter speaks after 1 s and gives up after 3 s
-mkdir -p "$TMP/lockq"
-cp -R "$BIN" "$KDIR/roles" "$KDIR"/*.tsv "$TMP/lockq/"
-if [ -f "$BIN/work_lock.py" ]; then
-  sed -e 's/^SAY_AFTER = 10 /SAY_AFTER = 1 /' -e 's/^GIVE_UP = 300 /GIVE_UP = 3 /' "$BIN/work_lock.py" > "$TMP/lockq/bin/work_lock.py"
-fi
-LOCKQ="$TMP/lockq/bin"
+# copies whose lock waiter speaks after 1 s and gives up after 3 s, and after 60 s
+for give_up in 3 60; do
+  mkdir -p "$TMP/lock$give_up"
+  cp -R "$BIN" "$KDIR/roles" "$KDIR"/*.tsv "$TMP/lock$give_up/"
+  if [ -f "$BIN/work_lock.py" ]; then
+    sed -e 's/^SAY_AFTER = 10 /SAY_AFTER = 1 /' -e "s/^GIVE_UP = 300 /GIVE_UP = $give_up /" "$BIN/work_lock.py" > "$TMP/lock$give_up/bin/work_lock.py"
+  fi
+done
 
 # launch $@ with the 1 s marspot timeout and a start that takes 3 s: the client gives up, exit 6
 timed_out() {
@@ -36,11 +37,18 @@ timed_out() {
   rm "$STANDIN/slow_start"
   newest
 }
-# the lock of the state's results/ held by another process for $1 seconds
+# the lock of the state's results/ held by another process for $1 seconds, or until the file $2 says a launch waits for it
 hold_lock() {
   mkdir -p "$STATE/results"
-  python3 -c 'import fcntl,os,sys,time; fd=os.open(sys.argv[1], os.O_RDONLY); fcntl.flock(fd, fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(float(sys.argv[3]))' \
-    "$STATE/results" "$TMP/held" "$1" &
+  python3 - "$STATE/results" "$TMP/held" "$1" "${2:-}" <<'PY' &
+import fcntl, os, sys, time
+results, held, seconds, said = sys.argv[1:]
+fcntl.flock(os.open(results, os.O_RDONLY), fcntl.LOCK_EX)
+open(held, "w").close()
+end = time.monotonic() + float(seconds)
+while time.monotonic() < end and not (said and os.path.exists(said) and "waiting for the lock" in open(said).read()):
+    time.sleep(0.05)
+PY
   holder=$!
   until [ -f "$TMP/held" ]; do sleep 0.05; done
   rm -f "${TMP:?}/held"
@@ -112,7 +120,7 @@ has "$M: …and says the helper is still running" "$(cat "$TMP/l1")" 'still runn
 fresh "$M"
 hold_lock 8
 t0=$SECONDS
-out=$(BIN=$LOCKQ; launch reviewer-plan --step s1 --try 1 --task-file "$TASK" 2>&1); rc=$?
+out=$(BIN=$TMP/lock3/bin; launch reviewer-plan --step s1 --try 1 --task-file "$TASK" 2>&1); rc=$?
 took=$((SECONDS - t0))
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 eq "$M: the lock held past the limit: launch exits 6 in time, nothing recorded or started" \
@@ -120,8 +128,10 @@ eq "$M: the lock held past the limit: launch exits 6 in time, nothing recorded o
 has "$M: …it said it was waiting, and gave up" "$(flat "$out")" 'waiting for the lock.*gave up'
 
 fresh "$M"
-hold_lock 2
-out=$(BIN=$LOCKQ; launch reviewer-plan --step s1 --try 1 --task-file "$TASK" 2>&1); rc=$?
+: > "$TMP/said"
+hold_lock 30 "$TMP/said"
+(BIN=$TMP/lock60/bin; launch reviewer-plan --step s1 --try 1 --task-file "$TASK") > "$TMP/said" 2>&1; rc=$?
+out=$(cat "$TMP/said")
 wait "$holder" 2>/dev/null
 has "$M: the lock let go within the limit: the launch says it waited and starts" "$rc $(launched) $(flat "$out")" \
   '^0 1 .*waiting for the lock.*LAUNCHED'
