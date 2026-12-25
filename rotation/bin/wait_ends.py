@@ -4,9 +4,12 @@ import json
 import os
 import signal
 import stat
+import time
 
 from helper_lib import outcome
 from proc_lib import starters
+
+UNKNOWN_FOR = 300  # seconds a wait without its caller stays with a helper that is starting and has no budget yet
 
 
 class OwnEvents:
@@ -47,6 +50,7 @@ class Caller:
 
     def __init__(self):
         self.parent, self.pids, self.left = os.getppid(), starters(), False
+        self.since = None
         signal.signal(signal.SIGHUP, signal.SIG_IGN)  # a closed terminal is a caller gone: `gone` sees it
 
     def gone(self):
@@ -54,6 +58,12 @@ class Caller:
             self.left = True
             mute()
         return self.left
+
+    def outstayed(self, undelivered):
+        """whether every look of the last UNKNOWN_FOR seconds found the helper `undelivered`: starting, its budget not
+        known. marspot sets no deadline for a task that never reaches its helper"""
+        self.since = (self.since or time.monotonic()) if undelivered else None
+        return undelivered and time.monotonic() - self.since >= UNKNOWN_FOR
 
 
 def alive(pid):
