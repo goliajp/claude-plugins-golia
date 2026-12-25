@@ -9,7 +9,7 @@ from pathlib import Path
 from dispatch_audit import CHECK_KINDS, read_events
 from dispatch_step import tries
 from review_accounting import Reviews
-from review_files import ReviewedFiles, content_problem
+from review_files import UNUSED, ReviewedFiles, content_problem
 from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_problem
 from review_lifecycle import originating_round
 from review_request import wording_note
@@ -118,6 +118,8 @@ def check_submission(kind, doc, ledger, release_proof):
         elif state.released >= 0:
             stale = stale_problem(ledger, state, verdict, row, release_proof)
             problem = ("stale-design", stale) if stale else None
+        elif "filesChanged" in verdict:
+            problem = "conflict", f"{UNUSED}: the step has no design clearance"
     if problem is None:
         return None, None
     label, reason = problem

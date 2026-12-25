@@ -14,6 +14,7 @@ from review_identity import fields
 
 # the list is one argument of a process: Linux takes at most 128 KiB for one
 LIST_BYTES = 100_000
+UNUSED = "review.filesChanged does not apply, leave it out"
 
 
 class Unreadable(Exception):
@@ -89,6 +90,24 @@ class ReviewedFiles:
     def key(self, full):
         return str(full.relative_to(self.root) if full.is_relative_to(self.root) else full)
 
+    def place(self, name):
+        """where a path a review was given leads, with the names on disk"""
+        full = Path(os.path.normpath(self.root / name))
+        return as_on_disk(Path(os.path.realpath(full.parent)) / full.name)
+
+    def holds_project(self, full):
+        return self.root.is_relative_to(full) or self.root.is_relative_to(os.path.realpath(full))
+
+    def named(self, review):
+        """the paths a recorded review answers for, also when an older kernel kept their names only"""
+        if recorded(review):
+            return set(review["fileRoots"])
+        given = review.get("files")
+        places = [self.place(name) for name in (given if isinstance(given, list) else [given])
+                  if name and isinstance(name, str)]
+        # no pass can name the whole project, so none is asked to
+        return {self.key(full) for full in places if not self.holds_project(full)}
+
     def in_commit(self, full):
         inside = full.is_relative_to(self.root)
         base, name = (self.root, full.relative_to(self.root)) if inside else (full.parent, full.name)
@@ -107,9 +126,8 @@ class ReviewedFiles:
             raise Unreadable("it is a list of paths: review.files=list:<path>,<path>")
         files, roots = {}, set()
         for name in given:
-            full = Path(os.path.normpath(self.root / name))
-            full = as_on_disk(Path(os.path.realpath(full.parent)) / full.name)
-            if self.root.is_relative_to(full) or self.root.is_relative_to(os.path.realpath(full)):
+            full = self.place(name)
+            if self.holds_project(full):
                 raise Unreadable(f"{name} holds the whole project; name the reviewed files")
             if not os.path.exists(full):
                 raise Unreadable(f"no file or directory {name}")
@@ -193,9 +211,27 @@ def covers(review, path):
                                                  for up in Path(path).parents)
 
 
+def split_source(log, rid, ident):
+    """(whether a split reserved the id `ident` for round `rid`, the (round, step) that was split). A child not added
+    yet passes from round to round, and its parent's id may name another step by then, so the round of the split counts.
+    The second is None when the log does not hold that split"""
+    carried = False
+    while True:
+        for event in log:
+            body = fields(event.get("step"))
+            if (event.get("rotationId") == rid and event.get("kind") == "step.ruling" and body.get("action") == "split"
+                    and ident in body.get("into", ())):
+                return True, (rid, body.get("id"))
+        before = next((e for e in reversed(log) if e.get("kind") == "rotation.end" and e.get("next") == rid), {})
+        if ident not in fields(before.get("splitCarry")) or before.get("rotationId") in (None, rid):
+            return carried, None
+        carried, rid = True, before["rotationId"]
+
+
 def reviews_of(ledger, step):
     """[(position in the log, review.result body)] of the step, oldest first; a carried step's reviews are in the
-    round it came from, a split child's are its parent's. None when the log lacks the split a child came from"""
+    round it came from, a split child's are its parent's, and a step added in place of another has that one's too.
+    None when the log does not show which step a child or a replacement came from"""
     log = [(i, e) for i, e in enumerate(ledger.log) if isinstance(e, dict)]
     found, seen, todo = {}, set(), [(ledger.rid, step)]
     while todo:
@@ -204,21 +240,24 @@ def reviews_of(ledger, step):
             continue
         seen.add(subject)
         rid, ident = subject
-        parent = None
+        planned = set()
         for i, event in log:
-            body = fields(event.get("step"))
-            if event.get("kind") == "step.ruling" and body.get("action") == "split" and ident in body.get("into", ()):
-                parent = event.get("rotationId"), body.get("id")
             if event.get("rotationId") != rid:
                 continue
+            body = fields(event.get("step"))
             if event.get("kind") == "review.result" and fields(event.get("review")).get("step") == ident:
                 found[i] = event["review"]
             elif event.get("kind") == "step.carry" and body.get("id") == ident:
                 todo.append((body.get("originRound"), ident))
             elif event.get("kind") == "step.add" and body.get("id") == ident and body.get("from"):
-                if parent is None:
+                child, source = split_source([e for _, e in log], rid, ident)
+                if not child and body["from"] in planned:
+                    source = rid, body["from"]
+                if source is None or source[1] != body["from"]:
                     return None
-                todo.append(parent)
+                todo.append(source)
+            if event.get("kind") in ("step.add", "step.carry"):
+                planned.add(body.get("id"))
     return sorted(found.items())
 
 
@@ -227,8 +266,8 @@ def content_problem(reader, ledger, release, verdict, old_commit):
     pass then answers for every path the step's reviews named"""
     reviews = reviews_of(ledger, verdict["step"])
     if reviews is None:
-        return "the split this step came from is not in the event log, so its earlier reviews are unknown"
-    roots = set(verdict["fileRoots"]).union(*(review["fileRoots"] for _, review in reviews if recorded(review)))
+        return "the event log does not show which step this one came from, so its earlier reviews are unknown"
+    roots = set(verdict["fileRoots"]).union(*(reader.named(review) for _, review in reviews))
     try:
         missing = reader.left_out(sorted(roots), verdict["files"])
     except Unreadable as problem:
@@ -236,14 +275,26 @@ def content_problem(reader, ledger, release, verdict, old_commit):
                 "take out logs and other output)")
     if missing:
         return f"review.files leaves out {missing}, which is among the paths a review of this step named"
+    stated = "filesChanged" in verdict
     cleared = next(i for i, event in enumerate(ledger.log) if event is release)
     earlier = [review for i, review in reviews if i < cleared]
     # `old_commit` knows this round only; a carried step or a split child was reviewed in an earlier one
     if old_commit or any(review.get("sha") == verdict["sha"] for review in earlier):
-        if not earlier or not recorded(earlier[-1]):
-            return ("the last review before design clearance recorded no review.files, so nothing shows that the "
-                    "reviewed files changed")
+        if earlier and recorded(earlier[-1]):
+            if stated:
+                return (f"{UNUSED}: the last review before design clearance recorded the content, and the kernel "
+                        "compares it")
+        elif not stated and not earlier:
+            return ("no code review of this step is recorded before design clearance, so the kernel has no content to "
+                    "compare the files with. If they were made or changed for the cleared design, record this pass "
+                    "again with review.filesChanged=<what was made or changed in them>")
+        elif not stated:
+            return ("the last review before design clearance recorded no content of the reviewed files, so the kernel "
+                    "cannot tell whether they changed. If they did, record this pass again with "
+                    "review.filesChanged=<what changed in them since that review>")
         if not reader.changed(verdict["files"], [old for old in earlier if recorded(old)]):
             return "the reviewed files have the same content as in a review recorded before design clearance"
+    elif stated:
+        return f"{UNUSED}: the reviewed commit is a new one"
     verdict["fileRoots"] = sorted(roots)
     return None

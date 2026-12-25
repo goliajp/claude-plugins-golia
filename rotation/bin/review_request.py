@@ -47,6 +47,12 @@ def code_review(doc, events_log):
                 os.environ["AUTORUN_EVENT_PROJECT"], vcs_command()[0], verdict["sha"]).read(verdict["files"])
         except Unreadable as problem:
             raise Refused(f"review.files: {problem}") from problem
+    if "filesChanged" in verdict:
+        stated = verdict["filesChanged"]
+        if not isinstance(stated, str) or not stated.strip():
+            raise Refused("review.filesChanged says in words what changed in the files")
+        if "files" not in verdict or verdict.get("verdict") != "pass":
+            raise Refused("review.filesChanged goes with a pass that names review.files")
     if verdict.get("verdict") == "pass":
         ledger = Reviews(read_events(events_log), os.environ.get("ROTATION_REVIEW_ROUND"))
         state = calculate(ledger, verdict["step"])
