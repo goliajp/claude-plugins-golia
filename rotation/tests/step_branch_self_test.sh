@@ -21,7 +21,7 @@ fail=0
 skip=0
 eq() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); echo "ok   $BACKEND: $1"; else fail=$((fail + 1)); printf 'FAIL %s: %s\n     expected [%s], got [%s]\n' "$BACKEND" "$1" "$3" "$2"; fi; }
 run() {
-  env -u CODEX_THREAD_ID -u ROTATION_VCS -u ROTATION_ALT_BIN CLAUDE_CODE_SESSION_ID=s1 \
+  env -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID -u ROTATION_VCS -u ROTATION_ALT_BIN "$MANAGER=s1" \
     ROTATION_PROJECT_DIR="$REPO" ROTATION_STATE_DIR="$STATE" ROTATION_CONF="$TMP/conf" ROTATION_PROJECT_SH=/dev/null "$@"
 }
 step_cmd() { (cd "$REPO" && run bash "$BIN/step.sh" "$@"); }
@@ -73,7 +73,9 @@ PY
 }
 new_step() { step_cmd add "$1" --class general "work on $1" >/dev/null && step_cmd start "$@" >/dev/null || eq "step $1" fail ok; }
 
-cases() { # <own_work|foreign_work>
+cases() { # <own_work|foreign_work>, the first with a Claude session as the manager, the second with a Codex one
+  MANAGER=CLAUDE_CODE_SESSION_ID
+  [ "$1" = own_work ] || MANAGER=CODEX_THREAD_ID
   mkdir -p "$STATE" "$REPO/.claude/rotation"
   printf 'r-branch\n' > "$STATE/rotation.current"
   : > "$TMP/conf"
