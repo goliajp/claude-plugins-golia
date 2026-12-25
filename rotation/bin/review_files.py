@@ -11,6 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 from review_identity import fields
+from review_wording import wording_only
 
 # the list is one argument of a process: Linux takes at most 128 KiB for one
 LIST_BYTES = 100_000
@@ -222,9 +223,10 @@ def reviews_of(ledger, step):
     return sorted(found.items())
 
 
-def content_problem(reader, ledger, release, verdict, old_commit):
+def content_problem(reader, ledger, release, verdict, old_commit, on_branch=False):
     """why the review.files of a pass after the clearance event `release` do not count; None when they do, and the
-    pass then answers for every path the step's reviews named"""
+    pass then answers for every path the step's reviews named. `on_branch`: the commit was judged by the step's branch,
+    where files refused after the clearance are old as well"""
     reviews = reviews_of(ledger, verdict["step"])
     if reviews is None:
         return "the split this step came from is not in the event log, so its earlier reviews are unknown"
@@ -237,13 +239,17 @@ def content_problem(reader, ledger, release, verdict, old_commit):
     if missing:
         return f"review.files leaves out {missing}, which is among the paths a review of this step named"
     cleared = next(i for i, event in enumerate(ledger.log) if event is release)
-    earlier = [review for i, review in reviews if i < cleared]
+    earlier = [(i, review) for i, review in reviews if i < cleared
+               or on_branch and review.get("verdict") == "fail" and not wording_only(review)]
     # `old_commit` knows this round only; a carried step or a split child was reviewed in an earlier one
-    if old_commit or any(review.get("sha") == verdict["sha"] for review in earlier):
-        if not earlier or not recorded(earlier[-1]):
-            return ("the last review before design clearance recorded no review.files, so nothing shows that the "
+    if old_commit or any(i < cleared and review.get("sha") == verdict["sha"] for i, review in earlier):
+        if not earlier or not recorded(earlier[-1][1]):
+            when = "after" if earlier and earlier[-1][0] > cleared else "before"
+            return (f"the last review {when} design clearance recorded no review.files, so nothing shows that the "
                     "reviewed files changed")
-        if not reader.changed(verdict["files"], [old for old in earlier if recorded(old)]):
-            return "the reviewed files have the same content as in a review recorded before design clearance"
+        for when, until in (("recorded before", cleared), ("that failed after", len(ledger.log))):
+            # with those before it: a file renamed in between is no change
+            if not reader.changed(verdict["files"], [old for i, old in earlier if i < until and recorded(old)]):
+                return f"the reviewed files have the same content as in a review {when} design clearance"
     verdict["fileRoots"] = sorted(roots)
     return None

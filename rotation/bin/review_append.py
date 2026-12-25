@@ -76,7 +76,7 @@ def stale_problem(ledger, state, verdict, row, release_proof):
     if "files" in verdict:
         reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git",
                                verdict["sha"])
-        if problem := content_problem(reader, ledger, release, verdict, old_commit):
+        if problem := content_problem(reader, ledger, release, verdict, old_commit, bool(release_proof.get("old"))):
             return problem
     if old_commit:
         verdict["contentBasis"] = state.release_event

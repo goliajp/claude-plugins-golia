@@ -58,6 +58,10 @@ class Vcs:
     def tree(self, sha):
         return self.ask("rev-parse", "--verify", sha + "^{tree}")
 
+    def parents(self, sha):
+        rows = (self.ask("rev-list", "-n", "1", "--parents", sha) or "").split()
+        return rows[1:]
+
     def line(self, tip, base=None):
         """{commit: its first parent or None} from `tip` back along first parents, newest first, without what leads to
         `base`: the commits made on a branch, not those a merge brought in"""
@@ -92,24 +96,23 @@ class Vcs:
                 found.append(at)
         return found
 
-    def change(self, old, new):
-        """a digest of what `new` changes in `old`, the same wherever the change is applied: for each file its modes and
-        its removed and added lines, or the new content of a binary one. None for no change or no answer"""
+    def files(self, old, new):
+        """{file: rows} of what `new` changes in `old`: the modes of the file and its removed and added lines, or the new
+        content of a binary one"""
         def read():
-            text = self.run("diff", *(EXACT if self.git else ()), old, new)
-            files = changed(text) if text else None
-            return hashlib.sha256(b"\0".join(sorted(files))).hexdigest() if files else None
-        return self.once(("change", old, new), read)
+            return changed(self.run("diff", *(EXACT if self.git else ()), old, new) or b"")
+        return self.once(("files", old, new), read)
+
+    def change(self, old, new):
+        """a digest of what `new` changes in `old`, the same wherever the change is applied. None for no change or no
+        answer"""
+        digests = [hashlib.sha256(b"\n".join([name, *rows])).digest() for name, rows in self.files(old, new).items()]
+        return hashlib.sha256(b"\0".join(sorted(digests))).hexdigest() if digests else None
 
 
 def changed(text):
-    """one digest per file of a unified diff, without line numbers, context and the ids of text blobs"""
-    files, kept, index, left, right = [], None, b"", 0, 0
-
-    def close():
-        if kept is not None:
-            files.append(hashlib.sha256(b"\n".join(kept)).digest())
-
+    """{file: rows} of a unified diff, without line numbers, context and the ids of text blobs"""
+    files, kept, index, left, right = {}, None, b"", 0, 0
     for row in text.split(b"\n"):
         if left > 0 or right > 0:
             if row[:1] in (b"-", b"+"):
@@ -117,8 +120,7 @@ def changed(text):
             left -= row[:1] in (b"-", b" ", b"")
             right -= row[:1] in (b"+", b" ", b"")
         elif row.startswith(b"diff --"):
-            close()
-            kept, index = [row], b""
+            kept, index = files.setdefault(row, []), b""
         elif kept is None or not row:
             continue
         elif hunk := HUNK.match(row):
@@ -129,5 +131,4 @@ def changed(text):
             kept.append(index)
         elif row.startswith((b"old mode", b"new mode", b"new file", b"deleted file", b"rename ", b"\\ No newline")):
             kept.append(row)
-    close()
     return files

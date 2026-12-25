@@ -39,6 +39,10 @@ def code_review(doc, events_log):
     verdict["sha"] = full_commit(verdict["sha"], "review.sha")
     if {"contentBasis", "fileRoots", "line"} & verdict.keys():
         raise Refused("review.contentBasis, review.fileRoots and review.line are assigned by the kernel")
+    if "again" in verdict:
+        if verdict.get("verdict") != "pass":
+            raise Refused("review.again goes with a pass: it names the refused commit whose change the pass accepts")
+        verdict["again"] = full_commit(str(verdict["again"]), "review.again")
     if isinstance(verdict.get("categories"), str):
         verdict["categories"] = [word.strip() for word in verdict["categories"].split(",")]
     if "files" in verdict:
@@ -56,7 +60,8 @@ def code_review(doc, events_log):
             from step_vcs import Vcs
             vcs = vcs_command()
             doc["reviewBasis"] = {"release": state.release_event, **judge(
-                Vcs(vcs[2], vcs[0]), ledger, state, verdict["step"], verdict["sha"], "files" in verdict)}
+                Vcs(vcs[2], vcs[0]), ledger, state, verdict["step"], verdict["sha"], "files" in verdict,
+                again=verdict.get("again"))}
 
 
 def prepare(kind, doc, events_log):

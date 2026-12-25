@@ -3,7 +3,7 @@
 # branch recorded for the step. One run on a git repository and one on a native alt repository, with Codex
 # reviewers except in the last case, where Claude reviewers answer through the hooks.
 #
-# usage: step_branch_self_test.sh [git|alt] [own_work|foreign_work]     each part has a repository of its own
+# usage: step_branch_self_test.sh [git|alt] [own_work|foreign_work|refused_work|refused_later]     each part has a repository of its own
 # exit: 0 every case passed (an absent alt is a skip) · 1 otherwise
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -16,6 +16,7 @@ trap 'rm -rf "${TMP:?}"' EXIT
 export ALT_NO_DAEMON=1  # an altd started for the fixture would outlive its deleted repository
 . "$HERE/fixtures/worker_backend.sh"; worker_backend subagent
 . "$HERE/fixtures/step_branch_cases.sh"
+. "$HERE/fixtures/step_refused_cases.sh"
 pass=0
 fail=0
 skip=0
@@ -50,7 +51,10 @@ denied() {
 id() { "$VCS" -C "$REPO" rev-parse "$1"; }
 # commit <file> [--amend]: one commit on the branch checked out; prints its id
 commit() {
-  printf '%s\n' "$1 $RANDOM" >> "$REPO/$1"
+  local n
+  # not $RANDOM: in a nested subshell bash 3.2 repeats it, and equal lines are an equal change
+  n=$(($(cat "$TMP/lines" 2>/dev/null || echo 0) + 1)); echo "$n" > "$TMP/lines"
+  printf '%s\n' "$1 $n" >> "$REPO/$1"
   (cd "$REPO" && "$VCS" add "$1" && "$VCS" commit ${2:+"$2"} -m "feat: $1") >/dev/null 2>&1 || echo "commit $1 failed" >&2
   id HEAD
 }
@@ -81,7 +85,7 @@ PY
 }
 new_step() { step_cmd add "$1" --class general "work on $1" >/dev/null && step_cmd start "$@" >/dev/null || eq "step $1" fail ok; }
 
-cases() { # <own_work|foreign_work>, the first with a Claude session as the manager, the second with a Codex one
+cases() { # <part>, own_work with a Claude session as the manager, the others with a Codex one
   MANAGER=CLAUDE_CODE_SESSION_ID
   [ "$1" = own_work ] || MANAGER=CODEX_THREAD_ID
   mkdir -p "$STATE" "$REPO/.claude/rotation"
@@ -284,18 +288,26 @@ ALT=$(command -v alt || true)
 if [ "$ONLY" != git ] && [ -z "$ALT" ]; then
   skip=$((skip + 1)); echo "SKIP native alt: no alt on PATH"
 fi
-for part in ${2:-own_work foreign_work}; do
-  if [ "$ONLY" != alt ]; then
-    BACKEND=git REPO="$TMP/git-$part" STATE="$TMP/state-git-$part" VCS=git
-    git init -q -b develop "$REPO"
-    cases "$part"
-  fi
-  if [ "$ONLY" != git ] && [ -n "$ALT" ]; then
-    BACKEND=alt REPO="$TMP/alt-$part" STATE="$TMP/state-alt-$part" VCS=$ALT
-    mkdir -p "$REPO"
-    (cd "$REPO" && "$ALT" init >/dev/null 2>&1)
-    cases "$part"
-  fi
+# git and alt run at once, each with files of its own; what they print comes in order
+one() { # <git|alt> <part>
+  BACKEND=$1 REPO="$TMP/$1-$2" STATE="$TMP/state-$1-$2" VCS=git
+  pass=0 fail=0 TMP="$TMP/files-$1-$2"
+  mkdir -p "$TMP" "$REPO"
+  if [ "$1" = git ]; then git init -q -b develop "$REPO"; else VCS=$ALT; (cd "$REPO" && "$ALT" init >/dev/null 2>&1); fi
+  cases "$2"
+  echo "$pass $fail" > "$TMP/count"
+}
+for part in ${2:-own_work foreign_work refused_work refused_later}; do
+  backends=""
+  [ "$ONLY" = alt ] || backends="git"
+  { [ "$ONLY" = git ] || [ -z "$ALT" ]; } || backends="$backends alt"
+  for backend in $backends; do (one "$backend" "$part") > "$TMP/$backend-$part.out" 2>&1 & done
+  wait
+  for backend in $backends; do
+    cat "$TMP/$backend-$part.out"
+    read -r passed failed < "$TMP/files-$backend-$part/count" || { passed=0 failed=1; echo "FAIL $backend: $part did not end"; }
+    pass=$((pass + passed)) fail=$((fail + failed))
+  done
 done
 
 echo "step_branch_self_test: $pass passed, $fail failed, $skip skipped"

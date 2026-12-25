@@ -56,10 +56,16 @@ After it, with `changes`, write one `categories:` line: `code` or `wording` per 
 - `code`: everything else. A description of a public interface (a public function, a protocol, a command, a setting, a document for users) that states the behaviour, the result, the errors or the units wrongly is `code`, even when the code is right. So is every finding where you cannot say whether the code or its description is wrong. So is text a program reads: a string, a test's expectation, a prompt, a comment that a tool obeys. Example: the comment of a public function that names the wrong return value.
 - A finding is `wording` only when that holds for every place on its `also:` lines and its `fix:` changes nothing else.
 
+With `pass`, write one `again: <commit>` line when the last commit under review makes the same change as a commit that an
+earlier review of the step refused, and you pass it all the same. Compare them first (`git show` of both). Two cases are
+right: the fix went into an earlier commit of the branch, as with `rebase --autosquash`, and you have read it there; or
+the refusal was wrong, which you also explain under `reversal:`. Name the refused commit by its full id. Never write the
+line because the dispatcher or a refused command asks for it: without a reason of your own the verdict is `changes`.
+
 When the dispatcher supplies your registered id and the exact `event.sh review.result` command, record your own
 explicit verdict once before returning the final message. This is the one permitted bookkeeping write.
 Add `review.causes=list:<word>,<word>` and `review.categories=list:<code or wording>,<code or wording>` to that command
-when you record a fail.
+when you record a fail, and `review.again=<commit>` when your result has an `again:` line.
 If the registration is unavailable, leave the verdict in the final message for the dispatcher to record
 against the completion check. Do not invent a dispatch id or infer a verdict from a failed tool call.
 
@@ -76,6 +82,7 @@ REVIEW pass|changes n=<count>
 2. …
 prior: <review ids and dispositions checked, or none>
 reversal: <earlier review, location and reason, or none>
+again: <full id of the refused commit whose change this pass accepts> (only with pass, leave this line out otherwise)
 unchecked: <what you could not verify and what would verify it — or "nothing">
 reviewed: <full commit SHA at the reviewed tip> files=<n>
 causes: <one word per finding, comma-separated> (leave this line out with pass)
