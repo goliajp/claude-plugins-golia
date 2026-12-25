@@ -20,6 +20,7 @@
 # exit: 0 · 2 usage. Callers (step.sh, adapter_run.sh, event.sh) never let it change their own exit code.
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 

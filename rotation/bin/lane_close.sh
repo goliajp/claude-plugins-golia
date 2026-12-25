@@ -54,6 +54,7 @@
 #       in a commit message or a missing handoff section, the precheck, the hook, the trigger gate) · 2 usage · 3 merge conflict
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MERGE_FROM_ARG=""
 if [ "${1:-}" = --merge-from ]; then

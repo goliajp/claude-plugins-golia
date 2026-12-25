@@ -47,34 +47,38 @@
 #   step.sh replan <id> --plan .claude/bundles/main/parser/r2.plan.md#s3
 #                                     the step continues under a new plan version (step.replan from → to), using the same path rules as add
 #   step.sh drop <id> <reason...>     will not be done this round; the reason goes to the handoff
-#   step.sh list [--json | --all]     the round's steps in order: [x] done, [>] started, [-] dropped, [!] failed,
-#                                     [ ] planned; --all lists open steps of earlier rounds first
+#   step.sh list [--all] [--json]     the round's steps in order: [x] done, [>] started, [-] dropped, [!] failed,
+#                                     [ ] planned; --all lists open steps of earlier rounds first,
+#                                     --json prints the same steps as a JSON list
 #   step.sh next                      the first step that is neither done nor dropped (its last note with it);
 #                                     prints nothing and exits 1 when none is left
 #
-# `-h` or `--help` in place of the id or the text prints this and records nothing; another unknown option there is
-# refused. Text that begins with an option goes after `--`.
+# `-h` or `--help` anywhere before a `--` prints this and records nothing; another unknown option in place of the id
+# or the text is refused. Text that begins with an option, or holds one of those two words, goes after `--`.
 #
 # done and fail run the arbiter (arbiter.sh) on the step; its line is advice and its failure never changes
 # this script's exit code. exit: 0 · 1 nothing left (next) · 2 usage or an id not planned / planned twice / closed twice
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-usage() { echo "usage: step.sh add|start|retry|branch|note|reword|done|fail|replan|drop|rule <id> [options] [text...] | list [--json|--all] | next" >&2; exit 2; }
-help() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SCRIPT_DIR/step.sh"; exit 0; }
+usage() { echo "usage: step.sh add|start|retry|branch|note|reword|done|fail|replan|drop|rule <id> [options] [text...] | list [--all] [--json] | next" >&2; exit 2; }
 [ "$#" -ge 1 ] || usage
 CMD=$1; shift
-case "$CMD:${1:-}" in -h:*|--help:*|*:-h|*:--help) help ;; esac
 RID=$(autorun_current_rotation_id)
 view() { python3 "$SCRIPT_DIR/step_lib.py" view "$EVENTS_LOG" "$RID" "$@"; }
 
 case "$CMD" in
   list)
-    case "${1:-}" in --json) view json ;; --all) view all "$PROJECT_DIR" ;; *) view list "$PROJECT_DIR" ;; esac
+    ALL=""; FORMAT=list
+    for arg in "$@"; do
+      case "$arg" in --all) ALL=all ;; --json) FORMAT=json ;; '') ;; *) usage ;; esac
+    done
+    case "$ALL$FORMAT" in json) view json ;; alljson) view all-json ;; alllist) view all "$PROJECT_DIR" ;; *) view list "$PROJECT_DIR" ;; esac
     exit 0 ;;
-  next) view next; exit $? ;;
+  next) [ "$#" -eq 0 ] || usage; view next; exit $? ;;
   add|start|retry|branch|note|reword|done|fail|replan|drop|rule) ;;
   *) usage ;;
 esac
@@ -84,6 +88,7 @@ case "$ID" in ''|-*|*[!A-Za-z0-9._-]*) echo "step.sh: id '$ID' must be letters, 
 
 CLASS=""; PLAN=""; BY=""; AS=""; BRANCH=""; BASE=""; WORKTREE=""; TIER=""; FINAL=0; INTO=""; FROM=""; REASON=""; CHANGES=""; CLAIMS=(); WORDS=()
 while [ "$#" -gt 0 ]; do
+  [ "$#" -gt "$LITERAL_ARGS" ] || { WORDS+=("$@"); break; }
   # in the text of another command the word is text
   if [ "$CMD:$1" = branch:--base ]; then
     [ "$#" -ge 2 ] && [ -n "$2" ] || usage
@@ -106,7 +111,6 @@ while [ "$#" -gt 0 ]; do
       # with a blank in it, it is a sentence about the option; a claim is refused all the same: it may list globs
       case "$1" in --claim=*) ;; *[[:space:]]*) WORDS+=("$1"); shift; continue ;; esac
       echo "step.sh: '$1' is not read as an option, nothing recorded: write ${1%%=*} <value> (as text it goes after --)" >&2; exit 2 ;;
-    -h|--help) [ "${#WORDS[@]}" -gt 0 ] || help; WORDS+=("$1"); shift ;;
     --[a-z]*) [ "${#WORDS[@]}" -gt 0 ] || case "$1" in *[!a-z0-9-]*) ;; *) echo "step.sh: unknown option '$1', nothing recorded (text that begins with one goes after --)" >&2; exit 2 ;; esac
       WORDS+=("$1"); shift ;;
     *) WORDS+=("$1"); shift ;;

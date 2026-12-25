@@ -42,6 +42,7 @@
 #               open · 2 usage · 3 refused · 6 a helper could not be confirmed gone, or the cancel not recorded
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 . "$SCRIPT_DIR/lane_lib.sh"

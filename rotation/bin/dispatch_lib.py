@@ -33,6 +33,13 @@ gets it.
 
 Review stops also record pause/terminal evidence and bind it to the dispatch rotation.
 """
+if __name__ == '__main__':
+    # before the imports and the environment they read
+    import sys
+    sys.dont_write_bytecode = True
+    from cli_help import show_help
+    show_help(__doc__)
+
 import hashlib, json, os, re, secrets, sys
 
 sys.dont_write_bytecode = True  # the kernel directory is the installed plugin; leave no __pycache__ in it

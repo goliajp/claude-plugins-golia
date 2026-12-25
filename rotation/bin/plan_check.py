@@ -6,6 +6,13 @@ usage: plan_check.py <plan file> [--base <sha>] [--repo <dir>]
   --base   the sha the references are resolved at (default: the plan's own `base:` line)
 exit: 0 pass · 1 findings (one `FAIL <step|plan> <what>` line each) · 2 usage
 """
+if __name__ == '__main__':
+    # before the imports and the environment they read
+    import sys
+    sys.dont_write_bytecode = True
+    from cli_help import show_help
+    show_help(__doc__)
+
 import fnmatch
 import os
 import re

@@ -23,6 +23,8 @@
 #       configuration · 3 manual without a terminal
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
+at_most 1 "$@"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"

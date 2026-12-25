@@ -17,6 +17,7 @@
 # exit: 0 written / matches / listed · 1 --check found a mismatch · 2 usage or a table error
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 KDIR="$(cd "$(dirname "$0")/.." && pwd)"
 MODE=write
 case "$#:${1:-}" in

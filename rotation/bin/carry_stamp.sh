@@ -24,7 +24,9 @@
 # exit: 0 carried (or already carried to this head) · 1 refused · 2 usage
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 [ "$#" -eq 3 ] || { echo "usage: carry_stamp.sh <x> <head-sha> <reason>" >&2; exit 2; }
+refuse_options "$@"
 X=$1; HEAD_SHA=$2; REASON=$3
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"

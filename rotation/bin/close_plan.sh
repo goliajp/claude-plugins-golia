@@ -30,6 +30,7 @@
 # exit: 0 planned (or verdict already present) · 2 cannot plan
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"
@@ -42,7 +43,7 @@ export ROTATION_VERDICT_DIR="${ROTATION_VERDICT_DIR:?project.sh must set ROTATIO
 export ROTATION_ROTATIONS_LOG="$ROTATIONS_LOG"
 export ROTATION_EVENTS_LOG="$EVENTS_LOG"
 
-out=$(python3 "$SCRIPT_DIR/close_lib.py" plan "$@")
+out=$(HARDEV_LITERAL_ARGS="$LITERAL_ARGS" python3 "$SCRIPT_DIR/close_lib.py" plan "$@")
 rc=$?
 printf '%s\n' "$out"
 [ "$rc" -eq 0 ] || exit "$rc"

@@ -18,11 +18,18 @@
 # After `--` every argument goes to the script untouched (the shims `init.sh --shims hardev` writes use it,
 # so an old spelling keeps its exact meaning).
 #
+# -h or --help anywhere before a `--` prints the command's rows and its script's own usage, and runs nothing. It is
+# answered here, not by the project's pinned kernel, which may be one that runs the command instead. A `--` right after
+# the noun or the verb is a shim's: the script then reads its arguments as if called directly, --help included. After
+# any other argument, what follows `--` is text, and so it is right after `account switch` and `manager stop`, whose
+# arguments are text from the first on.
+#
 # HARDEV_DRY_RUN=1 prints what would be exec'd (one `hardev-dry-run:` line) and exits 0.
 #
 # exit: the script's exit code · 2 usage (unknown noun or verb, --json where the script has none)
 
 set -u
+unset HARDEV_LITERAL_ARGS
 
 ORIGINAL_ARGS=("$@")
 self=$0
@@ -45,9 +52,10 @@ usage() {
 rows() { grep -v '^#' "$TABLE" | grep -v '^$'; }
 
 print_help() {
-  local only=${1:-}
-  rows | awk -F'\t' -v only="$only" '
+  local only=${1:-} verb=${2:-}
+  rows | awk -F'\t' -v only="$only" -v verb="$verb" '
     only != "" && $1 != only { next }
+    verb != "" && $2 != verb { next }
     {
       cmd = $1 ($2 == "-" ? "" : " " $2)
       if ($9 != "") cmd = cmd " " $9
@@ -57,6 +65,51 @@ print_help() {
     }'
 }
 
+has_noun() { rows | cut -f1 | grep -xF -- "$1" >/dev/null; }
+lookup() { rows | awk -F'\t' -v n="$NOUN" -v v="$1" '$1 == n && $2 == v { print; exit }'; }
+
+asks_help() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in --) return 1 ;; -h|--help) return 0 ;; esac
+  done
+  return 1
+}
+
+# the rows a call names, then the usage of their script; a noun of several scripts prints its rows alone
+command_help() {
+  local verb="" row scripts words=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --) break ;;
+      --lane|--project) case "${2:-}" in -h|--help|--|'') shift ;; *) shift 2 ;; esac ;;
+      -*) shift ;;
+      *) words+=("$1"); shift ;;
+    esac
+  done
+  [ "${words[0]:-}" != help ] || words=(${words[@]+"${words[@]:1}"})
+  NOUN=${words[0]:-}
+  [ -n "$NOUN" ] || { print_help; return; }
+  if ! has_noun "$NOUN"; then
+    echo "hardev: unknown command '$NOUN'" >&2
+    print_help
+    return
+  fi
+  row=""
+  [ -z "${words[1]:-}" ] || row=$(lookup "${words[1]}")
+  if [ -n "$row" ]; then
+    verb=${words[1]}
+    scripts=$(printf '%s\n' "$row" | cut -f3)
+  else
+    scripts=$(rows | awk -F'\t' -v n="$NOUN" '$1 == n { print $3 }' | sort -u)
+    [ -z "$(lookup -)" ] || scripts=$(lookup - | cut -f3)
+  fi
+  print_help "$NOUN" "$verb"
+  case "$scripts" in -|*$'\n'*) return ;; esac
+  echo
+  bash "$BIN/$scripts" --help
+}
+
 LANE_OPT=""
 LANE_SET=0
 PROJECT_OPT=""
@@ -64,6 +117,7 @@ JSON=0
 POS=()
 RAW=()
 RAW_SET=0
+case "$#:${1:-}" in 1:-h|1:--help) ;; *) if asks_help "$@"; then command_help "$@"; exit; fi ;; esac
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --) shift; RAW=("$@"); RAW_SET=1; break ;;
@@ -149,15 +203,21 @@ if [ "$LANE_SET" -eq 1 ]; then
   case "$LANE_OPT" in ''|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) die "--lane must match [a-z0-9-]+, got '$LANE_OPT'" ;; esac
 fi
 
-case "$NOUN" in help|-h|--help) print_help "${POS[0]:-}"; exit 0 ;; esac
-rows | awk -F'\t' -v n="$NOUN" '$1 == n { f = 1 } END { exit !f }' || { echo "hardev: unknown command '$NOUN'" >&2; print_help >&2; exit 2; }
+case "$NOUN" in
+  help|-h|--help)
+    [ "${#POS[@]}" -le 1 ] || die "usage: hardev help [NOUN]"
+    [ "${#POS[@]}" -eq 0 ] || has_noun "${POS[0]}" || die "help: unknown command '${POS[0]}'"
+    print_help "${POS[0]:-}"; exit 0 ;;
+esac
+has_noun "$NOUN" || { echo "hardev: unknown command '$NOUN'" >&2; print_help >&2; exit 2; }
 
 # the verb: the next word, from before `--` or (for a shim's call) the first word after it; a word that is
 # not a verb of the noun falls to the noun's `-` row when it has one (an argument of the script), and is an
 # error when it came before `--` and the noun has no `-` row
-lookup() { rows | awk -F'\t' -v n="$NOUN" -v v="$1" '$1 == n && $2 == v { print; exit }'; }
 ROW=""
+VERB_GIVEN=0
 if [ "${#POS[@]}" -ge 1 ]; then
+  VERB_GIVEN=1
   next=${POS[0]}
   if [ "$next" = help ]; then print_help "$NOUN"; exit 0; fi
   case "$next" in -*) ;; *) ROW=$(lookup "$next"); [ -z "$ROW" ] || POS=("${POS[@]:1}") ;; esac
@@ -174,6 +234,7 @@ if [ "${#POS[@]}" -ge 1 ]; then
 elif [ "$RAW_SET" -eq 1 ] && [ "${#RAW[@]}" -ge 1 ]; then
   case "${RAW[0]}" in -*) ;; *) ROW=$(lookup "${RAW[0]}"); [ -z "$ROW" ] || RAW=("${RAW[@]:1}") ;; esac
   [ -n "$ROW" ] || ROW=$(lookup -)
+  if [ -z "$ROW" ] && asks_help ${RAW[@]+"${RAW[@]}"}; then command_help "$NOUN"; exit; fi
   [ -n "$ROW" ] || { echo "hardev: unknown verb '${RAW[0]}' for '$NOUN'" >&2; print_help "$NOUN" >&2; exit 2; }
 else
   ROW=$(lookup -)
@@ -264,6 +325,11 @@ if [ "${HARDEV_DRY_RUN:-}" = 1 ]; then
   exit 0
 fi
 
+# text after a `--` of the caller's own stays text; one right after the noun or the verb is a shim's
+TEXT_FROM=${#POS[@]}
+case "$VERB_GIVEN:$LABEL" in "1:account switch"|"1:manager stop") TEXT_FROM=1 ;; esac
+# --json, put after them, is counted with them
+[ "$TEXT_FROM" -eq 0 ] || [ "${#RAW[@]}" -eq 0 ] || export HARDEV_LITERAL_ARGS=$((${#RAW[@]} + JSON))
 if [ "$R_SCRIPT" = "-" ]; then
   self_cmd
   exit 0

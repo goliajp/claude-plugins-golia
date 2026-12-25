@@ -25,6 +25,7 @@
 # exit: 0 recorded · 1 the mechanical check failed · 2 usage, a refused start, a file missing
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 # the head the lane is judged at: its own branch in a lane, not the main tree's HEAD
@@ -34,7 +35,7 @@ if [ "${1:-}" = check ]; then
   export ROTATION_BUNDLE_WORKTREES ROTATION_BUNDLE_PROJECT="$PROJECT_DIR"
   if [ -n "$ROTATION_LANE" ]; then export ROTATION_BUNDLE_BRANCH="${ROTATION_BASE_BRANCH:-}"; fi
 fi
-ROTATION_HEAD="$ROTATION_HEAD" ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" \
+HARDEV_LITERAL_ARGS="$LITERAL_ARGS" ROTATION_HEAD="$ROTATION_HEAD" ROTATION_CLAUDE_DIR="$CLAUDE_DIR" ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}" \
   ROTATION_EVENT_SH="$SCRIPT_DIR/event.sh" ROTATION_WINDOW_LOGS="$(autorun_window_logs)" \
   ROTATION_BUNDLE_VCS="$ROTATION_VCS_BIN" ROTATION_BUNDLE_CHECK_CMD="${ROTATION_BUNDLE_CHECK_CMD:-}" \
   ROTATION_REPO="${ROTATION_REPO:-$PROJECT_DIR}" exec python3 "$SCRIPT_DIR/bundle_lib.py" "$@"

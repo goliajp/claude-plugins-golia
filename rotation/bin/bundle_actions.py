@@ -55,7 +55,8 @@ def checked_reading(page, head, version):
 
 
 def fields(verb, args, directory, current, head, rel):
-    p = argparse.ArgumentParser(prog=f"hardev bundle {verb}")
+    # --help was answered before; one that comes here stood after a `--`
+    p = argparse.ArgumentParser(prog=f"hardev bundle {verb}", add_help=False)
     p.add_argument("bundle")
     if verb in ("revise", "park"):
         p.add_argument("--basis", required=True)

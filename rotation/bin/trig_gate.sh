@@ -42,7 +42,7 @@
 #                            Agent-Origin line. Always on.
 #
 # Usage:
-#   trig_gate.sh
+#   trig_gate.sh [--commits]     --commits: only the checks of the round's commits so far (TRIG-10..12, the batch)
 #
 # No arguments — gate inputs are HEAD, rotations.jsonl tail, handoff
 # content (all resolved via lib.sh) and rotation.conf.
@@ -68,6 +68,8 @@
 # `stats.sh --suggest` turns the observed rows into thresholds.
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
+[ "$#" -eq 1 ] && [ "$1" = --commits ] || at_most 0 "$@"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
