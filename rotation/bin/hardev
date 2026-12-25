@@ -28,6 +28,7 @@
 # exit: the script's exit code · 2 usage (unknown noun or verb, --json where the script has none)
 
 set -u
+unset HARDEV_LITERAL_ARGS
 
 ORIGINAL_ARGS=("$@")
 self=$0
@@ -230,7 +231,7 @@ if [ "${#POS[@]}" -ge 1 ]; then
 elif [ "$RAW_SET" -eq 1 ] && [ "${#RAW[@]}" -ge 1 ]; then
   case "${RAW[0]}" in -*) ;; *) ROW=$(lookup "${RAW[0]}"); [ -z "$ROW" ] || RAW=("${RAW[@]:1}") ;; esac
   [ -n "$ROW" ] || ROW=$(lookup -)
-  if [ -z "$ROW" ] && asks_help "${RAW[@]}"; then command_help "$NOUN"; exit; fi
+  if [ -z "$ROW" ] && asks_help ${RAW[@]+"${RAW[@]}"}; then command_help "$NOUN"; exit; fi
   [ -n "$ROW" ] || { echo "hardev: unknown verb '${RAW[0]}' for '$NOUN'" >&2; print_help "$NOUN" >&2; exit 2; }
 else
   ROW=$(lookup -)
@@ -322,7 +323,6 @@ if [ "${HARDEV_DRY_RUN:-}" = 1 ]; then
 fi
 
 # text after a `--` of the caller's own stays text; one right after the noun or the verb is a shim's
-unset HARDEV_LITERAL_ARGS
 [ "${#POS[@]}" -eq 0 ] || [ "$RAW_SET" -eq 0 ] || export HARDEV_LITERAL_ARGS=1
 if [ "$R_SCRIPT" = "-" ]; then
   self_cmd

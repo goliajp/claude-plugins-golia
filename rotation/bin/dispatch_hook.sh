@@ -25,7 +25,7 @@
 # policy check, so it is refused if the check fails or the selected release does not have the type.
 set -u
 . "$(dirname "$0")/help.sh" || exit 1
-(at_most 0 "$@") || exit 1
+(refuse_options "$@") || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # a project on a release runs the release's copy of this hook (exec, nothing below runs here)
 # Keep trailing newlines through command substitution and forward without adding one.

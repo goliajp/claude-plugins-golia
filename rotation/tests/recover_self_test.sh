@@ -601,7 +601,7 @@ expect_eq "refused manager events were not written" "$(wc -l < "$EV" | tr -d ' '
 RT="$TMP/reaper"; mkdir -p "$RT/kernel"
 ln -s /bin/bash "$RT/claude-sim"
 printf '#!/bin/bash\nsleep 300\n' > "$RT/kernel/watchdog.sh"
-cp "$BIN/kill_stray_shells.sh" "$BIN/remote_kill.py" "$BIN/vcs.sh" "$BIN/proc_lib.py" "$RT/kernel/"
+cp "$BIN/kill_stray_shells.sh" "$BIN/help.sh" "$BIN/cli_help.py" "$BIN/remote_kill.py" "$BIN/vcs.sh" "$BIN/proc_lib.py" "$RT/kernel/"
 REV="$RT/events.jsonl"
 sleep 300 & outside=$!
 # registrations as the kernel writes them, {pid, what} only, stamped after the shell started; `old` is one stamped
