@@ -29,17 +29,10 @@ SH
   (unset CLAUDE_PID; exec "$TMP/cli/$cli" "$TMP/$name.session.sh" 2>/dev/null) &
   echo $! > "$TMP/$name.session"
   disown $!
-  until grep -q "helper wait $ident" "$EV" && [ -s "$TMP/$name.pids" ] \
-    && waiting_pid "$(cut -d' ' -f1 "$TMP/$name.pids")" || [ $i -gt 100 ]; do sleep 0.1; i=$((i + 1)); done
-  sleep 0.5  # its first look at marspot's list
+  until [ -s "$TMP/$name.pids" ] && waiting_pid "$(cut -d' ' -f1 "$TMP/$name.pids")" || [ $i -gt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  sleep 1  # its first look at marspot's list
 }
-waiting_pid() {
-  python3 - "$EV" "$1" <<'PY'
-import json, sys
-with open(sys.argv[1]) as f:
-    sys.exit(not any((e.get("process") or {}).get("pid") == int(sys.argv[2]) for e in map(json.loads, f)))
-PY
-}
+waiting_pid() { ps -o command= -p "$1" | grep -q '[h]elper_wait\.py'; }
 # drop <name> <parent | session>: kill that caller, and the reader of the wait's output
 drop() {
   local victim

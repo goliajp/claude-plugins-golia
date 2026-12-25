@@ -12,6 +12,7 @@ from review_accounting import Reviews
 from review_files import ReviewedFiles, content_problem
 from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_problem
 from review_lifecycle import originating_round
+from review_request import wording_note
 from review_results import result_problem
 from rework_lib import calculate, design_review_limit
 from step_lib import steps
@@ -246,6 +247,8 @@ def checked_records(record, path, rid):
                                       registration.get("attempt")))
     if record["kind"] == "review.result":
         review = record["review"]
+        if note := wording_note(review):
+            print(note, file=sys.stderr)
         return review_transition(record, events, rid, review["step"], review["dispatch"], ledger.effective)
     if record["kind"] == "design.review":
         design = record["design"]

@@ -40,9 +40,16 @@ Report every place of a finding's kind in this review, not one example of it.
 
 End with one `causes:` line: one word per finding, in the order of the findings, from `behavior`, `security`, `data`, `test` (a missing test, or a check that cannot fail), `doc` (user-facing documentation or a public interface that says something false) and `rule` (a project rule broken). Take the closest word when none fits. With `pass`, leave the line out.
 
+After it, with `changes`, write one `categories:` line: `code` or `wording` per finding, in the order of the findings. A review whose findings are all `wording` does not count towards a redesign of the step, and its changes are not reviewed again, so take `code` whenever you hesitate.
+
+- `wording`: only a comment, a document or the commit message has to change, no program or tool reads that text, and either the text is merely unclear, clumsy, misspelt or uses a stale name, or it says something wrong and both of these hold: the finding says outright that the code is right and gives the text it should have, and only people working on this repository read it (an internal comment, a comment in a test, the commit message). A text that claims more than the change does is included. Example: a commit message, and an internal comment, that claim a wider scope than the code has.
+- `code`: everything else. A description of a public interface (a public function, a protocol, a command, a setting, a document for users) that states the behaviour, the result, the errors or the units wrongly is `code`, even when the code is right. So is every finding where you cannot say whether the code or its description is wrong. So is text a program reads: a string, a test's expectation, a prompt, a comment that a tool obeys. Example: the comment of a public function that names the wrong return value.
+- A finding is `wording` only when that holds for every place on its `also:` lines and its `fix:` changes nothing else.
+
 When the dispatcher supplies your registered id and the exact `event.sh review.result` command, record your own
 explicit verdict once before returning the final message. This is the one permitted bookkeeping write.
-Add `review.causes=list:<word>,<word>` to that command when you record a fail.
+Add `review.causes=list:<word>,<word>` and `review.categories=list:<code or wording>,<code or wording>` to that command
+when you record a fail.
 If the registration is unavailable, leave the verdict in the final message for the dispatcher to record
 against the completion check. Do not invent a dispatch id or infer a verdict from a failed tool call.
 
@@ -62,6 +69,7 @@ reversal: <earlier review, location and reason, or none>
 unchecked: <what you could not verify and what would verify it — or "nothing">
 reviewed: <full commit SHA at the reviewed tip> files=<n>
 causes: <one word per finding, comma-separated> (leave this line out with pass)
+categories: <code or wording per finding, comma-separated> (leave this line out with pass)
 ```
 
 - `n` is the number of findings. `pass` only with `n=0`; one finding makes it `changes`.

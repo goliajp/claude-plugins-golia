@@ -116,6 +116,10 @@ each manager session's loaded plugin are on the release being enabled.
    observe. Require rejection and an unchanged decision log. Use native
    subagents or the documented environment setup for standalone launches.
 
+Before switching a lane to enforce, have its current manager register again with `hardev manager start` (with `--lane`
+where it applies) until `hardev manager check` says `MANAGER OK`. Enforce reads only registrations with a proof:
+without one, [`hardev next`](watch.md) asks the owner to launch another manager beside the one at work.
+
 After a Claude Code upgrade, repeat the isolated real-session validation for
 foreground, background, nested and worktree agents. Check rejection without a
 decision write, removal after successful and failed Bash calls, and expiry

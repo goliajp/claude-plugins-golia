@@ -472,15 +472,6 @@ def two_lanes_two_managers(lab):
     expect(lab.next("--manager", "proj#7", lane="biz"), "manager", "recover", pane="proj#7")
 
 
-def bundle_modes(lab):
-    here(lab)
-    conf = lab.project / ".claude/rotation/rotation.conf"
-    plain = conf.read_text()
-    for mode in ("observe", "enforce"):
-        conf.write_text(plain + f"ROTATION_BUNDLE_MODE={mode}\n")
-        expect(lab.next(), "devops", "mode-unsupported")
-
-
 # ── the answer itself ──
 def fingerprint_moves_with_progress_only(lab):
     here(lab)

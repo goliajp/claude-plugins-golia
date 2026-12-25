@@ -62,6 +62,7 @@ step.add	executor	yes	step.id	step.sh
 step.start	executor	yes	step.id	step.sh
 step.note	executor	yes	step.id	step.sh
 step.done	executor	yes	step.id	step.sh
+step.reword	executor	yes	step.id step.sha step.changes	step.sh reword: what was changed for a review whose findings are all wording; review and reviewed come from the kernel
 step.drop	executor	yes	step.id	step.sh
 step.plan	executor	yes	-	older executors' step list
 step.try	executor	no	step.id step.try step.attempt	step.sh start / retry: a record of the execution count
@@ -72,7 +73,7 @@ step.features	job	no	step.id step.source	step.sh at done / fail: computed from t
 step.misclassified	job	no	step.id step.direction	step.sh at done / fail
 step.reclass	job	no	step.id step.from step.to	step.sh
 arbiter.suggest	job	no	arbiter.key arbiter.action arbiter.step	arbiter.sh
-review.result	executor	no	review.step review.verdict review.reviewer	a reviewer's verdict on a step
+review.result	executor	no	review.step review.verdict review.reviewer	a reviewer's verdict on a step; review.categories: code or wording for each finding, a fail of wording only does not count towards a redesign
 review.rejected	job	no	reviewRejection.reason	A refused review result and its linkage evidence
 review.unlinked	job	no	reviewUnlinked.verdict	An explicit advisory verdict without a dispatch step or try
 debug.result	executor	no	debug.step debug.cause	rotation:debug's finding

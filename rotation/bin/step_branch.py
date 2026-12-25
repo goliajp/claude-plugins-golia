@@ -147,8 +147,7 @@ def judge(vcs, ledger, state, step, sha, with_files, hints=True):
     release = ledger.events[state.released]
     tree = vcs.commit(release.get("head"))
     on_tree = vcs.ancestor(tree, sha) and (with_files or sha != tree)
-    known = [line for line in current(ledger.events, step, state.released)
-             if line["cause"] != "try" or line["branch"] != vcs.round_branch()]
+    known = in_force(vcs, ledger, state, step)
     if not known and on_tree:
         return {"ok": True}
 
@@ -162,18 +161,10 @@ def judge(vcs, ledger, state, step, sha, with_files, hints=True):
         command, why = recording(vcs, ledger, state, step, name, sha, with_files)
         return f"; {text}: {command}" if command else f"; recording it would not help: {why}"
 
-    cleared = next(i for i, event in enumerate(ledger.log) if event is release)
-    old = {commit for _, commit in reviewed(vcs, ledger, step, cleared)}
-    old |= {line["head"] for _, line in lines(ledger.events, step) if line["cause"] == "clearance"}
-    bases = {line["base"] for _, line in lines(ledger.events, step)}
-    content = sha if sha in old or sha == tree else None
-    if not content:
-        if any(vcs.ancestor(sha, commit) for commit in (*old, tree)):
-            return refused("lies in the history the step had at the clearance")
-        content = same_content(vcs, old, bases, sha)
-    if content and not with_files:
-        what = "was already there" if content == sha else f"changes nothing against {content[:9]}, which was already there"
-        return refused(f"{what} at the clearance ({FILES})")
+    old = heads_before(vcs, ledger, step, release)
+    content, why = already_there(vcs, ledger, step, old, tree, sha)
+    if why and not (content and with_files):
+        return refused(why)
     if not known:
         command, why = recording(vcs, ledger, state, step, sha, sha, with_files)
         return {"ok": False, "why": f"{GENERIC} ({FILES}; {HINT if command else why})"}
@@ -187,6 +178,47 @@ def judge(vcs, ledger, state, step, sha, with_files, hints=True):
     if on_tree and sha in vcs.line(vcs.commit(vcs.round_ref) or tree):
         return {"ok": True, "old": bool(content)}
     return refused(whys[0])
+
+
+def in_force(vcs, ledger, state, step):
+    """the recorded branches a commit is judged by since the clearance; none for a step on the round's tree"""
+    return [line for line in current(ledger.events, step, state.released)
+            if line["cause"] != "try" or line["branch"] != vcs.round_branch()]
+
+
+def heads_before(vcs, ledger, step, release):
+    """the commits that stood for the step's work at the clearance: those reviewed, and its branch's heads"""
+    cleared = next(i for i, event in enumerate(ledger.log) if event is release)
+    return ({commit for _, commit in reviewed(vcs, ledger, step, cleared)}
+            | {line["head"] for _, line in lines(ledger.events, step) if line["cause"] == "clearance"})
+
+
+def already_there(vcs, ledger, step, old, tree, sha):
+    """(commit, why): the old commit that `sha` is or repeats, None when it only lies in the history of one; (None, None)
+    for a commit with something new"""
+    if sha in old or sha == tree:
+        return sha, f"was already there at the clearance ({FILES})"
+    if any(vcs.ancestor(sha, commit) for commit in (*old, tree)):
+        return None, "lies in the history the step had at the clearance"
+    same = same_content(vcs, old, {line["base"] for _, line in lines(ledger.events, step)}, sha)
+    return same, same and f"changes nothing against {same[:9]}, which was already there at the clearance ({FILES})"
+
+
+def reword_problem(vcs, ledger, state, step, before, after):
+    """why a review of wording on commit `before`, answered on `after`, does not come after the design clearance. An amend
+    takes `before` off the branch; as both have the same code, only `after` has to be on it"""
+    release = ledger.events[state.released]
+    if in_force(vcs, ledger, state, step):
+        old = heads_before(vcs, ledger, step, release)
+        why = already_there(vcs, ledger, step, old, vcs.commit(release.get("head")), before)[1]
+        if why is None and (vcs.times(before)[1] or 0) < release["ts"]:
+            why = "was committed before the clearance"
+        if why:
+            return f"{GENERIC}: {before[:9]} {why}"
+        judged = (after,)
+    else:
+        judged = (before, after)
+    return next((found["why"] for sha in judged if not (found := judge(vcs, ledger, state, step, sha, False))["ok"]), None)
 
 
 def recording(vcs, ledger, state, step, name, sha, with_files):

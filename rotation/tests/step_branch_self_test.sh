@@ -103,6 +103,7 @@ own_work() {
   round_tree
   refusals
   claude_reviewers
+  wording
 }
 
 started_with_branch() {
@@ -215,6 +216,32 @@ refusals() {
   denied "the caller cannot set the times" "assigned by the kernel" run bash "$BIN/event.sh" step.branch step.id=odd step.branch=w/other step.authored=int:1
   denied "the caller cannot set review.line" "assigned by the kernel" code odd odd-line pass HEAD review.line=x
   denied "branch without --branch is a usage error" "usage:" step_cmd branch odd
+}
+
+# a review of wording after the clearance, answered on the step's branch without another review
+wording() {
+  local early made list=review.categories=list:wording
+  begun_at words; early=$(commented words 'one'); on round
+  recorded "words: first failed review" code words words-f1 fail "$(id "$early~1")"
+  recorded "words: second failed review" code words words-f2 fail "$(id "$early~1")"
+  recorded "words: design clearance" verdict design words words-d pass
+  recorded "words: a review of wording on an old commit" verdict review words words-w1 fail "review.sha=$early" review.points=int:1 "$list"
+  on w/words; made=$(commented words 'two'); on round
+  denied "it cannot be answered: the reviewed commit was there before" "already there at the clearance" reword words "$made"
+  recorded "words: a review of wording on a new commit" verdict review words words-w2 fail "review.sha=$made" review.points=int:1 "$list"
+  on w/words; made=$(commented words 'three' --amend); on round
+  recorded "wording changed by an amend on the step's branch is recorded" reword words "$made"
+  recorded "words: it closes the step" step_cmd done words "$made"
+}
+begun_at() { on -b "w/$1" round; commit "$1" >/dev/null; on round; new_step "$1" --branch "w/$1"; on "w/$1"; }
+commented() { # <file> <word> [--amend]: a commit that changes only the comment of <file>.py
+  printf '# the comment says %s\nx = 1\n' "$2" > "$REPO/$1.py"
+  (cd "$REPO" && "$VCS" add "$1.py" && "$VCS" commit ${3:+"$3"} -m "feat: $1") >/dev/null 2>&1 || echo "commit $1.py failed" >&2
+  id HEAD
+}
+reword() {
+  echo '[{"finding":1,"before":"old text","after":"new text"}]' > "$TMP/changes.json"
+  step_cmd reword "$1" "$2" --changes "$TMP/changes.json"
 }
 
 claude_dispatch() { # <call> <type> <step>

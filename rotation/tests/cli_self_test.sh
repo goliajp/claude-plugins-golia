@@ -108,6 +108,7 @@ step start s1|$BIN/step.sh start s1
 step retry s1 --as retry-same|$BIN/step.sh retry s1 --as retry-same
 step branch s1 --branch b|$BIN/step.sh branch s1 --branch b
 step note s1 at x|$BIN/step.sh note s1 at x
+step reword s1 HEAD --changes c.json|$BIN/step.sh reword s1 HEAD --changes c.json
 step done s1 abc|$BIN/step.sh done s1 abc
 step fail s1 why --final|$BIN/step.sh fail s1 why --final
 step replan s1 --plan p.md|$BIN/step.sh replan s1 --plan p.md
@@ -137,7 +138,7 @@ plan revise --basis w t|$BIN/bundle.sh plan revise --basis w t
 account switch to 3|$BIN/bundle.sh account switch to 3
 arbiter --step s1|$BIN/arbiter.sh --step s1
 EOF
-ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "107"
+ok "1 every table row has a case above" "$(grep -v '^#' "$BIN/commands.tsv" | grep -vc '^$')" "108"
 
 # ── 2. global options ───────────────────────────────────────────────────
 out=$(dry lane close --lane plat)
@@ -218,7 +219,7 @@ has "4 … prints the usage" "$out" "^usage: hardev <noun>"
 # ── 5. help ─────────────────────────────────────────────────────────────
 out=$("$H" help); rc=$?
 ok "5 help: exit 0" "$rc" "0"
-ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "107"
+ok "5 help: one line per row" "$(printf '%s\n' "$out" | grep -c '^  [a-z]')" "108"
 has "5 help marks --json" "$out" "^  recover \[--all\] \[--no-probe\] \[--json\] "
 out=$("$H" lane help)
 ok "5 lane help: the lane rows" "$(printf '%s\n' "$out" | awk '{print $1 $2}' | tr '\n' ' ')" "lanelist laneenter laneclose lanemerge laneaccept lanereturn lanewithdraw lanemove-return lanedeliver "
