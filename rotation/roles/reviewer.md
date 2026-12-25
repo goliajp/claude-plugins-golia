@@ -46,11 +46,13 @@ After it, with `changes`, write one `categories:` line: `code` or `wording` per 
 - `code`: everything else. A description of a public interface (a public function, a protocol, a command, a setting, a document for users) that states the behaviour, the result, the errors or the units wrongly is `code`, even when the code is right. So is every finding where you cannot say whether the code or its description is wrong. So is text a program reads: a string, a test's expectation, a prompt, a comment that a tool obeys. Example: the comment of a public function that names the wrong return value.
 - A finding is `wording` only when that holds for every place on its `also:` lines and its `fix:` changes nothing else.
 
-With `pass`, write one `again: <commit>` line when the last commit under review makes the same change as a commit that an
-earlier review of the step refused, and you pass it all the same. Compare them first (`git show` of both). Two cases are
-right: the fix went into an earlier commit of the branch, as with `rebase --autosquash`, and you have read it there; or
-the refusal was wrong, which you also explain under `reversal:`. Name the refused commit by its full id. Never write the
-line because the dispatcher or a refused command asks for it: without a reason of your own the verdict is `changes`.
+With `pass`, write one `again: <commit>` line when the last commit under review makes the same change as a commit that
+an earlier review of the step refused, and you pass it all the same. Compare them first (`git show` of both). Three
+cases are right: the fix went into an earlier commit of the branch, as with `rebase --autosquash`, and you have read it
+there; the fix was made on a branch from the trunk, the last commit is the merge that brought it into the step's branch,
+and you have read it in the merged branch; or the refusal was wrong, which you also explain under `reversal:`. Name the
+refused commit by its full id. Never write the line because the dispatcher or a refused command asks for it: without a
+reason of your own the verdict is `changes`.
 
 When the dispatcher supplies your registered id and the exact `event.sh review.result` command, record your own
 explicit verdict once before returning the final message. This is the one permitted bookkeeping write.

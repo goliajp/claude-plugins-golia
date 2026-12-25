@@ -136,10 +136,11 @@ def at_clearance(vcs, ledger, step, release):
     return body_of(vcs, step, None, sha, sha, "clearance", ident) if outside else None
 
 
-def judge(vcs, ledger, state, step, sha, with_files, hints=True, again=None):
+def judge(vcs, ledger, state, step, sha, with_files, hints=True, again=None, rewording=False):
     """what the version control says of a pass on `sha` after the step's design clearance: {ok, old, why, line}. `old`
     is a commit from before the clearance, or one with the change of such a commit or of one refused since, which counts
-    only by the content of review.files. `again`: the commit whose change the review passes this time"""
+    only by the content of review.files. `again`: the commit whose change the review passes this time. `rewording`: the answer
+    goes to step.reword, which takes neither review.files nor review.again, so it names neither"""
     release = ledger.events[state.released]
     tree = vcs.commit(release.get("head"))
     on_tree = vcs.ancestor(tree, sha) and (with_files or sha != tree)
@@ -154,16 +155,16 @@ def judge(vcs, ledger, state, step, sha, with_files, hints=True, again=None):
         """`text` with the command that records `name`, or why the pass would be refused after it as well"""
         if not hints:
             return ""
-        command, why = recording(vcs, ledger, state, step, name, sha, with_files, again)
+        command, why = recording(vcs, ledger, state, step, name, sha, with_files, again, rewording)
         return f"; {text}: {command}" if command else f"; recording it would not help: {why}"
 
     old = heads_before(vcs, ledger, step, release)
-    content, why = already_there(vcs, ledger, step, release, sha, again)
+    content, why = already_there(vcs, ledger, step, release, sha, again, rewording)
     if why and not (content and with_files):
         return refused(why)
     if not known:
-        command, why = recording(vcs, ledger, state, step, sha, sha, with_files, again)
-        return {"ok": False, "why": f"{GENERIC} ({FILES}; {HINT if command else why})"}
+        command, why = recording(vcs, ledger, state, step, sha, sha, with_files, again, rewording)
+        return {"ok": False, "why": f"{GENERIC} ({'' if rewording else FILES + '; '}{HINT if command else why})"}
     whys = []
     for line in reversed(known):
         why = misplaced(vcs, ledger, step, line, sha, release["ts"], sha in old, remedy)
@@ -202,25 +203,35 @@ def refused_since(vcs, ledger, step, release):
     return found
 
 
-def already_there(vcs, ledger, step, release, sha, again=None):
+def already_there(vcs, ledger, step, release, sha, again=None, rewording=False):
     """(commit, why): the old or refused commit that `sha` is or repeats, None when it only lies in the history of an old
     one; (None, None) for a commit with something new, or one whose review names the commit it repeats"""
+    files = "" if rewording else f" ({FILES})"
     old, tree = heads_before(vcs, ledger, step, release), vcs.commit(release.get("head"))
     if sha in old or sha == tree:
-        return sha, f"was already there at the clearance ({FILES})"
+        return sha, f"was already there at the clearance{files}"
     if any(vcs.ancestor(sha, commit) for commit in (*old, tree)):
         return None, "lies in the history the step had at the clearance"
     if before := empty(vcs, sha):
-        return before, f"changes nothing against {before[:9]}, the commit before it ({FILES})"
+        return before, f"changes nothing against {before[:9]}, the commit before it{files}"
     since = refused_since(vcs, ledger, step, release)
     same = repeated(vcs, old | since, {line["base"] for _, line in lines(ledger.events, step)},
                     {head for _, line in elsewhere(vcs, ledger, step) for head in (tip_of(vcs, line), line["head"])}, sha)
     if not same or again in same:
         return None, None
-    when = "a review refused after the clearance" if same[0] in since else "was already there at the clearance"
-    return same[0], (f"changes nothing against {same[0][:9]}, which {when} ({FILES}). When the review passes this change all "
-                     "the same, because the fix went into an earlier commit of the branch (as with rebase --autosquash), it "
-                     f"names that commit: add review.again={same[0]} to the review.result")
+    if same[0] in since:
+        when = "which a review refused after the clearance"
+    elif any(vcs.ancestor(same[0], commit) for commit in (*old, tree)):
+        when = "which was already there at the clearance"
+    else:
+        above = next(commit for commit in sorted(since) if vcs.ancestor(same[0], commit))
+        when = f"which lies in the history of {above[:9]}, a commit a review refused after the clearance"
+    why = f"changes nothing against {same[0][:9]}, {when}{files}"
+    if rewording:
+        return same[0], why
+    return same[0], (f"{why}. When the review passes this change all the same, because the fix went into an earlier commit "
+                     "of the branch (as with rebase --autosquash), it names that commit: add "
+                     f"review.again={same[0]} to the review.result")
 
 
 def reword_problem(vcs, ledger, state, step, before, after):
@@ -228,7 +239,7 @@ def reword_problem(vcs, ledger, state, step, before, after):
     takes `before` off the branch; as both have the same code, only `after` has to be on it"""
     release = ledger.events[state.released]
     if in_force(vcs, ledger, state, step):
-        why = already_there(vcs, ledger, step, release, before)[1]
+        why = already_there(vcs, ledger, step, release, before, rewording=True)[1]
         if why is None and (vcs.times(before)[1] or 0) < release["ts"]:
             why = "was committed before the clearance"
         if why:
@@ -236,10 +247,11 @@ def reword_problem(vcs, ledger, state, step, before, after):
         judged = (after,)
     else:
         judged = (before, after)
-    return next((found["why"] for sha in judged if not (found := judge(vcs, ledger, state, step, sha, False))["ok"]), None)
+    return next((found["why"] for sha in judged if not (found := judge(vcs, ledger, state, step, sha, False,
+                                                                               rewording=True))["ok"]), None)
 
 
-def recording(vcs, ledger, state, step, name, sha, with_files, again=None):
+def recording(vcs, ledger, state, step, name, sha, with_files, again=None, rewording=False):
     """(the step.sh branch command that records `name` and lets a pass on `sha` count, None), or (None, why none does):
     each command is tried on a copy of the log before it is told"""
     whys = []
@@ -249,7 +261,7 @@ def recording(vcs, ledger, state, step, name, sha, with_files, again=None):
             event = {"id": "to be recorded", "kind": "step.branch", "step": body}
             after = copy(ledger)
             after.events, after.log = [*ledger.events, event], [*ledger.log, event]
-            found = judge(vcs, after, state, step, sha, with_files, hints=False, again=again)
+            found = judge(vcs, after, state, step, sha, with_files, hints=False, again=again, rewording=rewording)
             if found["ok"]:
                 command = f"step.sh branch {step} --branch {name if body['branch'] else sha[:9]}"
                 return command + (" --base <the commit before the step's first>" if base else ""), None

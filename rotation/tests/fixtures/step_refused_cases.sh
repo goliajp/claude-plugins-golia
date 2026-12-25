@@ -38,6 +38,7 @@ refused_later() {
   since_files_cases
   stated_files_cases
   named_cases
+  hint_cases
   accepted_cases
   worded_cases
 }
@@ -221,6 +222,22 @@ named_cases() {
   eq "the event keeps the name" "$(grep '"kind":"review.result"' "$STATE/events.jsonl" | grep -c "\"again\":\"$last\"")" 1
 }
 
+# what the refusal says of the commit that is repeated, and the merge of a fix made elsewhere
+hint_cases() {
+  local first last made said
+  begun hi1; commit hi1 >/dev/null; on round; returned hi1
+  on w/hi1; first=$(commit hi1); last=$(commit hi1); on round
+  recorded "hi1: a failed review after the clearance" code hi1 hi1-f3 fail "$last"
+  said=$(code hi1 hi1-1 pass "$first" 2>&1)
+  eq "a commit under the refused one is not called older than the clearance" "$(printf '%s' "$said" | grep -c "already there at the clearance") $(printf '%s' "$said" | grep -c "lies in the history of ${last:0:9}, a commit a review refused after the clearance.*add review.again=$first ")" "0 1"
+  passes "it, when the review names it" hi1 "$first" "review.again=$first"
+  # the fix on a branch from the trunk, merged into the step's
+  begun hi2; commit hi2.a >/dev/null; last=$(commit hi2.b); on round; returned hi2
+  on -b hi2.fix "$TRUNK"; commit hi2.c >/dev/null; on w/hi2; vcs merge --no-ff -m 'merge: fix' hi2.fix; made=$(id HEAD); on round
+  stays "the merge of a fix made on a branch from the trunk" hi2 "$made"
+  passes "that merge, when the review names the refused commit" hi2 "$made" "review.again=$last"
+}
+
 # what docs/steps.md says the kernel cannot see: a change here is a change of that page
 accepted_cases() {
   local made foreign
@@ -249,7 +266,7 @@ accepted_cases() {
 
 # a review with only wording to change, on a branch from the trunk that has parted from the round's tree
 worded_cases() {
-  local mode step made list=review.categories=list:wording
+  local mode step made first last said list=review.categories=list:wording
   worded_review() { recorded "$1: a review of wording" verdict review "$1" "$1-w" fail "review.sha=$2" review.points=int:1 "$list"; }
   for mode in new amend; do
     step=wo-$mode
@@ -284,6 +301,17 @@ worded_cases() {
   worded_review wo-old "$made"
   on w/wo-old; made=$(commented wo-old two --amend); on round
   denied "wording of a refused commit made again" "$old" reword wo-old "$made"
+  # the reviewed commit makes a refused change again, its fix lies under it: only another review helps
+  begun wo-under; commit wo-under.a >/dev/null; on round; returned wo-under
+  on w/wo-under; first=$(commit wo-under.a); last=$(commit wo-under.b); on round
+  recorded "wo-under: a failed review after the clearance" code wo-under wo-under-f3 fail "$last"
+  on -B w/wo-under "$first"; commit wo-under.a --amend >/dev/null; vcs cherry-pick "$last"; made=$(id HEAD); on round
+  recorded "wo-under: the branch is recorded again" step_cmd branch wo-under --branch w/wo-under
+  worded_review wo-under "$made"
+  on w/wo-under; made=$(commented wo-under one); on round
+  said=$(reword wo-under "$made" 2>&1)
+  eq "its wording is refused with the one thing that helps" "$(printf '%s' "$said" | grep -c "$old ${last:0:9}, which a review refused after the clearance\. Have ${made:0:9} reviewed again") $(printf '%s' "$said" | grep -c 'review.again\|review.files')" "1 0"
+  passes "the commit with the wording changed, reviewed again" wo-under "$made"
   begun wo-far; commit wo-far >/dev/null; on round; returned wo-far
   on w/wo-far; made=$(commented wo-far one); on round
   worded_review wo-far "$made"

@@ -234,14 +234,16 @@ step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the s
 - A branch recorded for another step of the round that was not dropped is refused, and so is a commit on it. For two steps
   one after the other on one branch, record the first one's last commit (`step.sh branch <first> --branch <commit>`).
 - **What the kernel cannot see**: a refused change passes when it is split into several commits, or only some of its
-  commits are squashed, on a branch that no step has recorded; when an unrelated line is added to it; and when it lies
-  more than 50 commits before the refused one. The kernel also believes the caller that a branch no other step has is the
-  step's. A wrong branch or commit named there lets its commits pass, work made before the clearance on a branch nobody
-  recorded and amended since included; the `step.branch` event shows who relied on what, and the author time of the head.
-  The same holds when the step's branch is rebased onto a branch that is neither one of those above nor recorded for a
-  step: the commits of others under it count as the step's. A step on the round's own tree, with no branch recorded, is judged only by whether
-  the commit comes after the tree's head at the clearance: an empty commit, the refused change made again, and a commit
-  made elsewhere before the clearance and brought into the tree after it all count.
+  commits are squashed, on a branch that no step has recorded; when an unrelated line is added to it; when others have
+  landed one of its lines on the trunk by the time it is rebased onto the trunk or merged with it, so that less of it is
+  left; and when it lies more than 50 commits before the refused one. The kernel also believes the caller that a branch
+  no other step has is the step's. A wrong branch or commit named there lets its commits pass, work made before the
+  clearance on a branch nobody recorded and amended since included; the `step.branch` event shows who relied on what,
+  and the author time of the head. The same holds when the step's branch is rebased onto a branch that is neither one of
+  those above nor recorded for a step: the commits of others under it count as the step's. A step on the round's own
+  tree, with no branch recorded, is judged only by whether the commit comes after the tree's head at the clearance: an
+  empty commit, the refused change made again, and a commit made elsewhere before the clearance and brought into the
+  tree after it all count.
 - **A step cleared under an older kernel** (2.11.0 or earlier) has no `step.branch` event, and its pass was refused as
   `stale-design`. After the upgrade run `step.sh branch <id> --branch <branch or commit>` once, submit the same
   `review.result` again with the same reviewer and dispatch (a refused result does not use the dispatch up), then
@@ -252,7 +254,8 @@ step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the s
 
 Only the submitted commit is compared, because the kernel cannot tell whose commits lie under it. When the fix went into
 an earlier commit of the branch, as with `rebase --autosquash`, the last commit makes the change it made before and the
-pass is refused. The refusal prints the line to add to the same command:
+pass is refused. The same happens when the fix was made on a branch from the trunk and merged into the step's branch,
+and the merge is submitted. The refusal prints the line to add to the same command:
 
 ```
 event.sh review.result review.step=s3 review.sha=<commit> review.verdict=pass … review.again=<refused commit>
@@ -263,11 +266,12 @@ clearance refuses the second one, `1a2b3c4`, for a comment in the first. The com
 the second is put on top of it again, as `5d6e7f8`: it changes what `1a2b3c4` changed, so its pass needs the full id of
 `1a2b3c4` as `review.again`.
 
-The line belongs there only when the review itself names the refused commit (the `again:` line of the reviewer's result):
-the reviewer has seen that the last commit is unchanged and that what was asked for is in an earlier one, or takes its
-own refusal of that commit back. Otherwise have the commit reviewed again, or submit one with a new line. Another commit
-than one whose change is repeated does not help, a commit from before the clearance itself and an empty commit stay
-refused, and `review.again` with a fail is refused. The event keeps the line. The kernel cannot tell who wrote it.
+The line belongs there only when the review itself names the refused commit (the `again:` line of the reviewer's
+result): the reviewer has seen that the last commit is unchanged and that what was asked for is in an earlier one or in
+the branch it merged, or takes its own refusal of that commit back. Otherwise have the commit reviewed again, or submit
+one with a new line. Another commit than one whose change is repeated does not help, a commit from before the clearance
+itself and an empty commit stay refused, and `review.again` with a fail is refused. The event keeps the line. The kernel
+cannot tell who wrote it.
 
 For Claude, copy the allowed Agent dispatch id and the actual agent id returned by the call. To submit before the
 completion hook, the dispatcher registers the identity first with `event.sh agent.start agent.name= agent.id=
