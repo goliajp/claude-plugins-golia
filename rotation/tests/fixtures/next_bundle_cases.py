@@ -3,6 +3,7 @@ observe and in enforce. Where the move is a bundle decision, the last line of `r
 import json
 import os
 import sys
+import time
 
 from watch_lib import SESSION, run
 
@@ -206,7 +207,7 @@ def a_review_of_the_next_plan_beside_a_round_at_work(lab, mode):
     transcript(lab, 400, ends=True)
     expect(lab, "manager", "watchdog")
     launcher = lab.session("l", lab.now).pid
-    lab.now += 5
+    lab.now = int(time.time()) + 1  # the process started by the real clock, which runs on while the lab's stands
     lab.ev(0, "remote.start", remote={"kind": "test", "log": "/x", "sha": "s", "host": "h", "launcher": launcher})
     expect(lab, "none", waiting="remote")
 
