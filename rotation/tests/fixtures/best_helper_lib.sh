@@ -67,9 +67,12 @@ PY
 # standin patch <helper id> <json>: change its row · text | argv: the task and arguments of the last start
 standin() {
   python3 - "$STANDIN" "$@" <<'PY'
-import json, os, sys
+import fcntl, json, os, sys
 state, what, *args = sys.argv[1:]
 if what == "patch":
+    # the stand-in's own lock: a wait may be closing another helper just now, and one of the two changes would be lost
+    lock = os.open(os.path.join(state, ".lock"), os.O_CREAT | os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
     path = os.path.join(state, "helpers.json")
     with open(path) as f:
         rows = json.load(f)
@@ -96,7 +99,8 @@ fresh() {
   STATE="$TMP/state-$n"
   EV="$STATE/events.jsonl"
   mkdir -p "$STATE"
-  rm -rf "${STANDIN:?}"
+  # its helper ids start over, which marspot's never do: nothing an earlier case shared may be read for them
+  rm -rf "${STANDIN:?}" "${HOME:?}/.local/state/rotation-kernel/waits"
   mkdir -p "$STANDIN"
   [ "$MANAGER" = claude ] || touch "$STANDIN/keeps_closed"
   printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
