@@ -3,7 +3,6 @@ that started the wait."""
 import json
 import os
 import signal
-import stat
 
 from helper_lib import outcome
 from proc_lib import starters
@@ -46,14 +45,11 @@ class Caller:
     from a wait that pid 1 started"""
 
     def __init__(self):
-        self.parent, self.pids, self.left = os.getppid(), starters(), False
+        self.parent, self.pids = os.getppid(), starters()
         signal.signal(signal.SIGHUP, signal.SIG_IGN)  # a closed terminal is a caller gone: `gone` sees it
 
     def gone(self):
-        if not self.left and self.pids and (os.getppid() != self.parent or not all(map(alive, self.pids))):
-            self.left = True
-            mute()
-        return self.left
+        return bool(self.pids) and (os.getppid() != self.parent or not all(map(alive, self.pids)))
 
 
 def alive(pid):
@@ -64,13 +60,3 @@ def alive(pid):
     except PermissionError:
         pass
     return True
-
-
-def mute():
-    """with nobody left to read a pipe or terminal, a line written to it would kill the shell that records the result"""
-    try:
-        os.write(2, b"agent wait: the process that started this wait is gone\n")
-    except OSError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), 2)
-    if not stat.S_ISREG(os.fstat(1).st_mode):
-        os.dup2(2, 1)

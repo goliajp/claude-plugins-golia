@@ -10,7 +10,7 @@ import time
 
 from dispatch_audit import CHECK_KINDS, checked_ids, read_events
 from dispatch_lib import compare
-from helper_lib import OUTSIDE, STOP, MarspotError, by_id, causes_in, ending, find_dispatch, helper_rows, marspot, outcome, \
+from helper_lib import OUTSIDE, STOP, MarspotError, by_id, causes_in, ending, find_dispatch, marspot, outcome, \
     record, result_of, verdict_in, vouched_copy
 import plan_review
 from review_accounting import Reviews
@@ -18,6 +18,7 @@ from review_append import current_round, round_end
 from review_identity import reviewer_type
 from transcript_lib import find_transcript
 from wait_ends import Caller, OwnEvents
+from wait_share import Seat, SharedList, pace
 from work_lib import LAUNCHING, locked, registered, stop_late, unfound
 from work_marks import planned_end, unmark_ending
 
@@ -27,6 +28,7 @@ LONGEST = 360       # minutes, marspot's own limit
 # polls a helper may be stopped with neither a result nor a prompt (it can be waiting on its own background command),
 # and polls marspot may fail to answer, before `wait` gives up
 PATIENCE = 20
+FOLLOW = 5   # seconds at most between two looks of a second wait at the log
 QUIET = 300  # seconds without output after which a running helper with a result file is remarked on
 EXITS = {"ok": 0, "fail": 1, "abandoned": 4, "late": 5}
 REASONS = {"cancelled": 4, "stale": 5}  # an abandoned dispatch ended by cancel, or by a launch of a higher rev
@@ -87,18 +89,21 @@ def poll(helper, interval, answered, ended, caller):
     prompt | unreachable, or ended when its end is on record, or left when the caller is gone and the helper still at
     work. A closed row is laid over the last one before it, which has what the helper ran on. `answered` tells whether
     its result is there"""
-    row, idle, deaf, extending, remarked = None, 0, 0, True, False
+    row, idle, deaf, extending, remarked, shared = None, 0, 0, True, False, SharedList()
     while True:
         if ended():
             return "ended", row, None
         try:
-            present, closed = map(by_id, helper_rows())
+            *rows, asked = shared.look(pace(interval, row))
+            present, closed = map(by_id, rows)
+            if helper["id"] not in present | closed and not asked:  # a shared list may be older than the helper
+                present, closed = map(by_id, shared.look(interval, fresh=True)[:2])
         except MarspotError as e:
             deaf += 1
             if e.code in ("not_installed", "timeout") or deaf >= PATIENCE:
                 say(f"marspot does not answer ({e.code}): {e}")
                 return "unreachable", row, None
-            time.sleep(interval)
+            shared.rest(interval)
             continue
         deaf = 0
         if helper["id"] not in present:
@@ -120,7 +125,24 @@ def poll(helper, interval, answered, ended, caller):
         # nobody extends the budget from here on, and marspot closes a helper whose budget has run out
         if caller.gone() and extend(row, LONGEST * 60, LONGEST):
             return "left", row, None
-        time.sleep(interval)
+        shared.rest(pace(interval, row))
+
+
+def follow(seat, ident, interval, ended, caller):
+    """leave the questions to the wait that has the dispatch's seat until its end is on record (ended), this wait's
+    caller is gone (left), or the seat is free: None, this wait asks from here on"""
+    if seat.take():
+        return None
+    say(f"pid {seat.holder()} already waits for {ident}: this wait asks marspot nothing, takes the result when that one has "
+        "recorded it, and goes on in its place if it ends without")
+    while not ended():
+        if seat.take():
+            say(f"the other wait for {ident} ended without a result: this one asks marspot now")
+            return None
+        if caller.gone():
+            return "left"
+        time.sleep(min(interval, FOLLOW))
+    return "ended"
 
 
 def codex_ran_on(thread):
@@ -274,10 +296,13 @@ def main(argv):
     if dispatch["role"] != "manager" and not dispatch.get("plan"):
         # the reaper ends it with the round. no process.end: that would read as the executor having moved on
         record("process.start", process={"pid": os.getpid(), "what": f"helper wait {a.dispatch}"})
-    own = OwnEvents(log, a.dispatch)
-    state, row, screen = poll(helper, a.interval, lambda: result_of(own.read(), helper, saved, a.dispatch)[0] is not None,
-                              own.ended, caller)
+    own, seat = OwnEvents(log, a.dispatch), Seat(state_dir, a.dispatch)
+    state = follow(seat, a.dispatch, a.interval, own.ended, caller)
+    if state is None:
+        state, row, screen = poll(helper, a.interval, lambda: result_of(own.read(), helper, saved, a.dispatch)[0] is not None,
+                                  own.ended, caller)
     if state == "ended":
+        seat.clear()
         return report(log, saved, origin, dispatch)
     if state == "left":
         say(f"{helper['name']} is still at work and nothing is recorded yet: run the same command again to collect it")
@@ -289,13 +314,14 @@ def main(argv):
         print(f"PROMPT dispatch={a.dispatch} helper={helper['name']} is stopped at a question; nothing is recorded. "
               f"Answer it in its pane, then wait again.\n{screen}")
         return 3
-    caller.gone()  # a dead caller's pipe is let go of before anything is recorded
     content, why = result_of(own.read(), helper, saved, a.dispatch, row if row and row.get("state") == "closed" else None)
     status, reason = (("ok", None) if content is not None else ("abandoned", f"helper gone, {why}") if state == "gone"
                       else ("fail", why))
     if screen and content is None:
         say(f"{helper['name']} stopped without a result file. The end of its screen:\n" + "\n".join(screen.rstrip().split("\n")[-20:]))
     ended = collect(log, saved, origin, dispatch, agent, helper, row, status, reason, content)
+    if ended:
+        seat.clear()
     if state != "gone" and ended:  # an end not on record is collected again, from this helper
         try:
             marspot("helper", "stop", helper["name"], "--json")

@@ -1,0 +1,130 @@
+"""What the `hardev agent wait`s of one machine share, so that many cost marspot no more than one.
+
+The helper list, asked for once per interval: ~/.local/state/rotation-kernel/waits/<sha of the marspot-peer path>.json
+holds marspot's last answer, a refusal too, and when it came. A wait reads it under the flock of the .lock beside it and
+asks marspot itself, still under that lock, only when the answer is older than its own interval; the others are behind
+the lock meanwhile and read the new one. Where the directory cannot be written, a wait asks for itself.
+
+The seat of a dispatch: the wait that holds the flock of rotation-state/results/<dispatch id>.wait asks after the
+helper, any other for the same dispatch follows the log. The system frees the lock when its holder dies."""
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import time
+
+from helper_lib import TIMEOUT, MarspotError, all_rows, split
+from tables_lib import marspot_peer
+
+SLOWEST = 25      # seconds between two questions about a helper that has run long: its end is seen within 30
+GROWS_OVER = 1800  # seconds of running that add the interval once more
+
+
+def pace(interval, row):
+    """the interval for a helper in this row: longer the longer it has run"""
+    ran = (row or {}).get("running_s")
+    if not isinstance(ran, int):
+        return interval
+    return max(interval, min(SLOWEST, interval * (1 + ran / GROWS_OVER)))
+
+
+class SharedList:
+    def __init__(self):
+        name = hashlib.sha256((marspot_peer() or "marspot-peer").encode()).hexdigest()[:12]
+        self.path = os.path.join(os.path.expanduser("~/.local/state/rotation-kernel/waits"), name + ".json")
+        self.at = 0  # when the answer read last came
+
+    def look(self, interval, fresh=False):
+        """(helpers that are there, closed ones, whether marspot was asked just now) from an answer younger than
+        `interval` seconds, or from a new one when `fresh`; MarspotError when that answer is a refusal"""
+        came = time.time()
+        with self.locked() as mine:
+            known = self.read() if mine and not fresh else None
+            asked = known is None or not (0 <= time.time() - known["at"] < interval or came <= known["at"] <= time.time())
+            if asked:
+                known = ask()
+                if mine:
+                    self.write(known)
+        self.at = known["at"]
+        if "error" in known:
+            raise MarspotError(*known["error"])
+        return (*split(known["rows"]), asked)
+
+    def rest(self, interval):
+        """sleep until the answer read last is `interval` old, so that the next look finds or fetches a newer one"""
+        time.sleep(min(interval, max(0, self.at + interval - time.time())) + 0.01)
+
+    @contextlib.contextmanager
+    def locked(self):
+        """whether the lock is held: not where it cannot be made, nor when its holder does not come back"""
+        try:
+            os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
+            fd = os.open(self.path.removesuffix(".json") + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError:
+            yield False
+            return
+        try:
+            until, mine = time.monotonic() + TIMEOUT + 10, False
+            while not mine and time.monotonic() < until:
+                if not (mine := flocked(fd)):
+                    time.sleep(0.1)
+            yield mine
+        finally:
+            os.close(fd)
+
+    def read(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                known = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return known
+
+    def write(self, known):
+        part = self.path + ".part"
+        try:
+            with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+                json.dump(known, f)
+            os.replace(part, self.path)
+        except OSError:  # a full disk: each wait asks for itself
+            pass
+
+
+def ask():
+    try:
+        answer = {"rows": all_rows()}
+    except MarspotError as e:
+        answer = {"error": [e.code, str(e)]}
+    return {**answer, "at": time.time()}
+
+
+def flocked(fd):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+class Seat:
+    def __init__(self, state_dir, ident):
+        results = os.path.join(state_dir, "results")
+        os.makedirs(results, exist_ok=True)
+        self.path = os.path.join(results, ident + ".wait")
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+
+    def take(self):
+        if not flocked(self.fd):
+            return False
+        os.ftruncate(self.fd, 0)
+        os.pwrite(self.fd, f"{os.getpid()}\n".encode(), 0)
+        return True
+
+    def holder(self):
+        return os.pread(self.fd, 32, 0).decode().strip() or "?"
+
+    def clear(self):
+        """with the end on record nobody needs the seat again; one who still has the file open finds the end first"""
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(self.path)

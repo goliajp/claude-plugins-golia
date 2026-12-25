@@ -16,11 +16,12 @@ verdicts() { py '[(d["design"]["verdict"], d["design"]["points"]) for d in of("d
 
 for M in ${MANAGERS:-claude codex}; do
 # ── recorded ────────────────────────────────────────────────────────────
-# two waits for one helper; the first to see it finished records the end, and marspot does not close the helper
+# two waits for one helper; the first sees it finished and records the end, marspot does not close the helper, and by the
+# next look of the second lists it as running again
 fresh "$M"
 started reviewer-plan --step s1 --try 1 --task-file "$TASK"
 echo '[1701]' > "$STANDIN/stuck"
-called one 0.2; called two 0.2
+called one 0.2; called two 3
 echo 'REVIEW pass n=0' > "$STANDIN/1701/result.md"
 standin patch 1701 '{"state":"stopped"}'
 until_true 10 'ends_of "$ID" | grep -q ok'
@@ -28,6 +29,29 @@ standin patch 1701 '{"state":"running"}'
 eq "$M: the end on record, the helper still listed as running: both waits end" "$(over one) $(over two)" 'yes yes'
 eq "$M: …each with the result" "$(cat "$TMP/one.out" "$TMP/two.out" | grep -c "^COLLECTED dispatch=$ID .*status=ok result=/")" 2
 eq "$M: …one end and one verdict" "$(ends_of "$ID") $(verdicts)" "[('ok', None)] [('pass', 0)]"
+
+# the first wait closes the helper before the second looks again, and marspot lists it as closed from then on
+fresh "$M"
+touch "$STANDIN/keeps_closed"
+started designer --task-file "$TASK"
+called one 0.2; called two 3
+echo 'the design' > "$STANDIN/1701/result.md"
+standin patch 1701 '{"state":"stopped"}'
+eq "$M: a design collected by one wait and its helper closed: the other wait ends too" \
+  "$(over one) $(over two) $(cat "$TMP/one.out" "$TMP/two.out" | grep -c "^COLLECTED dispatch=$ID .*status=ok")" 'yes yes 2'
+
+# the same for the wait that asks marspot itself: the end is written past it
+fresh "$M"
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+called one 0.5
+python3 - "$EV" "$ID" <<'PY'
+import json, sys
+with open(sys.argv[1], "a") as f:
+    f.write(json.dumps({"id": "past", "ts": 1, "at": "x", "kind": "agent.end", "rotationId": "r-1", "hook": {"event": "HelperStop"},
+                        "dispatch": {"id": sys.argv[2]}, "agent": {"id": "marspot-1701", "status": "abandoned", "reason": "cancelled"}}) + "\n")
+PY
+eq "$M: a dispatch cancelled while its helper stays listed as running: its only wait ends" "$(over one)" yes
+eq "$M: …says so, and leaves the one end" "$(grep -c "status=abandoned .*reason=cancelled" "$TMP/one.out") $(ends_of "$ID")" "1 [('abandoned', 'cancelled')]"
 
 # ── caller ──────────────────────────────────────────────────────────────
 for who in parent session; do
