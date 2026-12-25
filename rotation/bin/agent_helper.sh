@@ -19,7 +19,8 @@
 #           (agent.verified | agent.deviation | agent.unverified), for a review the verdict in the result's first line
 #           (design.review, or plan.review for --plan), and agent.end, and stops the helper. An interrupted
 #           wait is run again with the same id. A wait ends as well when the end is on record, and when the process
-#           that started it is gone (a helper still at work is left to the next wait, its budget extended).
+#           that started it is gone (a helper still at work is left to the next wait, its budget extended;
+#           not extended when marspot does not answer or the budget of a starting helper stays unknown for 5 minutes).
 #
 # Needs this machine's worker implementation to be helper (~/.config/rotation/worker-backend) and the marspot-peer it
 # names, else one on PATH; there is no fallback to a subagent.

@@ -85,8 +85,8 @@ def remark(row, answered):
 def poll(helper, interval, answered, ended, caller):
     """wait until the helper has finished or is gone: (state, its last row, screen), state being done | silent | gone |
     prompt | unreachable, or ended when its end is on record, or left when the caller is gone and the helper still at
-    work. A closed row is laid over the last one before it, which has what the helper ran on. `answered` tells whether
-    its result is there"""
+    work, or undelivered when its budget stayed unknown too long for that. A closed row is laid over the last one before
+    it, which has what the helper ran on. `answered` tells whether its result is there"""
     row, idle, deaf, extending, remarked = None, 0, 0, True, False
     while True:
         if ended():
@@ -120,8 +120,11 @@ def poll(helper, interval, answered, ended, caller):
             extending = extending and extend(row) is not False
             remarked = remarked or remark(row, answered)
         # nobody extends the budget from here on, and marspot closes a helper whose budget has run out
-        if caller.gone() and extend(row, LONGEST * 60, LONGEST):
-            return "prompt" if question else "left", row, question
+        if caller.gone():
+            if extended := extend(row, LONGEST * 60, LONGEST):
+                return "prompt" if question else "left", row, question
+            if caller.outstayed(extended is None and row.get("state") == "starting"):
+                return "undelivered", row, None
         time.sleep(interval)
 
 
@@ -283,7 +286,11 @@ def main(argv):
         return report(log, saved, origin, dispatch)
     if state == "left":
         say(f"{helper['name']} is still at work and nothing is recorded yet: run the same command again to collect it")
-    if state in ("unreachable", "left"):
+    if state == "undelivered":
+        say(f"{helper['name']} is still starting and marspot gives no budget for it: the budget was NOT extended and nothing "
+            f"is recorded. Look at it with `marspot-peer pane read {helper['name']}`, close it with `marspot-peer helper stop "
+            f"{helper['name']}`, then run the same command again")
+    if state in ("unreachable", "left", "undelivered"):
         return 6
     if state == "prompt":
         print(f"PROMPT dispatch={a.dispatch} helper={helper['name']} is stopped at a question; nothing is recorded. "

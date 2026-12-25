@@ -5,7 +5,7 @@
 #   recorded  the end is on record while marspot goes on listing the helper as running
 #   caller    the process that started the wait is killed: with the helper at work the wait leaves, its budget
 #             extended, and the next wait records the verdict; with the helper finished the wait records it itself;
-#             with its budget not known yet, or refused, the wait stays
+#             with its budget not known yet, or refused, the wait stays, but not for ever with one that never starts
 #   hangup    SIGHUP does not end the wait
 #
 # exit: 0 every case passed · 1 otherwise
@@ -22,6 +22,11 @@ at_prompt() {
   standin patch 1701 "{\"state\":\"stopped\"${1:-}}"
 }
 verdicts() { py '[(d["design"]["verdict"], d["design"]["points"]) for d in of("design.review")]'; }
+
+# a copy of the kernel whose waits stay 3 s with a helper that has no budget
+mkdir -p "$TMP/short"
+cp -R "$BIN" "$KDIR/roles" "$KDIR"/*.tsv "$TMP/short/"
+sed 's/^UNKNOWN_FOR = 300 /UNKNOWN_FOR = 3 /' "$BIN/wait_ends.py" > "$TMP/short/bin/wait_ends.py"
 
 for M in ${MANAGERS:-claude codex}; do
 # ── recorded ────────────────────────────────────────────────────────────
@@ -83,6 +88,18 @@ drop one session
 eq "$M: a budget not known yet: the wait stays with the helper" "$(over one 2)" no
 standin patch 1701 '{"state":"running","budget_left_s":5040}'
 eq "$M: …and leaves with 6 once it has extended it to marspot's limit" "$(over one) $(code one) $(budget) $(ends_of "$ID")" 'yes 6 21600 []'
+
+fresh "$M"
+started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+standin patch 1701 '{"state":"preparing","budget_left_s":null}'
+BIN="$TMP/short/bin" called one 0.2
+kill -9 "$(cat "$TMP/one.session")"  # not the reader of the wait's output
+eq "$M: a helper marspot is still preparing: the wait stays past the bound" "$(over one 5)" no
+standin patch 1701 '{"state":"starting"}'
+eq "$M: …starting without a budget: it stays until the bound" "$(over one 1)" no
+eq "$M: …and leaves with 6 after it, nothing recorded" "$(over one 8) $(code one) $(ends_of "$ID")" 'yes 6 []'
+has "$M: …saying that the budget was not extended and how to close the helper" "$(flat "$(cat "$TMP/one.out")")" \
+  'budget was NOT extended.*marspot-peer pane read repo#1701.*marspot-peer helper stop repo#1701'
 
 fresh "$M"
 started reviewer-plan --step s1 --try 1 --task-file "$TASK"
