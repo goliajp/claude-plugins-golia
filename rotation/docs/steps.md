@@ -133,6 +133,8 @@ The kernel does not see:
 - a source file that another program reads in some other way, for example a script that prints it
 - a Rust file whose name `include_str!` or `include_bytes!` takes from a variable of the environment
   (`include_str!(env!("PAGE"))`) or from a string with an escape (`"src\x2fa.rs"`)
+- a Rust file whose name a `concat!` puts together when the ending `.rs` of an assembled name comes from a parameter,
+  another macro or single characters
 - a Rust file that `#[files("src/*.rs")]` of `rstest` finds by a pattern: only a file named in full is looked up
 
 A commit with the same files and message as the reviewed one is refused, and so is every record while a review with a
