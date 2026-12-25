@@ -2,18 +2,14 @@
 lane runs, the move is the decision the last line of `recover.sh` names there, as one code; while recovery has something
 to settle first (an executor to continue, a dirty tree, an open remote job, foreign commits), it stays `recover`."""
 import os
-import re
 
 import recover_lib
 from bundle_recover import decision_is_due
-from next_running import WATCHDOG, in_progress
 from rework_lib import manager_holds
 from round_context import state_for_log
 
 CODES = {"OPEN": "bundle-open", "BIND": "bundle-bind", "DECIDE": "bundle-decide", "UNBOUND": "bundle-unbound",
          "BOUND": "bundle-executor", "UNBUNDLED": "bundle-executor"}
-DEAD = re.compile(r"WAKE (dead\?|silent) worker\(s\) ")
-DEAD_ID = re.compile(r"\(([^(),\s]+),\d+s\)")
 DO = {
     "bundle-open": "no bundle is open: when the project's plan has a goal left for this lane, have its bundle page designed "
                    "and reviewed, then `{hardev} bundle open BUNDLE`; else record why the lane stops with "
@@ -44,24 +40,6 @@ def round_id():
 def action(logged):
     """the first word of `hardev round next`"""
     return state_for_log(os.environ["ROTATION_EVENTS_LOG"], local=logged).next_action(round_id()).split()[0]
-
-
-def with_a_helper_done(events, rnd, reason, line, running, now):
-    """(code, what runs) while a helper stopped and was not collected. The manager launches designers and reviewers of
-    the next plan beside a running round: collecting one can wait until nothing runs. `watch` takes such a reviewer for
-    a dead worker of the executor; that WAKE counts only when the executor stopped and nothing else of the round runs"""
-    agents = recover_lib.agents_of(events, rnd["ts"])
-    executor = recover_lib.executor_of(agents)
-    left_out = {a["id"] for a in agents if (a["id"] or "").startswith("marspot-")}
-    helpers_only = reason == "WAKE" and DEAD.match(line) and {i for i in DEAD_ID.findall(line)} <= left_out
-    if reason and reason != "STALE" and not helpers_only:
-        return "watchdog", None
-    if helpers_only and executor:
-        turn = recover_lib.executor_turn(executor, events)
-        if turn["state"] == "stopped" and now - turn["ts"] >= WATCHDOG["stopped"]:
-            left_out.add(executor["id"])
-    busy = "helper" if running else in_progress(events, rnd, bool(reason), now, left_out)
-    return "watchdog" if helpers_only and executor and not busy else "collect", busy
 
 
 def code(events, logged, session):

@@ -1134,7 +1134,7 @@ def unreported_deviations(records, round_ts):
             and ((e.get('check') or {}).get('dispatch') if isinstance(e.get('check'), dict) else None) not in reported]
 
 
-def watch(stale, wake, dirty_age, floor, stopped=None):
+def watch(stale, wake, dirty_age, floor, stopped=None, left_out=()):  # no worker with an id in left_out is looked at
     stopped = wake if stopped is None else stopped
     now = clock()
     events, records = split_records(read_jsonl(EVENTS))
@@ -1190,10 +1190,9 @@ def watch(stale, wake, dirty_age, floor, stopped=None):
                                  + '\n' + json.dumps({'rid': c['rid'], 'openSec': c['openSec'], 'limitSec': CLOSE_LIMIT,
                                                       'report': c['report']}, separators=(',', ':')))
 
-    # a worker / reviewer / research agent of this round still registered as running whose transcript was written
-    # within --wake seconds: the executor is waiting on it in a foreground call, which records no event and leaves
-    # the executor's own transcript untouched, so its silence is no stop
-    workers = worker_states(agents, now, events, rnd['ts'])
+    # an agent of this round registered as running whose transcript was written within --wake seconds: the executor waits
+    # on it in a foreground call, which records no event and leaves its own transcript untouched: no stop
+    workers = [a for a in worker_states(agents, now, events, rnd['ts']) if a['id'] not in left_out]
     live = [a for a in workers if a['transcript']['age'] is not None and a['transcript']['age'] < wake and not a['transcript'].get('restarted')]
 
     w = waiting_state(events)

@@ -2,6 +2,7 @@
 observe and in enforce. Where the move is a bundle decision, the last line of `recover.sh` says the same one."""
 import json
 import os
+import pathlib
 import sys
 import time
 
@@ -195,21 +196,135 @@ def a_review_stopped_and_was_not_collected(lab, mode):
     expect(lab, "manager", "collect")
 
 
-def a_review_of_the_next_plan_beside_a_round_at_work(lab, mode):
-    """nobody is asked while the round works; when it stands still, the watchdog's word is the executor's"""
+def round_beside_a_review(lab, mode):
+    """an open round with its executor registered, and a review of the next plan that stopped and was not collected"""
     bundles(lab, mode)
     opened(lab), bound(lab), round_starts(lab, 9500)
     reviewer(lab, 9000, "stopped", idle=8000)
+
+
+def names_the_review(lab):
+    return "WAKE dead? worker(s) reviewer-plan-h-9" in lab.hardev("watch", "--once", HARDEV_KERNEL="self").stdout
+
+
+def a_review_of_the_next_plan_beside_a_round_at_work(lab, mode):
+    """nobody is asked while the round works; when it stands still, the watchdog's word is the executor's. That word
+    comes 300 s after the later of its reply and its last event, with the review as without it"""
+    round_beside_a_review(lab, mode)
     lab.ev(100, "step.note", step={"id": "s1", "text": "at work"})
     transcript(lab, 100)
-    assert "WAKE dead? worker(s)" in lab.hardev("watch", "--once", HARDEV_KERNEL="self").stdout
+    assert names_the_review(lab)
     expect(lab, "none", waiting="agent")
     transcript(lab, 400, ends=True)
+    expect(lab, "none", waiting="agent")
+    lab.now += 190
+    expect(lab, "none", waiting="agent")
+    lab.now += 20
     expect(lab, "manager", "watchdog")
     launcher = lab.session("l", lab.now).pid
     lab.now = int(time.time()) + 1  # the process started by the real clock, which runs on while the lab's stands
     lab.ev(0, "remote.start", remote={"kind": "test", "log": "/x", "sha": "s", "host": "h", "launcher": launcher})
     expect(lab, "none", waiting="remote")
+
+
+def a_declared_wait_beside_a_review(lab, mode, registered=False):
+    """the executor ended its reply to wait for a remote job, whose end cannot be seen from here"""
+    round_beside_a_review(lab, mode)
+    job = {"log": "/x", "marker": "D", "host": "h"}
+    if registered:
+        lab.ev(7200, "remote.start", remote={**job, "kind": "test", "sha": "s"})
+    transcript(lab, 3000, ends=True)
+    lab.ev(3000, "executor.waiting", waiting={"remote": job})
+    assert names_the_review(lab)
+    expect(lab, "none", waiting="agent")
+    lab.ev(400, "remote.end", remote={"kind": "test", "log": "/x", "sha": "s"})
+    lab.ev(390, "step.note", step={"id": "s1", "text": "over"})
+    expect(lab, "manager", "watchdog")
+
+
+def a_declared_wait_for_a_registered_job_beside_a_review(lab, mode):
+    a_declared_wait_beside_a_review(lab, mode, registered=True)
+
+
+def a_long_call_beside_a_review(lab, mode):
+    """a foreground call open for 2400 s, with a commit of the lane since"""
+    round_beside_a_review(lab, mode)
+    transcript(lab, 2400)
+    lab.commit("c", lab.now - 60)
+    assert names_the_review(lab)
+    expect(lab, "none", waiting="agent")
+    lab.now += 2000
+    transcript(lab, 4400)
+    expect(lab, "manager", "watchdog")
+
+
+def a_long_call_with_an_event_beside_a_review(lab, mode):
+    round_beside_a_review(lab, mode)
+    transcript(lab, 2400)
+    lab.ev(100, "step.note", step={"id": "s1", "text": "x"})
+    expect(lab, "none", waiting="agent")
+
+
+def a_long_call_and_no_sign_since_beside_a_review(lab, mode):
+    """read as a lane that stands still, as without the review"""
+    round_beside_a_review(lab, mode)
+    transcript(lab, 2400)
+    expect(lab, "manager", "collect")
+
+
+def an_executor_with_no_transcript_beside_a_review(lab, mode):
+    round_beside_a_review(lab, mode)
+    lab.ev(100, "step.note", step={"id": "s1", "text": "x"})
+    assert names_the_review(lab)
+    expect(lab, "none", waiting="agent")
+    lab.now += 2000
+    expect(lab, "manager", "collect")
+
+
+def the_executor_stopped_soon_after_a_review(lab, mode):
+    """the review stopped too lately for `watch` to call it dead: it is no sign of life either"""
+    bundles(lab, mode)
+    opened(lab), bound(lab), round_starts(lab, 9500)
+    reviewer(lab, 9000, "stopped", idle=700)
+    lab.helpers[-1]["quiet_s"] = 200
+    transcript(lab, 3000, ends=True)
+    expect(lab, "manager", "watchdog")
+
+
+def the_executor_waits_for_the_helper_that_stopped(lab, mode):
+    round_beside_a_review(lab, mode)
+    transcript(lab, 7900, ends=True)
+    lab.ev(7900, "executor.waiting", waiting={"workers": ["reviewer-plan-h-9"]})
+    expect(lab, "manager", "watchdog")
+
+
+def another_review_still_runs(lab, mode):
+    round_beside_a_review(lab, mode)
+    transcript(lab, 3000, ends=True)
+    reviewer(lab, 5000, "running", ident="8", liveness="working")
+    expect(lab, "none", waiting="helper")
+
+
+def a_recorded_wait(lab, mode, review=True):
+    """a round as one was recorded: five minutes after the executor ended its reply the job it waits for ends and the
+    last event comes 88 s after the first instant; a task of its own wakes it nine minutes after that instant"""
+    bundles(lab, mode)
+    opened(lab), bound(lab)
+    if review:
+        reviewer(lab, 55000, "stopped", idle=54000)
+    start, rows = lab.now, json.loads((pathlib.Path(__file__).parent / "bundle_wait_events.json").read_text())
+    transcript(lab, 269, ends=True)
+    for minute in (0, 2, 4, 6):
+        lab.now = start + minute * MIN
+        while rows and start + rows[0][0] <= lab.now:
+            at, kind, body = rows.pop(0)
+            lab.ev(lab.now - start - at, kind, **body, **({"managerSession": SESSION} if kind == "agent.start" else {}))
+        assert names_the_review(lab) is review, minute
+        expect(lab, "none", waiting="agent")
+
+
+def a_recorded_wait_without_a_review(lab, mode):
+    a_recorded_wait(lab, mode, review=False)
 
 
 def a_worker_that_died_is_the_watchdogs(lab, mode):
@@ -297,6 +412,7 @@ def both(case):
     return made
 
 
-HELPING = ("bundles", "opened", "bound", "round_starts", "closed_round", "expect", "reviewer", "transcript", "both")
+HELPING = ("bundles", "opened", "bound", "round_starts", "closed_round", "expect", "reviewer", "transcript", "both",
+           "round_beside_a_review", "names_the_review")
 run([f for k, v in list(globals().items()) if callable(v) and getattr(v, "__module__", "") == "__main__" and k not in HELPING
      and (len(sys.argv) < 2 or k in sys.argv[1:]) for f in both(v)])

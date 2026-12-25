@@ -116,8 +116,9 @@ def registered(events, session):
 
 
 def helpers_of(logged, panes, now):
-    """(stopped and not collected, still running) among the launched helpers with no end on record"""
-    done, running = 0, 0
+    """(the agent ids of those that stopped and were not collected, how many still run) among the launched helpers with
+    no end on record; None stands for one that never registered"""
+    done, running = [], 0
     for d in uncollected(logged):
         ident = fields(d.get("agent")).get("id")
         if not ident:
@@ -128,12 +129,12 @@ def helpers_of(logged, panes, now):
         else:
             row = panes.by_id(ident.removeprefix("marspot-"))
         if row is None or row.get("agent_alive") is not True or row.get("liveness") == "exited":
-            done += 1
+            done.append(ident)
             continue
         seen = panes.helper_state(row)
         over = row.get("state") == "stopped" and seen["state"] == "idle" and seen["since"] is not None
         if over and now - seen["since"] >= UNCOLLECTED:
-            done += 1
+            done.append(ident)
         else:
             running += 1
     return done, running
@@ -156,17 +157,17 @@ def judge(events, logged, panes, reg, now):
         if now - (stop[1].get("ts") or 0) < UNCLEAR_AFTER:
             return answer("none", waiting="next-manager", manager=at)
         return answer("devops", "stop-unclear", manager=at)
-    reason, line = recover_lib.watch(WATCHDOG["stale"], WATCHDOG["wake"], WATCHDOG["dirty"], 0, WATCHDOG["stopped"])
     done, running = helpers_of(logged, panes, now)
+    # the manager of a bundle lane launches designers and reviewers of the next plan beside a running round. One that
+    # stopped can wait until nothing runs, and `watch` would take it for a dead worker of the executor
+    left_out = {i for i in done if i} if next_bundle.mode() else ()
+    reason, _ = recover_lib.watch(WATCHDOG["stale"], WATCHDOG["wake"], WATCHDOG["dirty"], 0, WATCHDOG["stopped"], left_out)
     rnd = recover_lib.current_round(recover_lib.read_jsonl(recover_lib.ROTATIONS))
-    if next_bundle.mode() and done:
-        code, busy = next_bundle.with_a_helper_done(events, rnd, reason, line, running, now)
-    elif reason and reason != "STALE":
-        code, busy = "watchdog", None
-    elif done:
-        code, busy = "collect", None
-    else:
-        code, busy = "recover", "helper" if running else in_progress(events, rnd, reason == "STALE", now)
+    code, busy = "collect" if done else "recover", None
+    if reason and reason != "STALE":
+        code = "watchdog"
+    elif not done or next_bundle.mode():
+        busy = "helper" if running else in_progress(events, rnd, reason == "STALE", now, left_out)
     if busy:
         return answer("none", waiting=busy, manager=at)
     if at["where"] in ("here", "owner"):
