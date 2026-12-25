@@ -1,9 +1,11 @@
 """What the `hardev agent wait`s of one machine share, so that many cost marspot no more than one.
 
-The helper list, asked for once per interval: ~/.local/state/rotation-kernel/waits/<sha of the marspot-peer path>.json
-holds marspot's last answer, a refusal too, and when it came. A wait reads it under the flock of the .lock beside it and
-asks marspot itself, still under that lock, only when the answer is older than its own interval; the others are behind
-the lock meanwhile and read the new one. Where the directory cannot be written, a wait asks for itself.
+The helper list, asked for once per interval: ~/.local/state/rotation-kernel/waits/<key>.json holds marspot's last
+answer, a refusal too, and when it came. The key is made of what decides which marspot answers: the marspot-peer path,
+MARSPOT_CONTROL and MARSPOT_STATE_DIR. Two marspots number their helpers alike. A wait reads the answer under the flock of
+the .lock beside it and asks marspot itself, still under that lock, only when the answer is older than its own interval;
+the others are behind the lock meanwhile and read the new one. Where the directory cannot be written, a wait asks for
+itself.
 
 The seat of a dispatch: the wait that holds the flock of rotation-state/results/<dispatch id>.wait asks after the
 helper, any other for the same dispatch follows the log. The system frees the lock when its holder dies."""
@@ -17,42 +19,46 @@ import time
 from helper_lib import TIMEOUT, MarspotError, all_rows, split
 from tables_lib import marspot_peer
 
-SLOWEST = 25      # seconds between two questions about a helper that has run long: its end is seen within 30
+SLOWEST = 25      # seconds between two questions at most: the end of a helper is seen within 30
 GROWS_OVER = 1800  # seconds of running that add the interval once more
 
 
 def pace(interval, row):
-    """the interval for a helper in this row: longer the longer it has run"""
+    """the interval for a helper in this row: longer the longer it has run, up to SLOWEST"""
     ran = (row or {}).get("running_s")
     if not isinstance(ran, int):
-        return interval
-    return max(interval, min(SLOWEST, interval * (1 + ran / GROWS_OVER)))
+        ran = 0
+    return min(SLOWEST, interval * (1 + ran / GROWS_OVER))
 
 
 class SharedList:
     def __init__(self):
-        name = hashlib.sha256((marspot_peer() or "marspot-peer").encode()).hexdigest()[:12]
+        which = [marspot_peer() or "marspot-peer", *(os.environ.get(k) or "" for k in ("MARSPOT_CONTROL", "MARSPOT_STATE_DIR"))]
+        name = hashlib.sha256("\0".join(which).encode(errors="surrogateescape")).hexdigest()[:12]
         self.path = os.path.join(os.path.expanduser("~/.local/state/rotation-kernel/waits"), name + ".json")
-        self.at = 0  # when the answer read last came
+        self.at = 0         # when the answer read last came
+        self.asked = False  # whether this wait asked for it, rather than another one
 
-    def look(self, interval, fresh=False):
-        """(helpers that are there, closed ones, whether marspot was asked just now) from an answer younger than
-        `interval` seconds, or from a new one when `fresh`; MarspotError when that answer is a refusal"""
+    def look(self, interval, fresh=False, doubt=False):
+        """(helpers that are there, closed ones) from an answer younger than `interval` seconds, or from a new one when
+        `fresh`, or when `doubt` and that answer is a refusal; MarspotError when it is one"""
         came = time.time()
         with self.locked() as mine:
             known = self.read() if mine and not fresh else None
-            asked = known is None or not (0 <= time.time() - known["at"] < interval or came <= known["at"] <= time.time())
-            if asked:
+            self.asked = (known is None or doubt and "error" in known
+                          or not (0 <= time.time() - known["at"] < interval or came <= known["at"] <= time.time()))
+            if self.asked:
                 known = ask()
                 if mine:
                     self.write(known)
         self.at = known["at"]
         if "error" in known:
             raise MarspotError(*known["error"])
-        return (*split(known["rows"]), asked)
+        return split(known["rows"])
 
     def rest(self, interval):
-        """sleep until the answer read last is `interval` old, so that the next look finds or fetches a newer one"""
+        """sleep until the answer read last is `interval` old, so that the next look, with the same `interval`, finds or
+        fetches a newer one"""
         time.sleep(min(interval, max(0, self.at + interval - time.time())) + 0.01)
 
     @contextlib.contextmanager

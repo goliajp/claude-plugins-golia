@@ -18,7 +18,7 @@ from review_append import current_round, round_end
 from review_identity import reviewer_type
 from transcript_lib import find_transcript
 from wait_ends import Caller, OwnEvents
-from wait_share import Seat, SharedList, pace
+from wait_share import SLOWEST, Seat, SharedList, pace
 from work_lib import LAUNCHING, locked, registered, stop_late, unfound
 from work_marks import planned_end, unmark_ending
 
@@ -89,23 +89,26 @@ def poll(helper, interval, answered, ended, caller):
     prompt | unreachable, or ended when its end is on record, or left when the caller is gone and the helper still at
     work. A closed row is laid over the last one before it, which has what the helper ran on. `answered` tells whether
     its result is there"""
-    row, idle, deaf, extending, remarked, shared = None, 0, 0, True, False, SharedList()
+    row, idle, deaf, extending, remarked, shared, doubt = None, 0, 0, True, False, SharedList(), False
+    turn = SLOWEST / max(interval, SLOWEST)  # looks closer together than --interval use up no more patience
     while True:
         if ended():
             return "ended", row, None
+        every = pace(interval, row)
         try:
-            *rows, asked = shared.look(pace(interval, row))
-            present, closed = map(by_id, rows)
-            if helper["id"] not in present | closed and not asked:  # a shared list may be older than the helper
-                present, closed = map(by_id, shared.look(interval, fresh=True)[:2])
+            present, closed = map(by_id, shared.look(every, doubt=doubt))
+            if helper["id"] not in present | closed and not shared.asked:  # a shared list may be older than the helper
+                present, closed = map(by_id, shared.look(every, fresh=True))
         except MarspotError as e:
-            deaf += 1
-            if e.code in ("not_installed", "timeout") or deaf >= PATIENCE:
+            deaf += turn
+            doubt = e.code in ("not_installed", "timeout") or deaf >= PATIENCE
+            if doubt and shared.asked:
                 say(f"marspot does not answer ({e.code}): {e}")
                 return "unreachable", row, None
-            shared.rest(interval)
+            if not doubt:  # else ask at once: a refusal another wait got is no reason to end
+                shared.rest(every)
             continue
-        deaf = 0
+        deaf, doubt = 0, False
         if helper["id"] not in present:
             return "gone", {**(row or {}), **closed.get(helper["id"], {})}, None
         row = present[helper["id"]]
@@ -115,7 +118,7 @@ def poll(helper, interval, answered, ended, caller):
                 return "prompt", row, question
             if answered():
                 return "done", row, None
-            idle += 1
+            idle += turn
             if idle >= PATIENCE:
                 return "silent", row, screen
         else:
@@ -264,7 +267,7 @@ def main(argv):
     caller = Caller()
     p = argparse.ArgumentParser(prog="hardev agent wait")
     p.add_argument("dispatch")
-    p.add_argument("--interval", type=float, default=15, metavar="SECONDS")
+    p.add_argument("--interval", type=float, default=15, metavar="SECONDS", help=f"at first; {SLOWEST} at most")
     a = p.parse_args(rest)
     saved = os.path.join(state_dir, "results", a.dispatch + ".md")
     events = read_events(log)

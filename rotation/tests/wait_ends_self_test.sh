@@ -4,7 +4,8 @@
 #
 #   recorded  the end is on record while marspot goes on listing the helper as running
 #   caller    the process that started the wait is killed: with the helper at work the wait leaves, its budget
-#             extended, and the next wait records the verdict; with the helper finished the wait records it itself
+#             extended, and the next wait records the verdict; with the helper finished the wait records it itself.
+#             Where ps cannot be run, the parent alone is watched
 #
 # exit: 0 every case passed · 1 otherwise
 set -u
@@ -88,6 +89,16 @@ eq "$M: a budget that cannot be extended: the wait stays with the helper" "$(ove
 echo 'REVIEW pass n=0' > "$STANDIN/1701/result.md"
 standin patch 1701 '{"state":"stopped"}'
 eq "$M: …and records its verdict" "$(over one 5) $(verdicts)" "yes [('pass', 0)]"
+done
+
+# ps is missing, or there and refused, as a sandbox has it
+mkdir -p "$TMP/refused"; : > "$TMP/refused/ps"
+for at in missing refused; do
+  eq "ps $at: the caller is the parent alone, and it is there" "$(PATH="$TMP/$at" PYTHONPATH="$BIN" "$(command -v python3)" -B -c '
+import os
+from wait_ends import Caller
+c = Caller()
+print(c.pids == [os.getppid()], c.gone())' 2>&1 | tail -1)" 'True False'
 done
 
 echo

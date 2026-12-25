@@ -18,8 +18,8 @@
 #           works; then copies its result to rotation-state/results/<dispatch id>.md, records the check
 #           (agent.verified | agent.deviation | agent.unverified), for a review the verdict in the result's first line
 #           (design.review, or plan.review for --plan), and agent.end, and stops the helper. An interrupted
-#           wait is run again with the same id. The waits of a machine share one query per interval, which grows to 25 s
-#           with the helper's running time; a second wait for a dispatch follows the first. A wait ends as well when
+#           wait is run again with the same id. The waits of a machine share one query per interval, which grows with the
+#           helper's running time and is 25 s at most; a second wait for a dispatch follows the first. A wait ends as well when
 #           the end is on record, and when the process that started it is gone (a helper still at work is left to the
 #           next wait, its budget extended).
 #

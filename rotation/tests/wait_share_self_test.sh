@@ -4,6 +4,9 @@
 #
 #   list    eleven waits ask for the helper list no more often than one; a refusal is shared as well; a helper that is
 #           not in the shared list yet is not taken for gone; without a place to share, each asks for itself
+#   refusal a refusal or a timeout another wait got does not end a wait: one that marspot answers again goes on, and
+#           one that marspot never answers ends
+#   apart   waits that reach different marspots share nothing
 #   pace    a helper that has run long is asked after less often, and its end is seen within 30 s
 #   second  a second wait for a dispatch says so, asks nothing, takes the result, and takes over from a first that died
 #
@@ -58,11 +61,68 @@ collected
 eq "$M: nowhere to share the list: the wait asks for itself" "$rc $(ends_of "$ID")" "0 [('ok', None)]"
 rm -f "${HOME:?}/.local/state/rotation-kernel/waits"
 
+# ── refusal ─────────────────────────────────────────────────────────────
+# the interval of a helper that has run for an hour is longer than --interval: a refusal may be counted once only, or a
+# short absence uses up the patience of a long one
+fresh "$M"
+one_more
+standin patch 1701 '{"running_s":3600}'
+called one 1
+: > "$STANDIN/calls"; touch "$STANDIN/down"
+eq "$M: marspot refuses three times: the wait stays" "$(until_true 15 '[ "$(looks)" -ge 3 ]' && over one 1)" no
+rm -f "${STANDIN:?}/down"
+finish 1701
+eq "$M: …and collects once marspot is back" "$(over one 9) $(ends_of "$ID")" "yes [('ok', None)]"
+
+fresh "$M"
+quick_kernel
+kernel=$BIN; BIN=$QUICK
+ids=()
+for i in 1 2 3 4 5 6; do one_more; ids+=("$ID"); done
+for i in 1 2 3 4 5 6; do called "w$i" 4 "${ids[$((i - 1))]}"; done
+: > "$STANDIN/calls"; touch "$STANDIN/hang"
+until_true 10 '[ "$(looks)" -ge 1 ]'; sleep 0.2
+rm -f "${STANDIN:?}/hang"
+until_true 3 '[ "$(looks)" -ge 2 ]'; sleep 0.5
+eq "$M: a list that timed out: the other five waits ask at once, together one time" "$(looks)" 2
+sleep 6; ended=0
+for i in 1 2 3 4 5 6; do [ "$(over "w$i" 0)" = no ] || ended=$((ended + 1)); done
+eq "$M: …only the wait that had asked ends" "$ended" 1
+for i in 1 2 3 4 5 6; do finish "$((1700 + i))"; done
+got=0
+for i in 1 2 3 4 5 6; do [ "$(over "w$i" 10)" = yes ] && grep -q '^COLLECTED .*status=ok' "$TMP/w$i.out" && got=$((got + 1)); done
+eq "$M: …and the others collect" "$got" 5
+BIN=$kernel
+
+fresh "$M"
+one_more; first=$ID; one_more
+called one 0.2 "$first"; called two 0.2
+touch "$STANDIN/down"
+eq "$M: marspot never answers again: both waits end, nothing recorded" \
+  "$(over one 20) $(over two 20) $(cat "$TMP/one.out" "$TMP/two.out" | grep -c 'marspot does not answer') $(ends_of "$first")" 'yes yes 2 []'
+
+# ── apart ───────────────────────────────────────────────────────────────
+# another marspot has a closed helper of the same id, and a wait there asked just now
+for by in MARSPOT_CONTROL MARSPOT_STATE_DIR; do
+  fresh "$M"
+  one_more
+  rm -rf "${TMP:?}/other"; mkdir -p "$TMP/other"
+  helpers | python3 -c 'import json,sys
+rows = json.load(sys.stdin); rows[0].update(state="closed", result_path=None, result_sha=None); print(json.dumps(rows))' > "$TMP/other/helpers.json"
+  eq "$M: $by: the other marspot has closed its helper of that id" "$(env "$by=$TMP/other" STANDIN="$TMP/other" PYTHONPATH="$BIN" \
+    ROTATION_MARSPOT_PEER="$TMP/path/marspot-peer" python3 -B -c 'from wait_share import SharedList
+print([len(rows) for rows in SharedList().look(15)])')" '[0, 1]'
+  called one 8
+  eq "$M: …and this one's is waited for" "$(over one 1) $(ends_of "$ID")" 'no []'
+  finish 1701
+  eq "$M: …and collected" "$(over one 14) $(ends_of "$ID")" "yes [('ok', None)]"
+done
+
 # ── pace ────────────────────────────────────────────────────────────────
-eq "$M: 15 s at first, never more than 25, nothing below what was asked for, nothing guessed" "$(PYTHONPATH="$BIN" python3 -B -c '
+eq "$M: 15 s at first, never more than 25 whatever was asked for, nothing guessed" "$(PYTHONPATH="$BIN" python3 -B -c '
 from wait_share import pace
-print([round(pace(i, {"running_s": r})) for i, r in ((15, 0), (15, 600), (15, 1800), (15, 20000), (60, 20000), (15, None))], pace(15, None))')" \
-  '[15, 20, 25, 25, 60, 15] 15'
+print([round(pace(i, {"running_s": r})) for i, r in ((15, 0), (15, 600), (15, 1800), (15, 20000), (60, 20000), (15, None))], round(pace(15, None)))')" \
+  '[15, 20, 25, 25, 25, 15] 15'
 fresh "$M"
 one_more
 standin patch 1701 '{"running_s":14400}'

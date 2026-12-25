@@ -96,7 +96,8 @@ fresh() {
   STATE="$TMP/state-$n"
   EV="$STATE/events.jsonl"
   mkdir -p "$STATE"
-  rm -rf "${STANDIN:?}"
+  # its helper ids start over, which marspot's never do: nothing an earlier case shared may be read for them
+  rm -rf "${STANDIN:?}" "${HOME:?}/.local/state/rotation-kernel/waits"
   mkdir -p "$STANDIN"
   [ "$MANAGER" = claude ] || touch "$STANDIN/keeps_closed"
   printf 'ROTATION_DISPATCH_MODE=enforce\n' > "$CONF"
