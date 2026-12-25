@@ -8,7 +8,8 @@ The order, the first that holds decides:
     wait read as STALE there
   4 a launched helper stopped and was not collected
   5 something runs, or is waited for with an end: nobody
-  6 nothing runs and nothing is waited for: the lane stands still
+  6 nothing runs and nothing is waited for: the lane stands still. On a lane with ROTATION_BUNDLE_MODE the code is then
+    the bundle decision that is due, and 5 comes before 4 (next_bundle.py)
 3, 4 and 6 are the manager's; the owner's when its pane is gone (start the next one); devops' when the owner's is
 gone too, or when a helper may be the manager and nothing says so.
 
@@ -23,21 +24,18 @@ import sys
 
 sys.dont_write_bytecode = True
 import recover_lib  # noqa: E402
+import next_bundle  # noqa: E402
 import next_waits  # noqa: E402
 from helper_lib import MarspotError, uncollected  # noqa: E402
 from manager_auth import manager_session  # noqa: E402
 from next_panes import Panes, clock, find_manager, load_snapshot, raw_id  # noqa: E402
+from next_running import WATCHDOG, in_progress  # noqa: E402
 from nudge_store import command, pause_of, read_watch, row_for  # noqa: E402
-from proc_lib import same_process  # noqa: E402
 from review_identity import fields  # noqa: E402
 
 recover_lib.read_jsonl = functools.lru_cache(maxsize=None)(recover_lib.read_jsonl)  # one reading for the whole answer
 
 FORMAT = 1  # of the fingerprint: raise it when a code below changes its meaning
-WATCHDOG = {"stale": 1800, "wake": 300, "dirty": 600, "stopped": 300}  # watchdog.sh's defaults
-UNSEEN = 3600  # seconds a remote job with no launcher on record counts as running
-UNMARKED = 14400  # the same when its log can be read and has no end marker
-LONGEST = 43200  # seconds a remote job or a registered shell counts as running at most: a hung one is somebody's move
 UNCOLLECTED = 600  # seconds a stopped helper may wait for the command that collects it
 LAUNCHING = 900  # seconds a dispatch may lack its helper
 WAITING_KINDS = ("operator.ask", "manager.waiting")
@@ -75,7 +73,7 @@ DO = {
                        "before anything is started",
     "stop-unclear": "the last manager stopped, and its reason tells neither that the lane is over nor that another manager "
                     "follows: read it, then have the next manager started, or pause this watch",
-    "mode-unsupported": "this lane sets ROTATION_BUNDLE_MODE, which the watch does not read yet",
+    **next_bundle.DO,
 }
 
 
@@ -117,22 +115,6 @@ def registered(events, session):
     return at
 
 
-def remote_running(events, stale, now):
-    """whether a remote job of the log still runs as far as this machine can tell: its launcher is alive and is the
-    process that was registered, and its log, read under STALE, has no end marker; with none on record, for an hour
-    after its start, and under STALE for four hours while its log is read and lacks the end marker"""
-    for o in recover_lib.open_remotes(events, probe=stale):
-        if o.get("abandoned") or o["terminal"] == "seen":
-            continue
-        pid, at = o.get("launcher"), o.get("startedTs") or 0
-        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1:
-            if now - at < LONGEST and same_process(pid, at):
-                return True
-        elif now - at < (UNMARKED if o["terminal"] == "not-seen" else UNSEEN):
-            return True
-    return False
-
-
 def helpers_of(logged, panes, now):
     """(stopped and not collected, still running) among the launched helpers with no end on record"""
     done, running = 0, 0
@@ -157,39 +139,10 @@ def helpers_of(logged, panes, now):
     return done, running
 
 
-def writes(agent, now):
-    """whether the agent's transcript was written lately: it works, however long it records no event"""
-    path = recover_lib.find_transcript(agent["id"], agent["managerSession"])
-    return path is not None and now - os.path.getmtime(path) < WATCHDOG["stale"]
-
-
-def in_progress(events, rnd, stale, now):
-    """why nobody has to move: what of the round runs or is waited for with an end, else None. Under STALE an executor
-    registered as running is no sign by itself, its transcript is"""
-    current = [e for e in events if (e.get("ts") or 0) >= rnd["ts"]]
-    if remote_running(current, stale, now):
-        return "remote"
-    wins, waiting = recover_lib.window_states(now), recover_lib.waiting_state(events, probe=False)
-    awaited = waiting.get("window") if waiting and waiting["pending"] else None
-    if any(w["open"] and w["until"] is not None and w["until"] > now and (w.get("own") or n == awaited) for n, w in wins.items()):
-        return "window"
-    quota = recover_lib.quota_state(events, now)
-    if quota and quota["pending"] and not quota["due"] and quota["resetsTs"] is not None:
-        return "quota"
-    if any(now - p["ts"] < LONGEST for p in recover_lib.live_processes(current)):
-        return "process"
-    agents = [a for a in recover_lib.agents_of(events, rnd["ts"]) if a["status"] == "running" and a["inRound"] and a["role"] != "manager"]
-    if any(not stale or writes(a, now) for a in agents):
-        return "agent"
-    return None
-
-
 def judge(events, logged, panes, reg, now):
     """{actor, pane, code, waiting, manager}"""
     answer = lambda actor, code=None, pane=None, waiting=None, manager=None: {  # noqa: E731
         "actor": actor, "code": code, "pane": pane, "waiting": waiting, "manager": manager}
-    if os.environ.get("ROTATION_BUNDLE_MODE") in ("observe", "enforce"):
-        return answer("devops", "mode-unsupported")
     stop = last_stop(events)
     said = meaning(fields(stop[1].get("manager")).get("reason")) if stop else None
     if said == "ended":
@@ -203,18 +156,22 @@ def judge(events, logged, panes, reg, now):
         if now - (stop[1].get("ts") or 0) < UNCLEAR_AFTER:
             return answer("none", waiting="next-manager", manager=at)
         return answer("devops", "stop-unclear", manager=at)
-    reason, _ = recover_lib.watch(WATCHDOG["stale"], WATCHDOG["wake"], WATCHDOG["dirty"], 0, WATCHDOG["stopped"])
+    reason, line = recover_lib.watch(WATCHDOG["stale"], WATCHDOG["wake"], WATCHDOG["dirty"], 0, WATCHDOG["stopped"])
     done, running = helpers_of(logged, panes, now)
-    if reason and reason != "STALE":
-        code = "watchdog"
+    rnd = recover_lib.current_round(recover_lib.read_jsonl(recover_lib.ROTATIONS))
+    if next_bundle.mode() and done:
+        code, busy = next_bundle.with_a_helper_done(events, rnd, reason, line, running, now)
+    elif reason and reason != "STALE":
+        code, busy = "watchdog", None
     elif done:
-        code = "collect"
+        code, busy = "collect", None
     else:
-        busy = "helper" if running else in_progress(events, recover_lib.current_round(recover_lib.read_jsonl(recover_lib.ROTATIONS)), reason == "STALE", now)
-        if busy:
-            return answer("none", waiting=busy, manager=at)
-        code = "recover"
+        code, busy = "recover", "helper" if running else in_progress(events, rnd, reason == "STALE", now)
+    if busy:
+        return answer("none", waiting=busy, manager=at)
     if at["where"] in ("here", "owner"):
+        if code == "recover" and next_bundle.mode():
+            code = next_bundle.code(events, logged, session)
         return answer("manager", code, at["pane"], manager=at)
     if at["where"] == "unclear":
         return answer("devops", "manager-unclear", manager=at)
@@ -277,7 +234,7 @@ def page(found, reg):
         lines.append(YOURS[found["yours"]].format(pane=found["pane"]))
     lane = reg["lane"]
     shim = SHIM if not lane else f"bash .claude/rotation-lanes/{lane}/"
-    lines.append("do: " + DO[found["code"]].format(shim=shim))
+    lines.append("do: " + DO[found["code"]].format(shim=shim, hardev=" ".join(["hardev", *(["--lane", lane] if lane else [])])))
     pause = command(reg["project"], lane, "watch", "pause")
     if found["actor"] in ("manager", "owner"):
         lines.append(f"waiting for something with an end instead? `{pause} --until +7200`, then end the turn "
