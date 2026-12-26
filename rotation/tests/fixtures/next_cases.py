@@ -336,6 +336,18 @@ def a_closed_manager_beside_the_next_one(lab):
     expect(lab.next(), "none", waiting="next-manager")
 
 
+def the_snapshot_has_no_closed_helper(lab):
+    """what `next` and the watch read of marspot: a closed row in it would be a helper to whoever looks one up by its id"""
+    here(lab)
+    gone = lab.helper("proj#8")
+    closed(gone)
+    asked = "import json, sys; sys.path.insert(0, sys.argv[1]); import next_panes as n; s = n.snapshot(); print(json.dumps([[r['name'] for r in s['helpers']], n.Panes(s).by_id(8)]))"
+    done = subprocess.run([sys.executable, "-B", "-c", asked, os.path.dirname(HARDEV)], env=lab.env(ROTATION_MARSPOT_PEER=os.path.join(os.path.dirname(__file__), "watch-marspot-peer")),
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [["proj#7"], None], done.stdout
+
+
 def helper_running(lab):
     launched(lab, "running", liveness="working")
     expect(lab.next(), "none", waiting="helper")
