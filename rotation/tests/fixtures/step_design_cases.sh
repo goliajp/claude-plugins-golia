@@ -33,6 +33,7 @@ stated_design() {
   reviewed_before
   on_the_tree
   not_its_own
+  cleared_twice
   ways_out
   no_use
 }
@@ -121,7 +122,7 @@ on_the_tree() {
 
 # the head at the clearance is not the step's work: the statement does not make it so, and no refusal offers it
 not_its_own() {
-  local made theirs design said
+  local made theirs design said was
   # the step's branch was moved forward to the trunk, whose head others made
   begun moved; made=$(commit moved); on round
   recorded "moved: first failed review" code moved moved-f1 fail "$made"
@@ -173,6 +174,69 @@ not_its_own() {
   eq "and without it the refusal names that step and offers no statement" \
     "$(printf '%s' "$said" | grep -c 'recorded for step giver') $(printf '%s' "$said" | grep -c 'review.design')" "1 0"
   denied "level: no completion" 'fresh code review pass' step_cmd done level "$theirs"
+  # the other step recorded no branch: only its clearance names the commit, as base and head
+  new_step lone; on -b w/lone "$TRUNK"; theirs=$(commit lone); on round
+  recorded "lone: first failed review" code lone lone-f1 fail "$theirs"
+  recorded "lone: second failed review" code lone lone-f2 fail "$theirs"
+  recorded "lone: design clearance" verdict design lone lone-d pass
+  eq "lone: the clearance records the reviewed commit alone" "$(last lone)" "clearance:None:$theirs:$theirs"
+  begun picker; made=$(commit picker); on round
+  recorded "picker: first failed review" code picker picker-f1 fail "$made"
+  recorded "picker: second failed review" code picker picker-f2 fail "$made"
+  on w/picker; vcs reset --hard "$theirs"; on round
+  recorded "picker: design clearance" verdict design picker picker-d pass
+  design=$(cleared picker)
+  denied "a commit that only another step's clearance records stays refused with the statement" \
+    "is on the branch recorded for step lone" code picker picker-stated pass "$theirs" "review.design=$design"
+  said=$(code picker picker-plain pass "$theirs")
+  eq "and without it the refusal names that step and offers no statement" \
+    "$(printf '%s' "$said" | grep -c 'recorded for step lone') $(printf '%s' "$said" | grep -c 'review.design')" "1 0"
+  denied "picker: no completion" 'fresh code review pass' step_cmd done picker "$theirs"
+  # such a commit as the head of the round's tree, for a step worked there
+  new_step apart; on -b w/apart "$TRUNK"; theirs=$(commit apart); on round
+  recorded "apart: first failed review" code apart apart-f1 fail "$theirs"
+  recorded "apart: second failed review" code apart apart-f2 fail "$theirs"
+  recorded "apart: design clearance" verdict design apart apart-d pass
+  eq "apart: the clearance records the reviewed commit alone" "$(last apart)" "clearance:None:$theirs:$theirs"
+  new_step even; was=$(id round)
+  recorded "even: first failed review" code even even-f1 fail "$SEED"
+  recorded "even: second failed review" code even even-f2 fail "$SEED"
+  vcs reset --hard "$theirs"
+  recorded "even: design clearance" verdict design even even-d pass
+  design=$(cleared even)
+  eq "even: a step on the round's tree" "$(last even)" none
+  denied "on the round's tree a commit that only another step's clearance records stays refused with the statement" \
+    "is on the branch recorded for step apart" code even even-stated pass "$theirs" "review.design=$design"
+  said=$(code even even-plain pass "$theirs")
+  eq "and without it the refusal names that step and offers no statement" \
+    "$(printf '%s' "$said" | grep -c 'recorded for step apart') $(printf '%s' "$said" | grep -c 'review.design')" "1 0"
+  denied "even: no completion" 'fresh code review pass' step_cmd done even "$theirs"
+  vcs reset --hard "$was"
+}
+
+# a step cleared twice: only the head at the clearance in force takes the statement
+cleared_twice() {
+  local made first design said
+  begun twice; made=$(commit twice); on round
+  recorded "twice: first failed review" code twice twice-f1 fail "$made"
+  recorded "twice: second failed review" code twice twice-f2 fail "$made"
+  on w/twice; first=$(commit twice); on round
+  recorded "twice: design clearance" verdict design twice twice-d pass
+  on w/twice; made=$(commit twice); on round
+  recorded "twice: a failed review after the clearance" code twice twice-f3 fail "$made"
+  recorded "twice: another one" code twice twice-f4 fail "$made"
+  printf 'a corrected plan\n' > "$TMP/plan.md"
+  recorded "twice: back to design" step_cmd rule twice change-plan --plan "$TMP/plan.md" --reason redesign
+  recorded "twice: second design clearance" verdict design twice twice-d2 pass
+  design=$(cleared twice)
+  denied "the head at an earlier clearance stays refused with the statement" \
+    "at an earlier clearance of its design, not at the one in force" code twice twice-stated pass "$first" "review.design=$design"
+  denied "and with the commit named as the one passed again" "at an earlier clearance of its design, not at the one in force" \
+    code twice twice-again pass "$first" "review.design=$design" "review.again=$first"
+  said=$(code twice twice-plain pass "$first")
+  eq "and without it the refusal says so and offers no statement" \
+    "$(printf '%s' "$said" | grep -c 'at an earlier clearance') $(printf '%s' "$said" | grep -c 'add review.design')" "1 0"
+  denied "twice: no completion" 'fresh code review pass' step_cmd done twice "$first"
 }
 
 # what the pages name as the way: a refusal the reviewer takes back, and files in no commit that did not change

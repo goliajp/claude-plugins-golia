@@ -286,9 +286,12 @@ before the design was cleared does not count, with or without the line.
 The statement lifts one reason only, that a commit no review has named is older than the clearance: the head of the
 step's branch or of the round's tree at the clearance, and a commit made earlier by its commit time. Everything else
 stays refused: a commit a review named before the clearance, the history under the heads, a commit a review refused
-after the clearance, an empty commit, and a commit outside the step's recorded branch. A commit that is not the step's
+after the clearance, an empty commit, and a commit outside the step's recorded branch. When the step's design was
+cleared more than once, only the head at the clearance in force counts: the head at an earlier clearance stays
+refused, with `review.again` too. A commit that is not the step's
 work stays refused as well, also when it was the head at the clearance: the base of the step's branch, a commit of
-the trunk the branch was moved onto, and a commit on the branch recorded for another step. For a step on the round's
+the trunk the branch was moved onto, and a commit on the branch recorded for another step, or one that the clearance
+of another step recorded in place of a branch. For a step on the round's
 tree the kernel checks the last of these only, as it does not know whose the other commits of the tree are. Where the
 pass would be refused with the line too, the refusal gives that reason and does not offer the line.
 

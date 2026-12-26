@@ -58,7 +58,9 @@ def tip_of(vcs, line):
 
 def taken(vcs, ledger, step, sha):
     """the other step whose recorded branch `sha` was made on, None when there is none"""
-    return next((ident for ident, line in elsewhere(vcs, ledger, step) if sha in vcs.line(tip_of(vcs, line), line["base"])), None)
+    # a clearance with no branch recorded names the reviewed commit alone, as base and head
+    return next((ident for ident, line in elsewhere(vcs, ledger, step) if sha in vcs.line(tip_of(vcs, line), line["base"])
+                 or line["branch"] is None and sha == line["head"]), None)
 
 
 def in_force(vcs, ledger, state, step):
@@ -72,6 +74,14 @@ def heads_before(vcs, ledger, step, release):
     cleared = next(i for i, event in enumerate(ledger.log) if event is release)
     return ({commit for _, commit in reviewed(vcs, ledger, step, cleared)}
             | {line["head"] for _, line in lines(ledger.events, step) if line["cause"] == "clearance"})
+
+
+def heads_at(vcs, ledger, step, release):
+    """the heads the step's work had at the clearance `release` itself, not at one before it: the round tree's, and the
+    one the kernel recorded with it"""
+    cleared = next(i for i, event in enumerate(ledger.events) if event is release)
+    return ({vcs.commit(release.get("head"))}
+            | {line["head"] for at, line in lines(ledger.events, step) if at > cleared and line["cause"] == "clearance"})
 
 
 def refused_since(vcs, ledger, step, release):

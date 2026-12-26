@@ -13,7 +13,7 @@ The log knows such a step's branch from step.start / step.try --branch, or from 
 from copy import copy
 
 from step_content import empty, nearest, repeated
-from step_lines import current, elsewhere, heads_before, in_force, lines, refused_since, reviewed, taken, tip_of
+from step_lines import current, elsewhere, heads_at, heads_before, in_force, lines, refused_since, reviewed, taken, tip_of
 
 GENERIC = "review.sha must identify a commit after the recorded design clearance"
 FILES = "for files that are in no commit, name them in review.files"
@@ -159,6 +159,9 @@ def already_there(vcs, ledger, step, release, sha, again=None, rewording=False, 
     if sha in named:
         return sha, f"was already there at the clearance{files}"
     if sha in old or sha == tree:
+        if sha not in heads_at(vcs, ledger, step, release):
+            return sha, ("was the head of the step's branch at an earlier clearance of its design, not at the one in force"
+                         + ("" if rewording else f": review.design counts for the head at the latest clearance only{files}"))
         if not stated:
             return sha, "was already there at the clearance" + ("" if rewording else f" ({FILES}; {restate(release)})")
     elif any(vcs.ancestor(sha, commit) for commit in (*old, tree)):
