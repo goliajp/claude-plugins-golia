@@ -32,6 +32,8 @@ stated_design() {
   unreviewed_before
   reviewed_before
   on_the_tree
+  not_its_own
+  ways_out
   no_use
 }
 
@@ -115,6 +117,90 @@ on_the_tree() {
   made=$(commit flat)
   denied "a commit made after the clearance takes no statement" "review.design does not apply, leave it out: the reviewed commit was made after" \
     code flat flat-new pass "$made" "review.design=$design"
+}
+
+# the head at the clearance is not the step's work: the statement does not make it so, and no refusal offers it
+not_its_own() {
+  local made theirs design said
+  # the step's branch was moved forward to the trunk, whose head others made
+  begun moved; made=$(commit moved); on round
+  recorded "moved: first failed review" code moved moved-f1 fail "$made"
+  recorded "moved: second failed review" code moved moved-f2 fail "$made"
+  on "$TRUNK"; vcs merge --no-ff -m 'merge: moved' w/moved; theirs=$(commit landed); on w/moved; vcs merge --ff-only "$TRUNK"; on round
+  recorded "moved: design clearance" verdict design moved moved-d pass
+  design=$(cleared moved)
+  denied "a commit of the trunk that is the branch's head at the clearance stays refused with the statement" \
+    "is a commit of $TRUNK, not of the step's branch w/moved" code moved moved-stated pass "$theirs" "review.design=$design"
+  said=$(code moved moved-plain pass "$theirs")
+  eq "and without it the refusal says whose it is and offers no statement" \
+    "$(printf '%s' "$said" | grep -c "is a commit of $TRUNK") $(printf '%s' "$said" | grep -c 'review.design')" "1 0"
+  denied "moved: no completion" 'fresh code review pass' step_cmd done moved "$theirs"
+  # the step's branch was put on a commit of another step, refused there
+  begun lender; commit lender >/dev/null; theirs=$(commit lender); on round
+  recorded "lender: a failed review" code lender lender-f1 fail "$theirs"
+  begun taker; made=$(commit taker); on round
+  recorded "taker: first failed review" code taker taker-f1 fail "$made"
+  recorded "taker: second failed review" code taker taker-f2 fail "$made"
+  on w/taker; vcs reset --hard "$theirs"; on round
+  recorded "taker: design clearance" verdict design taker taker-d pass
+  design=$(cleared taker)
+  denied "another step's commit that is the branch's head at the clearance stays refused with the statement" \
+    "is on the branch recorded for step lender" code taker taker-stated pass "$theirs" "review.design=$design"
+  said=$(code taker taker-plain pass "$theirs")
+  eq "and without it the refusal names that step and offers no statement" \
+    "$(printf '%s' "$said" | grep -c 'recorded for step lender') $(printf '%s' "$said" | grep -c 'review.design')" "1 0"
+  denied "taker: no completion" 'fresh code review pass' step_cmd done taker "$theirs"
+  # the step's branch starts on another step's and has no commit of its own
+  begun bare w/lender; on round
+  recorded "bare: first failed review" code bare bare-f1 fail "$SEED"
+  recorded "bare: second failed review" code bare bare-f2 fail "$SEED"
+  recorded "bare: design clearance" verdict design bare bare-d pass
+  design=$(cleared bare)
+  denied "the base of the step's branch stays refused with the statement" "is the base of the step's branch w/bare" \
+    code bare bare-stated pass "$(id w/bare)" "review.design=$design"
+  denied "bare: no completion" 'fresh code review pass' step_cmd done bare "$(id w/bare)"
+  # a step on the round's tree, whose head at the clearance another step made on its branch
+  begun giver round; commit giver >/dev/null; on round
+  new_step level; made=$(commit level)
+  recorded "level: first failed review" code level level-f1 fail "$made"
+  recorded "level: second failed review" code level level-f2 fail "$made"
+  on w/giver; vcs rebase round; theirs=$(id HEAD); on round; vcs merge --ff-only w/giver
+  recorded "level: design clearance" verdict design level level-d pass
+  design=$(cleared level)
+  denied "on the round's tree another step's commit at its head stays refused with the statement" \
+    "is on the branch recorded for step giver" code level level-stated pass "$theirs" "review.design=$design"
+  said=$(code level level-plain pass "$theirs")
+  eq "and without it the refusal names that step and offers no statement" \
+    "$(printf '%s' "$said" | grep -c 'recorded for step giver') $(printf '%s' "$said" | grep -c 'review.design')" "1 0"
+  denied "level: no completion" 'fresh code review pass' step_cmd done level "$theirs"
+}
+
+# what the pages name as the way: a refusal the reviewer takes back, and files in no commit that did not change
+ways_out() {
+  local head design list=review.files=list:.claude/loose/f
+  begun back; head=$(commit back); on round
+  recorded "back: first failed review" code back back-f1 fail "$head"
+  recorded "back: second failed review" code back back-f2 fail "$head"
+  on w/back; head=$(commit back); on round
+  recorded "back: design clearance" verdict design back back-d pass
+  design=$(cleared back)
+  recorded "back: a review after the clearance refuses the head it had" code back back-f3 fail "$head"
+  denied "the head refused after the clearance stays refused with the statement" "add review.again=$head" \
+    code back back-stated pass "$head" "review.design=$design"
+  recorded "with the statement and the refusal taken back it gets its pass" \
+    code back back-pass pass "$head" "review.design=$design" "review.again=$head"
+  mkdir -p "$REPO/.claude/loose"; echo one > "$REPO/.claude/loose/f"
+  begun loose; commit loose >/dev/null; on round
+  returned loose "$list"
+  design=$(cleared loose)
+  denied "files in no commit that did not change are refused" "same content as in a review recorded before design clearance" \
+    code loose loose-same pass "$(id w/loose)" "$list"
+  denied "and take no statement" "review.design goes with a pass on a commit" \
+    code loose loose-stated pass "$(id w/loose)" "$list" "review.design=$design"
+  on w/loose; mkdir -p "$REPO/kept"; cp "$REPO/.claude/loose/f" "$REPO/kept/f"; vcs add kept/f; vcs commit -m 'feat: the files'
+  head=$(id HEAD); on round
+  recorded "put in a commit and reviewed without review.files they get their pass" code loose loose-pass pass "$head"
+  recorded "loose: the pass closes the step" step_cmd done loose "$head"
 }
 
 no_use() {

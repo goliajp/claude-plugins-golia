@@ -111,13 +111,19 @@ def judge(vcs, ledger, state, step, sha, with_files, hints=True, again=None, rew
     old = heads_before(vcs, ledger, step, release)
     content, why = already_there(vcs, ledger, step, release, sha, again, rewording, stated)
     if why and not (content and with_files):
+        # the statement is offered only where a pass with it would count
+        if hints and restate(release) in why:
+            with_it = judge(vcs, ledger, state, step, sha, with_files, again=again, stated=True)
+            if not with_it["ok"]:
+                return with_it
         return refused(why)
     early = made_before(vcs, old, tree, sha, release["ts"])
     passed = {"ok": True, "old": bool(content), **({"restated": True} if stated and early else {})}
     if not known:
         # a step on the round's tree: only a statement lets a commit pass that the tree had at the clearance
         if stated and early and vcs.ancestor(sha, tree):
-            return passed
+            why = owned(vcs, ledger, step, sha)
+            return refused(why) if why else passed
         command, why = recording(vcs, ledger, state, step, sha, sha, with_files, again, rewording, stated)
         if not (command or stated or rewording) and recording(vcs, ledger, state, step, sha, sha, with_files, again,
                                                               stated=True)[0]:
@@ -216,6 +222,13 @@ def recording(vcs, ledger, state, step, name, sha, with_files, again=None, rewor
     return None, whys[0]
 
 
+def owned(vcs, ledger, step, sha):
+    """why `sha` is the work of another step of the round, None when no other step's recorded branch has it"""
+    owner = taken(vcs, ledger, step, sha)
+    return owner and (f"is on the branch recorded for step {owner}; if it is not {owner}'s, correct that record: step.sh "
+                      f"branch {owner} --branch <branch or its last commit> [--base <commit>]")
+
+
 def misplaced(vcs, ledger, step, line, sha, cleared_at, reviewed_before, remedy, statement=None, stated=False):
     """why `sha` is not a new commit of the step on this recorded branch, None when it is one. `statement`: how a review
     says that it judged an older commit against the cleared design, None where none can; `stated`: this one does"""
@@ -224,7 +237,8 @@ def misplaced(vcs, ledger, step, line, sha, cleared_at, reviewed_before, remedy,
     onward = sha != head and head in vcs.line(sha)
     if not (vcs.ancestor(sha, tip or head) or vcs.ancestor(sha, head) or onward and not tip):
         return f"is not on {named}" + remedy(sha, "if the step moved to another branch, record that branch or this commit")
-    if reviewed_before and vcs.ancestor(base, sha):
+    # a head at the clearance that the statement lets pass is checked like a new commit: it may be nobody's work here
+    if reviewed_before and not stated and vcs.ancestor(base, sha):
         return None
     if sha == base or not vcs.ancestor(base, sha):
         where = (f"is the base of {named}, where the step's own commits begin" if sha == base else
@@ -237,9 +251,8 @@ def misplaced(vcs, ledger, step, line, sha, cleared_at, reviewed_before, remedy,
         for name, trunk in vcs.trunks().items():
             if name.removeprefix("origin/") != line["branch"] and sha in vcs.line(trunk, base):
                 return f"is a commit of {name}, not of {named}" + remedy(sha, "if it is the step's own work, record it")
-    if owner := taken(vcs, ledger, step, sha):
-        return (f"is on the branch recorded for step {owner}; if it is not {owner}'s, correct that record: step.sh branch "
-                f"{owner} --branch <branch or its last commit> [--base <commit>]")
+    if why := owned(vcs, ledger, step, sha):
+        return why
     committed = vcs.times(sha)[1]
     if (committed is None or committed < cleared_at) and not stated:
         if statement:
