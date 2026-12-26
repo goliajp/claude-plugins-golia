@@ -20,6 +20,8 @@ import time
 from helper_lib import TIMEOUT, MarspotError, all_rows, split
 from tables_lib import marspot_peer
 
+BEAT = 24         # bytes of the seat file in front of the last sighting
+NO_RESULT = "-"   # in a sighting: no finished result was seen
 SLOWEST = 25      # seconds between two questions at most: the end of a helper is seen within 30
 GROWS_OVER = 1800  # seconds of running that add the interval once more
 
@@ -115,7 +117,9 @@ def flocked(fd):
 
 
 class Seat:
-    """the file has the holder's pid and its interval, written again before every look"""
+    """the file has the holder's pid and its interval, written again before every look, and after them the state the
+    helper was last seen in, when, and the sha256 of its result when it was stopped with one and at no question. A wait
+    that ends without the end on record leaves the file to the next one"""
 
     def __init__(self, state_dir, ident):
         results = os.path.join(state_dir, "results")
@@ -123,6 +127,7 @@ class Seat:
         self.path = os.path.join(results, ident + ".wait")
         self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
         self.mine = False
+        self.last = None
         self.beaten, self.since = None, 0  # the holder's last beat, and when this wait first saw it
 
     def take(self):
@@ -133,8 +138,21 @@ class Seat:
         if self.mine:  # a follower that asks as well leaves the file to the holder
             os.pwrite(self.fd, f"{os.getpid():<10} {every:<12.3f}\n".encode(), 0)
 
+    def saw(self, state, at, sha=None):
+        self.last = state, int(at), sha
+        if self.mine:
+            os.pwrite(self.fd, f"{str(state):<12} {int(at):<12} {sha or NO_RESULT:<64}\n".encode(), BEAT)
+
+    def seen(self):
+        """(state, when, sha256 of the finished result or None) of the helper's last sighting by this wait, else by the
+        one that had the seat before, or None"""
+        if self.last:
+            return self.last
+        words = self.read()
+        return (words[2], int(words[3]), None if words[4] == NO_RESULT else words[4]) if len(words) == 5 else None
+
     def read(self):
-        return os.pread(self.fd, 64, 0).decode().split()
+        return os.pread(self.fd, 256, 0).decode().split()
 
     def holder(self):
         return (self.read() or "?")[0]

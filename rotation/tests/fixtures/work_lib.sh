@@ -67,6 +67,31 @@ PY
 }
 bounded_wait() { within "$LIMIT" bash -c "$(declare -p MANAGER REPO STATE CONF THREAD BIN); $(declare -f run wait_for); wait_for $1"; }
 collected() { out=$(bounded_wait "$ID" 2>&1); rc=$?; }
+# a wait that is killed, with its process group, once it has recorded that it saw the helper in state $1; its first look
+# comes at once and the next one after 5 s. Not 0 when that never came
+killed_after_seeing() {
+  local seat="$STATE/results/$ID.wait"
+  python3 - "$seat" "$1" bash -c "$(declare -p MANAGER REPO STATE CONF THREAD BIN); $(declare -f run); run \"\$BIN/hardev\" agent wait $ID --interval 5" <<'KILLER'
+import os, signal, subprocess, sys, time
+seat, state, *cmd = sys.argv[1:]
+p = subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def seen():
+    try:
+        with open(seat) as f:
+            return f.read().split()[2:3] == [state]
+    except FileNotFoundError:
+        return False
+until, found = time.monotonic() + 60, False
+while not (found := seen()) and time.monotonic() < until and p.poll() is None:
+    time.sleep(0.02)
+if p.poll() is None:
+    os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
+if not found:
+    print(f"(the wait never saw the helper {state})")
+sys.exit(not found)
+KILLER
+}
 
 # marspot brings up, on its own, the start of dispatch $1 that the client gave up on: the stand-in's client dies with
 # the kernel's timeout, so the start is replayed here from its request

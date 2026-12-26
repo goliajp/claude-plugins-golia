@@ -305,7 +305,9 @@ started reviewer-plan --step s1 --try 1 --task-file "$TASK"
 echo 'REVIEW pass n=0' > "$STANDIN/1704/result.md"
 echo '{"1704":null}' > "$STANDIN/steps.jsonl"
 collected
-eq 'gone with its result there: collected, unverified' "$rc $(py 'last("agent.end")["agent"]["status"], checks[-1]["kind"]')" "0 ('ok', 'agent.unverified')"
+eq 'gone with its result there: a draft, no end' "$rc $(py 'ID in str(of("agent.end")), ID in str(checks), last("agent.draft")["dispatch"]["id"] == ID')" "7 (False, False, True)"
+out=$(run "$BIN/hardev" agent wait "$ID" --accept 2>&1); rc=$?
+eq '…accepted: collected, unverified' "$rc $(py 'last("agent.end")["agent"]["status"], checks[-1]["kind"]')" "0 ('ok', 'agent.unverified')"
 
 started reviewer-plan --step s1 --try 1 --task-file "$TASK"
 touch "$STANDIN/down"
