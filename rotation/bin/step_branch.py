@@ -113,7 +113,7 @@ def judge(vcs, ledger, state, step, sha, with_files, logged=None, again=None, re
     content, why = already_there(vcs, ledger, step, release, sha, again, rewording)
     if why and not (content and with_files):
         return refused(why + (way() if any(vcs.ancestor(sha, commit) for commit in (*old, tree)) else ""))
-    made = makes_again(vcs, ledger, step, {*old, tree} - {None}, sha) if with_files and not content else []
+    made = [] if content else makes_again(vcs, ledger, step, {*old, tree} - {None}, sha)
     remade = made[0] if made and again not in made else None
     if not known:
         command, why = recording(vcs, ledger, state, step, sha, sha, with_files, again, rewording)

@@ -272,7 +272,8 @@ that pass; a review from before the clearance does not count. In a tree that oth
 of its own, since the amend replaces the head they stand on.
 
 Files in no commit count by themselves: when a review refused them, none passed them later and they did not change, a
-pass that names them is refused on the new commit too.
+pass on the new commit is refused too, whether it names them in `review.files` or leaves them out. When the review that
+refused them recorded no content for them, the kernel has nothing to compare, and the pass counts.
 
 The commands are left out where the new commit would be refused as well: the last review of this content refused it, it
 makes a refused change again, it is empty, or it is on the branch recorded for another step.

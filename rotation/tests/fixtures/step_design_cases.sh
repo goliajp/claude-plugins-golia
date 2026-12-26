@@ -196,6 +196,7 @@ refused_files() {
   on w/rf1; head=$(commit rf1); on round
   recorded "rf1: design clearance" verdict design rf1 rf1-d pass
   made_again rf1
+  denied "nor do they pass when the pass leaves them out" "is as a review refused it" code rf1 rf1-0 pass "$(id w/rf1)"
   denied "refused files with an unreviewed head made anew" "$same" code rf1 rf1-1 pass "$(id w/rf1)" "$list"
   denied "it does not close the step" 'fresh code review pass' step_cmd done rf1 "$(id w/rf1)"
   denied "a commit that is not repeated is named" "$same" code rf1 rf1-2 pass "$(id w/rf1)" "$list" "review.again=$SEED"
@@ -207,6 +208,7 @@ refused_files() {
   recorded "rf2: second failed review" code rf2 rf2-f2 fail "$(id w/rf2)"
   recorded "rf2: design clearance" verdict design rf2 rf2-d pass
   on w/rf2; vcs reset --hard "$head"; on round; made_again rf2
+  denied "a commit that had passed, made anew, with refused files left out" "is as a review refused it" code rf2 rf2-0 pass "$(id w/rf2)"
   denied "refused files with a commit that had passed, made anew" "$same" code rf2 rf2-1 pass "$(id w/rf2)" "$list"
   echo two > "$REPO/.claude/loose/r"
   passes "with changed files" rf2 "$(id w/rf2)" "$list"
@@ -215,7 +217,7 @@ refused_files() {
   recorded "rf3: second failed review" code rf3 rf3-f2 fail "$head" "$list"
   commit rf3 >/dev/null
   recorded "rf3: design clearance" verdict design rf3 rf3-d pass
-  vcs commit --amend --no-edit; head=$(id HEAD)
+  sleep 1.1; vcs commit --amend --no-edit; head=$(id HEAD)
   recorded "rf3: the new commit is recorded" step_cmd branch rf3 --branch "$head" --base "$head^1"
   denied "refused files with the unreviewed head of the round's tree made anew" "$same" code rf3 rf3-1 pass "$head" "$list"
   # passed later, with one more file
@@ -228,7 +230,8 @@ refused_files() {
   made_again rf4
   passes "files that passed after they were refused" rf4 "$(id w/rf4)" "$both"
 }
-made_again() { on "w/$1"; vcs commit --amend --no-edit; on round; } # <step>
+# an amend within the second of the commit gives the same id
+made_again() { on "w/$1"; sleep 1.1; vcs commit --amend --no-edit; on round; } # <step>
 
 # a pass that no stop hook confirmed, and one of an older rev, lift no refusal
 uncounted_pass() {

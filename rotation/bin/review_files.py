@@ -277,12 +277,31 @@ def counted(ledger, step):
     return found
 
 
+def refused_files(reader, ledger, step):
+    """the reviews that refused files none passed later"""
+    kept = [review for review in counted(ledger, step) if recorded(review)]
+    return [old for at, old in enumerate(kept) if old.get("verdict") == "fail" and not wording_only(old)
+            and all(new.get("verdict") != "pass" or reader.changed(new["files"], [old]) for new in kept[at + 1:])]
+
+
 def still_refused(reader, ledger, verdict):
     """whether the files are what a review refused and none passed later"""
-    kept = [review for review in counted(ledger, verdict["step"]) if recorded(review)]
-    refused = [old for at, old in enumerate(kept) if old.get("verdict") == "fail" and not wording_only(old)
-               and all(new.get("verdict") != "pass" or reader.changed(new["files"], [old]) for new in kept[at + 1:])]
+    refused = refused_files(reader, ledger, verdict["step"])
     return bool(refused) and not reader.changed(verdict["files"], refused)
+
+
+def unnamed_problem(reader, ledger, verdict, remade):
+    """why a pass without review.files does not count on a commit made anew: a file a review refused is as it was"""
+    for old in refused_files(reader, ledger, verdict["step"]):
+        for path, content in old["files"].items():
+            try:
+                same = digest(reader.root / path) == content and not reader.committed(path)
+            except OSError:
+                continue
+            if same:
+                return (f"the commit makes the change of {remade[:9]}, from before the clearance, and {path} is as a review "
+                        "refused it: name the reviewed files in review.files")
+    return None
 
 
 def content_problem(reader, ledger, release, verdict, old_commit, on_branch=False, remade=None):

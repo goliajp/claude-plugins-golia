@@ -9,7 +9,7 @@ from pathlib import Path
 from dispatch_audit import CHECK_KINDS, read_events
 from dispatch_step import tries
 from review_accounting import Reviews
-from review_files import UNUSED, ReviewedFiles, content_problem
+from review_files import UNUSED, ReviewedFiles, content_problem, unnamed_problem
 from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_problem
 from review_lifecycle import originating_round
 from review_request import wording_note
@@ -73,11 +73,13 @@ def stale_problem(ledger, state, verdict, row, release_proof):
     if old_commit and "files" not in verdict:
         return ("the reviewed commit was already recorded before design clearance "
                 "(for files that are in no commit, name them in review.files)")
+    remade = release_proof.get("remade")
+    reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git", verdict["sha"])
+    if remade and "files" not in verdict and (problem := unnamed_problem(reader, ledger, verdict, remade)):
+        return problem
     if "files" in verdict:
-        reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git",
-                               verdict["sha"])
         if problem := content_problem(reader, ledger, release, verdict, old_commit, bool(release_proof.get("old")),
-                                         release_proof.get("remade")):
+                                         remade):
             return problem
     if old_commit:
         verdict["contentBasis"] = state.release_event
