@@ -3,7 +3,7 @@
 # branch recorded for the step. One run on a git repository and one on a native alt repository, with Codex
 # reviewers except in the last case, where Claude reviewers answer through the hooks.
 #
-# usage: step_branch_self_test.sh [git|alt] [own_work|foreign_work|refused_work|refused_later|stated_design]     each part has a repository of its own
+# usage: step_branch_self_test.sh [git|alt] [own_work|foreign_work|refused_work|refused_later|unchanged_design]     each part has a repository of its own
 # exit: 0 every case passed (an absent alt is a skip) · 1 otherwise
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -298,7 +298,7 @@ one() { # <git|alt> <part>
   cases "$2"
   echo "$pass $fail" > "$TMP/count"
 }
-for part in ${2:-own_work foreign_work refused_work refused_later stated_design}; do
+for part in ${2:-own_work foreign_work refused_work refused_later unchanged_design}; do
   backends=""
   [ "$ONLY" = alt ] || backends="git"
   { [ "$ONLY" = git ] || [ -z "$ALT" ]; } || backends="$backends alt"
