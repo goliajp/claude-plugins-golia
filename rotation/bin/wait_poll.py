@@ -83,12 +83,12 @@ def moves(row, idle, extending, answered, caller):
     return bool(extending and lacks(row))
 
 
-def poll(helper, interval, answered, ended, caller, beat):
+def poll(helper, interval, answered, ended, caller, seat):
     """wait until the helper has finished or is gone: (state, its last row, screen), state being done | silent | gone |
     prompt | unreachable, or ended when its end is on record, or left when the caller is gone and the helper still at
     work, or undelivered when its budget stayed unknown too long for that. A closed row is laid over the last one before
-    it, which has what the helper ran on. `answered` tells whether its result is there, `beat` tells the waits that
-    follow this one that it goes on.
+    it, which has what the helper ran on. `answered` tells whether its result is there, `seat` tells the waits that
+    follow this one that it goes on, and keeps the state the helper was seen in.
 
     An answer another wait got is up to an interval old, and the helper may have gone on since: it only ever lets this
     wait go on waiting. Whatever ends the wait or changes something is decided on an answer this wait asked for just
@@ -100,7 +100,7 @@ def poll(helper, interval, answered, ended, caller, beat):
         if ended():
             return "ended", row, None
         every = pace(interval, row)
-        beat(every)
+        seat.beat(every)
         try:
             present, closed = map(by_id, shared.look(every, fresh=fresh, doubt=doubt))
         except MarspotError as e:
@@ -114,6 +114,8 @@ def poll(helper, interval, answered, ended, caller, beat):
             continue
         doubt, question, seen = False, None, present.get(helper["id"])
         row = seen or row
+        if seen:
+            seat.saw(seen.get("state"), shared.at)
         if not shared.asked:
             if not (fresh := moves(seen, idle + turn, extending, answered, caller)):
                 stopped = row.get("state") == "stopped"

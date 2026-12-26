@@ -22,7 +22,8 @@ What marspot does not have yet, written ahead of it (the names follow the plan u
 - slow_start: seconds a start takes before its helper is listed and the answer comes
 - keeps_closed, or MARSPOT_KEEPS_CLOSED in the environment: a helper that is stopped, or taken away by steps.jsonl, stays
   in the list as marspot 0.26.0 has it: closed, with its result kept in results/<id>.md and its own files deleted. A
-  stop of a closed one answers ok. closed_on_stop: somebody else closes it as the stop comes in
+  stop of a closed one answers ok. says_closed_from: the closed row has closed_from, the state before (the file's text
+  when it has one), and idle_since_ms for a stopped one, as announced for after 0.30.2. closed_on_stop: somebody else closes it as the stop comes in
 - garble: a start is taken and the helper started, but the answer is not JSON
 - stuck: helper ids a stop acknowledges and leaves running; stop_refuses: helper ids a stop refuses (busy)
 - refuse_extend: a budget is not extended (busy)
@@ -178,8 +179,14 @@ def closed(row):
     if there:
         with open(kept, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
+    before = {}
+    if exists("says_closed_from"):
+        with open(path("says_closed_from")) as f:
+            before["closed_from"] = f.read().strip() or row["state"]
+        if before["closed_from"] == "stopped":
+            before["idle_since_ms"] = 1797490000000
     return {**{k: row[k] for k in ("name", "id", "parent", "agent", "account", "task", "label")}, "state": "closed",
-            "stopped_ms": int(time.time() * 1000), "result_path": kept if there else None, "result_sha": sha, "dispatch_id": None}
+            "stopped_ms": int(time.time() * 1000), "result_path": kept if there else None, "result_sha": sha, "dispatch_id": None, **before}
 
 
 def listing():

@@ -9,8 +9,9 @@ import time
 
 from dispatch_audit import CHECK_KINDS, checked_ids, read_events
 from dispatch_lib import compare
-from helper_lib import OUTSIDE, STOP, MarspotError, causes_in, ending, find_dispatch, marspot, outcome, \
-    record, result_of, verdict_in, vouched_copy
+from helper_draft import accepted, draft_of, is_review, leave, show, unfinished
+from helper_lib import OUTSIDE, STOP, MarspotError, by_id, causes_in, ending, find_dispatch, find_start, helper_rows, marspot, \
+    outcome, record, result_of, verdict_in, vouched_copy
 import plan_review
 from review_accounting import Reviews
 from review_append import current_round, round_end
@@ -19,7 +20,7 @@ from transcript_lib import find_transcript
 from wait_ends import Caller, OwnEvents
 from wait_poll import follow, poll, say
 from wait_share import SLOWEST, Seat
-from work_lib import LAUNCHING, locked, registered, stop_late, unfound
+from work_lib import LAUNCHING, keep, locked, registered, stop_late, unfound
 from work_marks import planned_end, unmark_ending
 
 EXITS = {"ok": 0, "fail": 1, "abandoned": 4, "late": 5}
@@ -64,7 +65,7 @@ def ran_on(dispatch, helper, row):
     return act, path
 
 
-def write_end(origin, dispatch, agent, helper, row, status, reason, log, content):
+def write_end(origin, dispatch, agent, ran, status, reason, log, content):
     """the check, a review's verdict and the end, or the one rejection of a review whose round has closed"""
     ident, plan = dispatch["id"], dispatch.get("plan")
     review, scope = (None, OUTSIDE) if plan else (reviewer_type(dispatch), None)
@@ -76,7 +77,7 @@ def write_end(origin, dispatch, agent, helper, row, status, reason, log, content
             "reason": "reviewer stopped after the dispatch's rotation closed"})
         return
     bound = {"reviewHookRound": origin} if review else {}
-    act, path = ran_on(dispatch, helper, row)
+    act, path = ran
     if status == "ok" and ident not in checked_ids(events):  # a check confirms who answered: nobody did otherwise
         kind, diff, why = compare(dispatch, act)
         record(kind, scope, check={
@@ -98,19 +99,16 @@ def write_end(origin, dispatch, agent, helper, row, status, reason, log, content
     record("agent.end", scope, agent=end, dispatch={"id": ident}, hook=STOP, actual=act, **bound)
 
 
-def collect(log, saved, origin, dispatch, agent, helper, row, status, reason, content):
+def collect(log, saved, origin, dispatch, agent, ran, closed, status, reason, content):
     """keep the result and record the end once, whichever of several waits gets here first"""
     state_dir = os.path.dirname(os.path.dirname(saved))
     with locked(state_dir):
         if outcome(read_events(log), dispatch["id"]) is None:
-            closed = (row or {}).get("state") == "closed"
             if (status == "abandoned" or closed) and (planned := planned_end(state_dir, dispatch["id"])):
                 status, reason = "abandoned", planned  # a cancel or a higher rev stopped it and was cut off before recording the end
             if content is not None:
-                with open(saved + ".part", "wb") as f:
-                    f.write(content)
-                os.replace(saved + ".part", saved)
-            write_end(origin, dispatch, agent, helper, row, status, reason, log, content)
+                keep(saved, content)
+            write_end(origin, dispatch, agent, ran, status, reason, log, content)
         unmark_ending(state_dir, dispatch["id"])
     return outcome(read_events(log), dispatch["id"])
 
@@ -125,6 +123,8 @@ def report(log, saved, origin, dispatch):
         return 6
     print(f"COLLECTED dispatch={ident} type={dispatch['type']} status={ended} result={saved if kept else '-'}"
           + (f" reason={why}" if why in REASONS else ""))
+    if why and why not in REASONS:
+        say(f"no result is collected: {why}")
     check = next((e for e in events if e.get("kind") in CHECK_KINDS and (e.get("check") or {}).get("dispatch") == ident), None)
     if check:
         c = check["check"]
@@ -133,11 +133,22 @@ def report(log, saved, origin, dispatch):
               + (f" ({c['reason']})" if c.get("reason") else ""))
     if ended == "late":
         say(f"round {origin} closed before the helper finished: its result is kept, its verdict does not count")
-    elif ended == "ok" and dispatch["type"] == "reviewer-plan" and (dispatch["step"] or dispatch.get("plan")):
+    elif ended == "ok" and is_review(dispatch):
         if not (plan_review.concluded(events, ident) if dispatch.get("plan") else Reviews(events, origin).outcomes.get(ident)):
             say("the result does not start with `REVIEW pass n=0` or `REVIEW changes n=<findings>`: no verdict is "
                 "recorded and the review does not count; launch another")
     return REASONS.get(why) or EXITS.get(ended, 1)
+
+
+def accept(log, state_dir, saved, origin, dispatch, draft):
+    """collect the draft of a closed helper as its result: somebody has read it"""
+    content = accepted(saved, draft)
+    if content is None:
+        return 1
+    agent = find_start(read_events(log), dispatch["id"])
+    if collect(log, saved, origin, dispatch, agent, (draft["actual"], draft["transcript"]), True, "ok", None, content):
+        Seat(state_dir, dispatch["id"]).clear()
+    return report(log, saved, origin, dispatch)
 
 
 def main(argv):
@@ -146,6 +157,7 @@ def main(argv):
     p = argparse.ArgumentParser(prog="hardev agent wait")
     p.add_argument("dispatch")
     p.add_argument("--interval", type=float, default=15, metavar="SECONDS", help=f"at first; {SLOWEST} at most")
+    p.add_argument("--accept", action="store_true", help="collect the draft of a closed helper, once you have read it")
     a = p.parse_args(rest)
     saved = os.path.join(state_dir, "results", a.dispatch + ".md")
     events = read_events(log)
@@ -161,6 +173,11 @@ def main(argv):
         except MarspotError as e:
             say(f"marspot does not answer ({e.code}), so a helper that came up late is not looked for: {e}")
         return report(log, saved, origin, dispatch)
+    if draft := draft_of(events, a.dispatch):
+        return accept(log, state_dir, saved, origin, dispatch, draft) if a.accept else show(saved, dispatch, draft)
+    if a.accept:
+        say(f"{a.dispatch} has no draft to accept: wait for it without --accept")
+        return 2
     try:
         agent = registered(log, state_dir, event)
         if agent is None and outcome(read_events(log), a.dispatch) is None:
@@ -181,7 +198,7 @@ def main(argv):
     state = follow(seat, a.dispatch, a.interval, own.ended, caller)
     if state is None:
         state, row, screen = poll(helper, a.interval, lambda: result_of(own.read(), helper, saved, a.dispatch)[0] is not None,
-                                  own.ended, caller, seat.beat)
+                                  own.ended, caller, seat)
     if state == "ended":
         seat.clear()
         return report(log, saved, origin, dispatch)
@@ -198,12 +215,34 @@ def main(argv):
               f"Answer it in its pane, then wait again.\n{screen}")
         return 3
     caller.gone()  # a dead caller's pipe is let go of before anything is recorded
-    content, why = result_of(own.read(), helper, saved, a.dispatch, row if row and row.get("state") == "closed" else None)
+    row, closed = row or {}, (row or {}).get("state") == "closed"
+    content, why = result_of(own.read(), helper, saved, a.dispatch, row if closed else None)
+    if content is None and not closed:  # it may have been closed, and its file moved, since marspot's last answer
+        try:
+            present, gone = map(by_id, helper_rows())
+        except MarspotError as e:
+            say(f"marspot does not answer ({e.code}): {e}")
+            return 6
+        if closed := helper["id"] in gone:
+            state, row = "gone", {**row, **gone[helper["id"]]}
+            content, why = result_of(own.read(), helper, saved, a.dispatch, row)
+        elif state == "gone" and helper["id"] in present:
+            say(f"marspot lists {helper['name']} again: wait again")
+            return 6
+    ran = ran_on(dispatch, helper, row)
+    if state == "gone" and content is not None and vouched_copy(own.read(), a.dispatch, saved) is None:
+        draft, how = unfinished(dispatch, row, seat.seen(), content)
+        say(f"{helper['name']} is closed: {how}")
+        if draft and leave(log, saved, event, content, draft, how, ran):
+            events = read_events(log)
+            if outcome(events, a.dispatch) is None and (known := draft_of(events, a.dispatch)):
+                return show(saved, dispatch, known)
+            return report(log, saved, origin, dispatch)
     status, reason = (("ok", None) if content is not None else ("abandoned", f"helper gone, {why}") if state == "gone"
                       else ("fail", why))
     if screen and content is None:
         say(f"{helper['name']} stopped without a result file. The end of its screen:\n" + "\n".join(screen.rstrip().split("\n")[-20:]))
-    ended = collect(log, saved, origin, dispatch, agent, helper, row, status, reason, content)
+    ended = collect(log, saved, origin, dispatch, agent, ran, closed, status, reason, content)
     if ended:
         seat.clear()
     if state != "gone" and ended:  # an end not on record is collected again, from this helper

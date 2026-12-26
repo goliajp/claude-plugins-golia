@@ -3,7 +3,7 @@
 # rotation kernel — run a best-tier role (tasks.tsv run=helper: designer, reviewer-plan, debug) as a marspot helper.
 #
 # usage: agent_helper.sh launch <type> --task-file FILE [--step ID --try N | --plan FILE] [--work W] [--rev N] [--bundle B] [--family claude|codex] [--worktree DIR]
-#        agent_helper.sh wait <dispatch id> [--interval SECONDS]
+#        agent_helper.sh wait <dispatch id> [--interval SECONDS] [--accept]
 #        agent_helper.sh cancel <work>
 #
 #   launch  records agent.dispatch (via=helper), starts the helper on the model and effort of the tables, records
@@ -22,7 +22,8 @@
 #           helper's running time and is 25 s at most; a second wait for a dispatch follows the first. A wait ends as well
 #           when the end is on record, and when the process that started it is gone (a helper still at work is left to the
 #           next wait, its budget extended; not extended when marspot does not answer or the budget of a starting helper
-#           stays unknown for 5 minutes).
+#           stays unknown for 5 minutes). The result of a helper closed before it is known to have finished is left as a
+#           draft, the dispatch open: --accept collects it once somebody has read it (helper_draft.py).
 #
 # Needs this machine's worker implementation to be helper (~/.config/rotation/worker-backend) and the marspot-peer it
 # names, else one on PATH; there is no fallback to a subagent.
@@ -38,6 +39,8 @@
 #               (nothing recorded: answer it, then wait again) · 4 the helper is gone and left no whole result · 5 the round had
 #               closed: the result is kept, the review does not count, or stale · 6 marspot does not answer, the start is
 #               queued, the end could not be recorded, or the caller is gone and the helper at work (wait again). cancelled is 4
+#               · 7 the helper was closed and its result is only a draft: read it, then wait --accept or cancel; with
+#               --accept 1 is a draft that cannot be read or was changed, 2 a dispatch without one
 # exit, cancel: 0 cancelled, also a work whose launch waits on quota or a full pane (that rev is then refused) · 1 nothing
 #               open · 2 usage · 3 refused · 6 a helper could not be confirmed gone, or the cancel not recorded
 
@@ -48,7 +51,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 case "${1:-}" in
   launch|wait|cancel) verb=$1; shift ;;
-  *) echo "usage: agent_helper.sh launch <type> --task-file FILE [options] | wait <dispatch id> [--interval SECONDS] | cancel <work>" >&2; exit 2 ;;
+  *) echo "usage: agent_helper.sh launch <type> --task-file FILE [options] | wait <dispatch id> [--interval SECONDS] [--accept] | cancel <work>" >&2; exit 2 ;;
 esac
 if [ -z "$ROTATION_LANE" ] && in_lane=$(autorun_lane_of_cwd) && [ -n "$in_lane" ]; then
   echo "agent $verb: $PWD is lane $in_lane's tree: run it with hardev --lane $in_lane" >&2

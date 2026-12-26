@@ -20,6 +20,7 @@ import time
 from helper_lib import TIMEOUT, MarspotError, all_rows, split
 from tables_lib import marspot_peer
 
+BEAT = 24         # bytes of the seat file in front of the last sighting
 SLOWEST = 25      # seconds between two questions at most: the end of a helper is seen within 30
 GROWS_OVER = 1800  # seconds of running that add the interval once more
 
@@ -115,7 +116,8 @@ def flocked(fd):
 
 
 class Seat:
-    """the file has the holder's pid and its interval, written again before every look"""
+    """the file has the holder's pid and its interval, written again before every look, and after them the state the
+    helper was last seen in and when. A wait that ends without the end on record leaves the file to the next one"""
 
     def __init__(self, state_dir, ident):
         results = os.path.join(state_dir, "results")
@@ -123,6 +125,7 @@ class Seat:
         self.path = os.path.join(results, ident + ".wait")
         self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
         self.mine = False
+        self.last = None
         self.beaten, self.since = None, 0  # the holder's last beat, and when this wait first saw it
 
     def take(self):
@@ -132,6 +135,18 @@ class Seat:
     def beat(self, every):
         if self.mine:  # a follower that asks as well leaves the file to the holder
             os.pwrite(self.fd, f"{os.getpid():<10} {every:<12.3f}\n".encode(), 0)
+
+    def saw(self, state, at):
+        self.last = state, int(at)
+        if self.mine:
+            os.pwrite(self.fd, f"{str(state):<12} {int(at):<12}\n".encode(), BEAT)
+
+    def seen(self):
+        """(state, when) of the helper's last sighting by this wait, else by the one that had the seat before, or None"""
+        if self.last:
+            return self.last
+        words = self.read()
+        return (words[2], int(words[3])) if len(words) == 4 else None
 
     def read(self):
         return os.pread(self.fd, 64, 0).decode().split()

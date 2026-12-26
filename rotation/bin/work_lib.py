@@ -8,11 +8,12 @@ not."""
 import hashlib
 import os
 import re
+import sys
 import time
 
 from dispatch_audit import read_events
-from helper_lib import STOP, MarspotError, by_id, ending, find_dispatch, find_start, helper_rows, kept_result, labelled, marspot, \
-    record, round_of
+from helper_lib import NO_FILE, STOP, MarspotError, by_id, ending, find_dispatch, find_start, helper_rows, kept_result, labelled, marspot, \
+    read_file, record, round_of
 from review_identity import fields
 from tables_lib import project_name
 from work_lock import locked
@@ -103,18 +104,15 @@ def by_label(ident):
 
 def keep_draft(state_dir, ident, row):
     """copy what the helper has written so far, since marspot deletes its files when it stops it; of a closed one, the
-    result marspot kept, when it is whole"""
-    if row.get("state") == "closed":
-        content, _ = kept_result(row)
-        if content is None:
-            return
-    else:
-        path = row.get("result_path") or ""
-        if not os.path.isfile(path):
-            return
-        with open(path, "rb") as f:
-            content = f.read()
-    saved = os.path.join(state_dir, "results", ident + ".md")
+    result marspot kept, when it is unchanged. One that is there and cannot be taken is named"""
+    content, why = kept_result(row) if row.get("state") == "closed" else read_file(row.get("result_path"))
+    if content is not None:
+        keep(os.path.join(state_dir, "results", ident + ".md"), content)
+    elif why != NO_FILE:
+        print(f"{ident}: no draft is kept: {why}", file=sys.stderr)
+
+
+def keep(saved, content):
     with open(saved + ".part", "wb") as f:
         f.write(content)
     os.replace(saved + ".part", saved)
@@ -164,11 +162,16 @@ def stop_dispatch(log, state_dir, ident, reason):
     return None
 
 
+def rows_of(ident, agent):
+    """the dispatch's row among the helpers that are there, and among the closed ones; None for each without one"""
+    return tuple(by_id(rows).get(agent["helper"]["id"] if agent else None) or labelled(rows, ident) for rows in helper_rows())
+
+
 def halt(state_dir, ident, event, agent):
     """stop the dispatch's helper or queued start: (None, the row stopped or found closed, or None), or (why it is not
     confirmed gone, None)"""
     try:
-        row, gone = (by_id(rows).get(agent["helper"]["id"] if agent else None) or labelled(rows, ident) for rows in helper_rows())
+        row, gone = rows_of(ident, agent)
         if row is None and gone:
             keep_draft(state_dir, ident, gone)
             return None, gone
@@ -192,6 +195,9 @@ def halt(state_dir, ident, event, agent):
                     f"try again {LAUNCHING} s after the dispatch"), None
         if row is not None and (why := stop_row(state_dir, ident, row)):
             return why, None
+        if row is None and (gone := rows_of(ident, agent)[1]):  # it was just being closed as the list was read
+            keep_draft(state_dir, ident, gone)
+            return None, gone
     except MarspotError as e:
         return f"marspot does not answer ({e.code}): {e}", None
     return None, row
@@ -256,6 +262,8 @@ def unfound(log, state_dir, event, age, launching):
         return 6, f"marspot reports the start of {ident} as {state}: wait again"
     if age < launching:
         return 6, f"{ident} is not registered yet and its launch may still be running: wait again"
+    if any(rows_of(ident, None)):  # it was just coming up, or being closed, as the list was read
+        return 6, f"marspot lists the helper of {ident} now: wait again"
     with locked(state_dir):
         if ending(read_events(log), ident) is None:
             end_abandoned(event, planned_end(state_dir, ident) or "launch cut off")
