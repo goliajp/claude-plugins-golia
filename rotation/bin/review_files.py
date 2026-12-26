@@ -10,6 +10,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
+from review_accounting import Reviews
 from review_identity import fields
 from review_wording import wording_only
 
@@ -262,10 +263,52 @@ def reviews_of(ledger, step):
     return sorted(found.items())
 
 
-def content_problem(reader, ledger, release, verdict, old_commit, on_branch=False):
+def counted(ledger, step):
+    """the step's code reviews, oldest first, without the passes that do not count: one no hook confirmed, or of an
+    older rev"""
+    rounds, found = {ledger.rid: ledger}, []
+    for at, review in reviews_of(ledger, step) or ():
+        event = ledger.log[at]
+        rid = event.get("rotationId")
+        if rid not in rounds:
+            rounds[rid] = Reviews(ledger.log, rid)
+        if review.get("verdict") != "pass" or any(event is one for one in rounds[rid].effective):
+            found.append(review)
+    return found
+
+
+def refused_files(reader, ledger, step):
+    """the reviews that refused files none passed later"""
+    kept = [review for review in counted(ledger, step) if recorded(review)]
+    return [old for at, old in enumerate(kept) if old.get("verdict") == "fail" and not wording_only(old)
+            and all(new.get("verdict") != "pass" or reader.changed(new["files"], [old]) for new in kept[at + 1:])]
+
+
+def still_refused(reader, ledger, verdict):
+    """whether the files are what a review refused and none passed later"""
+    refused = refused_files(reader, ledger, verdict["step"])
+    return bool(refused) and not reader.changed(verdict["files"], refused)
+
+
+def unnamed_problem(reader, ledger, verdict, remade):
+    """why a pass without review.files does not count on a commit made anew: a file a review refused is as it was"""
+    for old in refused_files(reader, ledger, verdict["step"]):
+        for path, content in old["files"].items():
+            try:
+                same = digest(reader.root / path) == content and not reader.committed(path)
+            except OSError:
+                continue
+            if same:
+                return (f"the commit makes the change of {remade[:9]}, from before the clearance, and {path} is as a review "
+                        "refused it: name the reviewed files in review.files")
+    return None
+
+
+def content_problem(reader, ledger, release, verdict, old_commit, on_branch=False, remade=None):
     """why the review.files of a pass after the clearance event `release` do not count; None when they do, and the
     pass then answers for every path the step's reviews named. `on_branch`: the commit was judged by the step's branch,
-    where files refused after the clearance are old as well"""
+    where files refused after the clearance are old as well. `remade`: the commit from before the clearance whose change
+    the reviewed one makes again"""
     reviews = reviews_of(ledger, verdict["step"])
     if reviews is None:
         return "the event log does not show which step this one came from, so its earlier reviews are unknown"
@@ -307,5 +350,9 @@ def content_problem(reader, ledger, release, verdict, old_commit, on_branch=Fals
                 return f"the reviewed files have the same content as in a review {kept} design clearance"
     elif stated:
         return f"{UNUSED}: the reviewed commit is a new one"
+    elif remade and still_refused(reader, ledger, verdict):
+        return (f"the commit makes the change of {remade[:9]}, from before the clearance, and the reviewed files have the "
+                "same content as in a review that refused them. When the review passes them all the same, because the fix "
+                f"went into an earlier commit of the branch, it names that commit: add review.again={remade}")
     verdict["fileRoots"] = sorted(roots)
     return None

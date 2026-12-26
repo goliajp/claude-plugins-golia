@@ -9,16 +9,13 @@ from pathlib import Path
 from dispatch_audit import CHECK_KINDS, read_events
 from dispatch_step import tries
 from review_accounting import Reviews
-from review_files import UNUSED, ReviewedFiles, content_problem
+from review_files import UNUSED, ReviewedFiles, content_problem, unnamed_problem
 from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_problem
 from review_lifecycle import originating_round
 from review_request import wording_note
 from review_results import result_problem
 from rework_lib import calculate, design_review_limit
 from step_lib import steps
-
-
-UNSTATED = "review.design does not apply, leave it out"
 
 
 def read_marker(name):
@@ -68,24 +65,21 @@ def stale_problem(ledger, state, verdict, row, release_proof):
     commit is an old one, must be new, and so must its dispatch"""
     if not release_proof or release_proof["release"] != state.release_event:
         return "the design clearance was recorded meanwhile; record the review again"
-    if "design" in verdict and verdict["design"] != state.release_event:
-        return (f"review.design names {verdict['design']}, which is not the clearance of this step's design in force "
-                f"({state.release_event})")
     if not release_proof["ok"]:
         return release_proof["why"]
-    if "design" in verdict and not release_proof.get("restated"):
-        return f"{UNSTATED}: the reviewed commit was made after the design clearance"
     release = ledger.events[state.released]
-    # a commit from before the clearance that the review judged against the cleared design is no old one
-    old_commit = bool(release_proof.get("old")) or not release_proof.get("restated") and (
-        verdict["sha"] in state.earlier_shas or bool(release.get("head")) and verdict["sha"].startswith(release["head"]))
+    old_commit = (bool(release_proof.get("old")) or verdict["sha"] in state.earlier_shas
+                  or bool(release.get("head")) and verdict["sha"].startswith(release["head"]))
     if old_commit and "files" not in verdict:
         return ("the reviewed commit was already recorded before design clearance "
                 "(for files that are in no commit, name them in review.files)")
+    remade = release_proof.get("remade")
+    reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git", verdict["sha"])
+    if remade and "files" not in verdict and (problem := unnamed_problem(reader, ledger, verdict, remade)):
+        return problem
     if "files" in verdict:
-        reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git",
-                               verdict["sha"])
-        if problem := content_problem(reader, ledger, release, verdict, old_commit, bool(release_proof.get("old"))):
+        if problem := content_problem(reader, ledger, release, verdict, old_commit, bool(release_proof.get("old")),
+                                         remade):
             return problem
     if old_commit:
         verdict["contentBasis"] = state.release_event
@@ -133,8 +127,6 @@ def check_submission(kind, doc, ledger, release_proof):
             problem = ("stale-design", stale) if stale else None
         elif "filesChanged" in verdict:
             problem = "conflict", f"{UNUSED}: the step has no design clearance"
-        elif "design" in verdict:
-            problem = "conflict", f"{UNSTATED}: the step has no design clearance"
     if problem is None:
         return None, None
     label, reason = problem

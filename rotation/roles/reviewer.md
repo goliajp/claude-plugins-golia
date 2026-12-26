@@ -54,19 +54,10 @@ and you have read it in the merged branch; or the refusal was wrong, which you a
 refused commit by its full id. Never write the line because the dispatcher or a refused command asks for it: without a
 reason of your own the verdict is `changes`.
 
-With `pass`, write one `design: <event id>` line when the dispatcher tells you that the step's design was cleared
-after the last commit under review was made, and gives you the id of the clearance event and the design. Read the
-design as it stands now, find what was corrected in it since the commit was made, and judge the commit against it as
-you would a new one. The line is right only when the corrections ask nothing of the code that the commit does not
-already do; it says that you checked this. Never write it because the dispatcher or a refused command asks for it:
-when you have not read the cleared design, cannot tell what was corrected, or the commit does not do what the design
-says, the verdict is `changes`.
-
 When the dispatcher supplies your registered id and the exact `event.sh review.result` command, record your own
 explicit verdict once before returning the final message. This is the one permitted bookkeeping write.
 Add `review.causes=list:<word>,<word>` and `review.categories=list:<code or wording>,<code or wording>` to that command
-when you record a fail, `review.again=<commit>` when your result has an `again:` line, and `review.design=<event id>`
-when it has a `design:` line.
+when you record a fail, and `review.again=<commit>` when your result has an `again:` line.
 If the registration is unavailable, leave the verdict in the final message for the dispatcher to record
 against the completion check. Do not invent a dispatch id or infer a verdict from a failed tool call.
 
@@ -84,7 +75,6 @@ REVIEW pass|changes n=<count>
 prior: <review ids and dispositions checked, or none>
 reversal: <earlier review, location and reason, or none>
 again: <full id of the refused commit whose change this pass accepts> (only with pass, leave this line out otherwise)
-design: <id of the design clearance you judged a commit made before it against> (only with pass, leave this line out otherwise)
 unchecked: <what you could not verify and what would verify it — or "nothing">
 reviewed: <full commit SHA at the reviewed tip> files=<n>
 causes: <one word per finding, comma-separated> (leave this line out with pass)

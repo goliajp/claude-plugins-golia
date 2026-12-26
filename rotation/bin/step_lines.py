@@ -1,8 +1,9 @@
 """What the event log records of the branch a step is worked on, and of the commits its reviews named."""
 
-from review_files import reviews_of
+from review_files import counted, reviews_of
 from review_identity import fields
 from review_wording import wording_only
+from step_content import repeated
 from step_lib import steps
 
 
@@ -76,22 +77,29 @@ def heads_before(vcs, ledger, step, release):
             | {line["head"] for _, line in lines(ledger.events, step) if line["cause"] == "clearance"})
 
 
-def heads_at(vcs, ledger, step, release):
-    """the heads the step's work had at the clearance `release` itself, not at one before it: the round tree's, and the
-    one the kernel recorded with it"""
-    cleared = next(i for i, event in enumerate(ledger.events) if event is release)
-    return ({vcs.commit(release.get("head"))}
-            | {line["head"] for at, line in lines(ledger.events, step) if at > cleared and line["cause"] == "clearance"})
-
-
-def refused_since(vcs, ledger, step, release):
-    """the commits a review refused after the clearance and none passed later, those with only wording to change left out"""
-    cleared = next(i for i, event in enumerate(ledger.log) if event is release)
+def refusals(vcs, ledger, step):
+    """the commits a review refused and none passed later, those with only wording to change left out"""
     found = set()
-    for at, review in reviews_of(ledger, step) or ():
-        commit = vcs.commit(review.get("sha")) if at > cleared else None
+    for review in counted(ledger, step):
+        commit = vcs.commit(review.get("sha"))
         if commit and review.get("verdict") == "pass":
             found.discard(commit)
         elif commit and not wording_only(review):
             found.add(commit)
     return found
+
+
+def repeats(vcs, ledger, step, sha):
+    """the refused commits, and those that led to them, whose change `sha` makes again; none when the last review of
+    this very content passed it"""
+    last = next((review for review in reversed(counted(ledger, step))
+                 if (commit := vcs.commit(review.get("sha"))) and vcs.tree(commit) == vcs.tree(sha)), {})
+    if last.get("verdict") == "pass":
+        return []
+    return makes_again(vcs, ledger, step, refusals(vcs, ledger, step), sha)
+
+
+def makes_again(vcs, ledger, step, commits, sha):
+    """those of `commits`, and of the ones that led to them, whose change `sha` makes again"""
+    return repeated(vcs, commits, {line["base"] for _, line in lines(ledger.events, step)},
+                    {head for _, line in elsewhere(vcs, ledger, step) for head in (tip_of(vcs, line), line["head"])}, sha)
