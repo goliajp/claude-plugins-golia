@@ -197,7 +197,7 @@ def main(argv):
     own, seat = OwnEvents(log, a.dispatch), Seat(state_dir, a.dispatch)
     state = follow(seat, a.dispatch, a.interval, own.ended, caller)
     if state is None:
-        state, row, screen = poll(helper, a.interval, lambda: result_of(own.read(), helper, saved, a.dispatch)[0] is not None,
+        state, row, screen = poll(helper, a.interval, lambda: result_of(own.read(), helper, saved, a.dispatch)[0],
                                   own.ended, caller, seat)
     if state == "ended":
         seat.clear()

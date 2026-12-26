@@ -147,7 +147,7 @@ claude plugin uninstall rotation
 
 - **Unreleased** — The result of a helper that was closed before it was known to have finished no longer counts by itself. `rotation.conf` needs no change. What a project has to know:
   - `hardev agent wait` exits 7 for such a helper and prints `DRAFT …`: the result is kept in `rotation-state/results/<dispatch id>.md`, no verdict and no end is recorded. Read it, then run `hardev agent wait <dispatch id> --accept` or `hardev agent cancel <work>`, both printed in full. A helper that had stopped before it was closed is collected as before, a review only with its verdict line ([roles.md](docs/roles.md#best-tier-roles-as-helpers))
-  - Whether it had stopped comes from `closed_from` in marspot's closed row, which marspot has only after 0.30.2; before that from the state a `wait` saw last. A helper that finished and was closed while no `wait` ran is then a draft too
+  - Whether it had stopped comes from `closed_from` in marspot's closed row, which marspot has only after 0.30.2; before that a `wait` must have seen it stopped, at no question, with the very result marspot kept. A helper that finished and was closed while no `wait` ran is then a draft too
   - A result is no longer missed when the helper is closed just as `wait` or `cancel` reads it
   - A kept result that cannot be read, or that differs from its `result_sha` (one over 256 KiB always does), ends the dispatch with the reason and the path of the file; an unreadable one ended `wait` and `cancel` with a Python error before
 

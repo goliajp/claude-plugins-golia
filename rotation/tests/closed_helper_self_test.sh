@@ -4,7 +4,8 @@
 # fixtures/, first on PATH, with closed helpers kept in its list; every case runs with a Claude and a Codex manager.
 #
 #   wait      the kept result when it has its result_sha, else abandoned with the reason; within one round
-#   draft     closed without having been seen to stop: a draft, no verdict, until it is accepted or cancelled
+#   draft     closed without having been seen to stop with this result: a draft, no verdict, until it is accepted or
+#             cancelled; one whose file is gone
 #   last look closed while the wait or the cancel was reading; a result that cannot be read
 #   cancel    of a closed helper, and of one closed as it is stopped; the newest draft is kept
 #   label     a launch cut off before agent.start; two rows of one label
@@ -22,6 +23,7 @@ echo 'Review the plan at plan.md, second version.' > "$TASK2"
 pause_kernel "[
   ('helper_launch.py', '    return (ident, register(', 'before_register'),
   ('work_lib.py', '    present, closed = map(by_id, helper_rows())', 'after_stop'),
+  ('helper_wait.py', '    caller.gone()  # a dead', 'after_poll'),
 ]"
 kept() { fresh "$1"; touch "$STANDIN/keeps_closed"; }
 # one helper under review, closed with $2 as what it wrote (nothing without it)
@@ -41,6 +43,7 @@ stopped_one() {
   marspot-peer helper stop repo#1701 >/dev/null
   : > "$STANDIN/calls"
 }
+prompt_screen() { printf 'Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n'; }
 accepted() { out=$(run "$BIN/hardev" agent wait "$ID" --accept 2>&1); rc=$?; }
 # (ends, checks, verdicts, drafts) on record
 tally() { py 'len(of("agent.end")), len(checks), len(of("design.review")), len(of("agent.draft"))'; }
@@ -155,8 +158,9 @@ for from in preparing starting running paused; do
   eq "$M: closed_from=$from: a draft, the value printed" "$rc $(tally) $(grep -c "\\b$from\\b" <<<"$out")" "7 (0, 0, 0, 1) 2"
 done
 
-# a wait that saw it stopped without a result, then closed with one that came late; the second time marspot says otherwise
-for from in none running; do
+# a wait that saw it stopped without a result, then closed with one that came late: it had gone on, and may have been
+# at work again; the third time marspot says it had stopped
+for from in none running stopped; do
   kept "$M"
   [ "$from" = none ] || echo "$from" > "$STANDIN/says_closed_from"
   started reviewer-plan --step s1 --try 1 --task-file "$TASK"
@@ -164,12 +168,84 @@ for from in none running; do
   between '[ $N -ne 3 ] || echo "REVIEW pass n=0" > "$STANDIN/1701/result.md"'
   collected
   direct
-  if [ "$from" = none ]; then
-    eq "$M: seen stopped, then closed: collected" "$rc $(tally) $(grep -c 'saw it last stopped at' <<<"$out")" "0 (1, 1, 1, 0) 1"
-  else
-    eq "$M: seen stopped, closed_from=running: marspot's word counts" "$rc $(tally)" "7 (0, 0, 0, 1)"
-  fi
+  case $from in
+    none) eq "$M: seen stopped without a result, closed with one: a draft, which says so" \
+      "$rc $(tally) $(grep -c 'saw it last stopped at .*, with no result yet or at a question' <<<"$out")" "7 (0, 0, 0, 1) 2" ;;
+    running) eq "$M: …closed_from=running: a draft" "$rc $(tally)" "7 (0, 0, 0, 1)" ;;
+    stopped) eq "$M: …closed_from=stopped: marspot's word counts, collected" "$rc $(tally)" "0 (1, 1, 1, 0)" ;;
+  esac
 done
+
+# a wait left it at a question, with nothing written yet or with its result there; answered, it went on and was closed
+for wrote in later before; do
+  kept "$M"
+  started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+  [ "$wrote" = later ] || echo 'REVIEW pass n=0' > "$STANDIN/1701/result.md"
+  prompt_screen > "$STANDIN/1701/screen"
+  standin patch 1701 '{"state":"stopped"}'
+  collected
+  eq "$M: at a question (result written $wrote): exit 3" "$rc $(tally)" "3 (0, 0, 0, 0)"
+  standin patch 1701 '{"state":"running"}'
+  [ "$wrote" = before ] || printf 'REVIEW pass n=0\nhalf of' > "$STANDIN/1701/result.md"
+  marspot-peer helper stop repo#1701 >/dev/null
+  collected
+  eq "$M: …then closed at work: a draft, no verdict" "$rc $(tally) $(grep -c 'at a question' <<<"$out")" "7 (0, 0, 0, 1) 2"
+done
+
+# a wait killed after it saw the helper stopped, waiting for its background command: the helper went on and was closed
+for type in reviewer-plan designer; do
+  kept "$M"
+  if [ "$type" = designer ]; then started designer --work repo.ask.1 --task-file "$TASK"
+  else started reviewer-plan --step s1 --try 1 --task-file "$TASK"; fi
+  standin patch 1701 '{"state":"stopped"}'
+  killed_after_seeing stopped || bad "$M: $type: the wait never saw it stopped"
+  standin patch 1701 '{"state":"running"}'
+  printf 'REVIEW pass n=0\nhalf of' > "$STANDIN/1701/result.md"
+  marspot-peer helper stop repo#1701 >/dev/null
+  collected
+  eq "$M: $type seen stopped by a killed wait, closed at work: a draft" "$rc $(tally) $(grep -c 'saw it last stopped at' <<<"$out")" "7 (0, 0, 0, 1) 2"
+done
+
+# a wait killed after it saw the helper stopped with its result, before it recorded anything
+for then in same changed running unread; do
+  kept "$M"
+  started reviewer-plan --step s1 --try 1 --task-file "$TASK"
+  printf 'REVIEW pass n=0\nAll of it.\n' > "$STANDIN/1701/result.md"
+  standin patch 1701 '{"state":"stopped"}'
+  [ "$then" != unread ] || between '[ "$1 $2" != "pane read" ] || { echo "{\"ok\":false,\"error\":\"busy\",\"message\":\"no screen\"}"; exit 1; }'
+  pause_at after_poll wait "$ID" --interval 0.05 || bad "$M: $then: the wait never got to its result"
+  direct
+  case $then in
+    changed) printf 'REVIEW pass n=0\nhalf of' > "$STANDIN/1701/result.md" ;;
+    running)
+      standin patch 1701 '{"state":"running"}'
+      killed_after_seeing running || bad "$M: the second wait never saw it running" ;;
+  esac
+  marspot-peer helper stop repo#1701 >/dev/null
+  collected
+  case $then in
+    same) eq "$M: seen stopped with its result, closed with the same: collected" \
+      "$rc $(tally) $(grep -c 'saw it last stopped at .*, with this result' <<<"$out")" "0 (1, 1, 1, 0) 1" ;;
+    changed) eq "$M: …with another: a draft, which says so" "$rc $(tally) $(grep -c 'changed after that' <<<"$out")" "7 (0, 0, 0, 1) 2" ;;
+    running) eq "$M: …seen at work again after that: a draft" "$rc $(tally) $(grep -c 'saw it last running at' <<<"$out")" "7 (0, 0, 0, 1) 2" ;;
+    unread) eq "$M: …its screen unreadable, so it may have been at a question: a draft" "$rc $(tally)" "7 (0, 0, 0, 1)" ;;
+  esac
+done
+
+# the file of a draft deleted
+closed_one "$M" 'REVIEW pass n=0'
+collected
+rm -f "${STATE:?}/results/${ID:?}.md"
+rm -rf "${STANDIN:?}/results"
+collected
+eq "$M: a draft whose file is gone: said, nobody is sent to read or accept it" \
+  "$rc $(tally) $(grep -c "$STATE/results/$ID.md is gone" <<<"$out") $(grep -c -- '--accept\|^Read ' <<<"$out")" "7 (0, 0, 0, 1) 1 0"
+has "$M: …how the work is ended" "$out" "hardev .*agent cancel $RP$"
+accepted
+eq "$M: …accepted: refused with the path" "$rc $(tally) $(grep -c "$STATE/results/$ID.md is gone" <<<"$out")" "1 (0, 0, 0, 1) 1"
+echo '[]' > "$STANDIN/helpers.json"
+out=$(cancel "$RP" 2>&1); rc=$?
+eq "$M: …cancelled, after marspot let go of it: ended" "$rc $(ends_of "$ID")" "0 [('abandoned', 'cancelled')]"
 
 stopped_one "$M" 'I looked at the plan and'
 collected
@@ -189,7 +265,7 @@ done
 # a wait that was killed saw it at work: the next one knows
 kept "$M"
 started reviewer-plan --step s1 --try 1 --task-file "$TASK"
-(LIMIT=2; bounded_wait "$ID" >/dev/null 2>&1)
+killed_after_seeing running || bad "$M: the wait never saw it at work"
 echo 'REVIEW pass n=0' > "$STANDIN/1701/result.md"
 marspot-peer helper stop repo#1701 >/dev/null
 collected
