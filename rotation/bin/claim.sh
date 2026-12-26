@@ -27,6 +27,7 @@
 # exit: 0 · 1 (drop) no such claim in force · 2 usage · 3 (add) recorded, and it overlaps another lane's claim
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 

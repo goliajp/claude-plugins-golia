@@ -45,6 +45,8 @@
 # skipped and said so; registered local pids are still reaped, they are this
 # round's own.
 #
+# usage: kill_stray_shells.sh        (no arguments; exit 2 on any)
+#
 # Inputs (set by trigger.sh): ROTATION_STATE_DIR, ROTATION_EVENTS_LOG (default
 # <state>/events.jsonl; HARDEV_EVENTS_LOG wins), ROTATION_REAP_ROTATION_ID
 # (the round whose registrations count; empty = every registration in the log).
@@ -60,6 +62,8 @@
 # are printed in both modes.
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
+at_most 0 "$@"
 
 . "$(dirname "$0")/vcs.sh"
 rotation_vcs_select "$(dirname "$0")"

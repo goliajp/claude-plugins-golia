@@ -13,6 +13,7 @@ agent.dispatch	hook	no	-	PreToolUse hook on Agent calls, or agent launch for a h
 dispatch.quota	hook	no	-	agent launch: what ROTATION_QUOTA_CMD decided after a no_account, or cmd_failed; agent cancel: cancelled
 agent.verified	hook	no	-	SubagentStop hook, or agent wait for a helper: the dispatch checked
 agent.deviation	hook	no	-	SubagentStop hook, or agent wait for a helper: the agent ran off its tier; agent_log.sh start (source registration): the registered model is off the tier, and without ROTATION_AGENT_TYPE type null and inferred true (manager registrations are not compared)
+agent.draft	hook	no	-	agent wait: the result of a helper that was closed before it was known to have finished; the dispatch stays open
 agent.unverified	job	no	-	trigger.sh at the close: an allowed dispatch with no check
 plan.review	hook	no	-	agent wait: the verdict of a plan review made outside any round (agent launch --plan)
 permit.issue	executor	no	permit.id permit.type permit.model permit.effort permit.step	one escalated dispatch
@@ -67,6 +68,7 @@ step.drop	executor	yes	step.id	step.sh
 step.plan	executor	yes	-	older executors' step list
 step.try	executor	no	step.id step.try step.attempt	step.sh start / retry: a record of the execution count
 step.fail	executor	no	step.id step.try step.evidence	step.sh fail: an issue the manager handles
+step.branch	executor	no	step.id step.branch	step.sh branch, and the kernel with a design clearance (cause clearance): the branch a step is worked on, its base and head
 step.replan	manager	no	step.id step.from step.to	step.sh replan: a ruling
 step.features	job	no	step.id step.source	step.sh at done / fail: computed from the commit
 step.misclassified	job	no	step.id step.direction	step.sh at done / fail

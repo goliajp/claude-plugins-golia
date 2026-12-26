@@ -10,6 +10,7 @@
 # exit: 0 · 1 marspot does not answer · 2 usage
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 . "$SCRIPT_DIR/lane_lib.sh"

@@ -22,6 +22,7 @@
 # exit: 0 · 2 usage
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 if [ "${1:-}" = --one ]; then

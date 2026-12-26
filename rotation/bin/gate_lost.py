@@ -18,6 +18,13 @@ on stderr names the contract (the gate command must not write gate.end then), an
 usage: gate_lost.py <events.jsonl> <run token> <rc>
 exit: 0 · 2 usage
 """
+if __name__ == '__main__':
+    # before the imports and the environment they read
+    import sys
+    sys.dont_write_bytecode = True
+    from cli_help import show_help
+    show_help(__doc__)
+
 import json
 import sys
 

@@ -32,7 +32,7 @@ TOKEN = re.compile(
     r"""|[^\s"'$`<>(){};&|\\#!~]+|(?P<join>&&|\|\||[;|\n])|[ \t]+"""
 )
 READERS = {"grep", "cat", "head", "tail", "wc", "jq"}
-STEP_VERBS = {"add", "start", "retry", "note", "reword", "done", "fail", "replan", "drop", "list", "next"}
+STEP_VERBS = {"add", "start", "retry", "branch", "note", "reword", "done", "fail", "replan", "drop", "list", "next"}
 SEARCH_FLAGS = re.compile(
     r"-(?:[A-CeFfHhilnNoqrsSuvwxz0-9]+)|--(?:line-number|fixed-strings|ignore-case|smart-case|"
     r"no-heading|with-filename|files-with-matches|count|hidden|no-ignore|glob=.+|type=.+|regexp=.+)"

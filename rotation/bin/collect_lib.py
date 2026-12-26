@@ -7,6 +7,13 @@ names the kernel's scripts by (its own path as invoked, not this module's resolv
   ROTATION_GATE_COLLECT_PARSE_CMD  registered: a gate job started through the kernel wrapper (its remote.start
                                has a run token and remote.wrapped) gets `adapter_run.sh gate --collect <sha>` first
 """
+if __name__ == '__main__':
+    # before the imports and the environment they read
+    import sys
+    sys.dont_write_bytecode = True
+    from cli_help import show_help
+    show_help(__doc__)
+
 import os
 import shlex
 import subprocess

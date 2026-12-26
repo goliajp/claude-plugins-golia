@@ -21,6 +21,13 @@ usage: remote_kill.py <events.jsonl> [<rotationId>]
   remote.end / gate.end yet and registered a pid and a host, and for each lost job abandoned in that round; the
   trigger's reaper runs them. A lost job of that round not abandoned gets a line `SPARE <what>` instead.
 """
+if __name__ == '__main__':
+    # before the imports and the environment they read
+    import sys
+    sys.dont_write_bytecode = True
+    from cli_help import show_help
+    show_help(__doc__)
+
 import json
 import os
 import re
@@ -116,7 +123,7 @@ def open_jobs(events, rid=''):
 
 
 def main(argv):
-    if not argv:
+    if not 1 <= len(argv) <= 2 or any(a.startswith('-') for a in argv):
         print('usage: remote_kill.py <events.jsonl> [<rotationId>]', file=sys.stderr)
         return 2
     path, rid = argv[0], (argv[1] if len(argv) > 1 else '')

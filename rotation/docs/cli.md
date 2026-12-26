@@ -12,6 +12,8 @@ In 2.x both spellings work: `hardev event add …` and `bash .claude/rotation/ev
 
 Accepted anywhere before a `--`; after `--` every argument goes to the script untouched.
 
+`-h` or `--help` anywhere before a `--` prints the command's rows and its script's usage, exits 0 and runs nothing: no event, no file, no process ended. The launcher answers it itself, also in a project pinned to another kernel, because an older kernel may run the command instead. A `--` right after the noun or the verb is a shim's, and the script then reads its arguments as if called directly, so `.claude/rotation/trigger.sh self --help` prints the usage too. After any other argument, what follows `--` is text, whatever it begins with or holds: `hardev step note s1 -- added --help` records it. So it is right after `account switch` and `manager stop`, which take nothing but text: `hardev account switch -- --help was run`.
+
 | Option | Effect |
 |---|---|
 | `--lane NAME` | the lane: exports `ROTATION_LANE=NAME`. For `init` and `onboard check` it is passed on as their own `--lane NAME` argument instead (init wires that lane; onboard check then requires step 8). `NAME` must match `[a-z0-9-]+` (exit 2 otherwise) |
@@ -61,7 +63,7 @@ For every command marked `conf` below, in this order:
 | `agent brief` | `TYPE` | `agent_brief.sh` | — | conf | 0 · 2 usage, family unknown (set `ROTATION_AGENT_FAMILY`) or a table error |
 | `agent codex-model` | `best\|main\|lean\|TYPE` (fable = best, opus = main) | `codex_model.sh` | — | cwd | 0 · 2 usage, no codex row for the tier, or a table error |
 | `agent launch` | `TYPE --task-file FILE [--step ID --try N \| --plan FILE] [--work W] [--rev N] [--bundle B] [--family claude\|codex] [--worktree DIR]` | `agent_helper.sh launch` | — | conf | 0 started, queued or `EXISTS` · 1 not started · 2 usage, configuration, tables, `CONFLICT` or rev, no `--step` and `--try` under `ROTATION_DISPATCH_STEP=require` · 3 refused · 4 no account in either family, the quota rule defers or gives up, or cancelled while starting · 6 marspot did not answer, run the printed wait; a lower rev or a cancelled start not stopped; the lock not free · 7 `QUOTA-WAIT until=…` or `PANE-FULL`: launch again later |
-| `agent wait` | `DISPATCH_ID [--interval SECONDS]` | `agent_helper.sh wait` | — | conf | 0 · 1 no result file · 2 usage · 3 stopped at a prompt · 4 abandoned or cancelled · 5 round closed, or stale · 6 wait again ([roles.md](roles.md#best-tier-roles-as-helpers)) |
+| `agent wait` | `DISPATCH_ID [--interval SECONDS] [--accept]` | `agent_helper.sh wait` | — | conf | 0 · 1 no result file · 2 usage · 3 stopped at a prompt · 4 abandoned or cancelled · 5 round closed, or stale · 6 wait again · 7 a draft to read, then `--accept` or cancel ([roles.md](roles.md#best-tier-roles-as-helpers)) |
 | `agent cancel` | `WORK` | `agent_helper.sh cancel` | — | conf | 0, also for a work waiting on quota or a full pane · 1 nothing open · 2 usage · 3 refused · 6 a helper not confirmed gone, or a start marspot cannot account for yet |
 | `agent type` | `TYPE` \| `--list` | `agent_type.sh` | — | conf | 0 · 2 usage or unknown type |
 | `manager start` · `spawn` · `resume` · `verify` · `stop` | as `manager_log.sh` | `manager_log.sh <verb>` | — | conf | 0 · 2 usage |

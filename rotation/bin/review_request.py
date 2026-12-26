@@ -37,8 +37,12 @@ def code_review(doc, events_log):
     if not isinstance(verdict.get("sha"), str) or not verdict["sha"]:
         raise Refused("review.result needs review.sha=<reviewed commit>")
     verdict["sha"] = full_commit(verdict["sha"], "review.sha")
-    if {"contentBasis", "fileRoots"} & verdict.keys():
-        raise Refused("review.contentBasis and review.fileRoots are assigned by the kernel")
+    if {"contentBasis", "fileRoots", "line"} & verdict.keys():
+        raise Refused("review.contentBasis, review.fileRoots and review.line are assigned by the kernel")
+    if "again" in verdict:
+        if verdict.get("verdict") != "pass":
+            raise Refused("review.again goes with a pass: it names the refused commit whose change the pass accepts")
+        verdict["again"] = full_commit(str(verdict["again"]), "review.again")
     if isinstance(verdict.get("categories"), str):
         verdict["categories"] = [word.strip() for word in verdict["categories"].split(",")]
     if "files" in verdict:
@@ -47,15 +51,23 @@ def code_review(doc, events_log):
                 os.environ["AUTORUN_EVENT_PROJECT"], vcs_command()[0], verdict["sha"]).read(verdict["files"])
         except Unreadable as problem:
             raise Refused(f"review.files: {problem}") from problem
+    if "filesChanged" in verdict:
+        stated = verdict["filesChanged"]
+        if not isinstance(stated, str) or not stated.strip():
+            raise Refused("review.filesChanged says in words what changed in the files")
+        if "files" not in verdict or verdict.get("verdict") != "pass":
+            raise Refused("review.filesChanged goes with a pass that names review.files")
     if verdict.get("verdict") == "pass":
         ledger = Reviews(read_events(events_log), os.environ.get("ROTATION_REVIEW_ROUND"))
         state = calculate(ledger, verdict["step"])
-        head = ledger.events[state.released].get("head") if state.released >= 0 else None
-        if head:
-            ago = subprocess.run([*vcs_command(), "merge-base", "--is-ancestor", head, verdict["sha"]],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if ago.returncode == 0 and ("files" in verdict or not verdict["sha"].startswith(head)):
-                doc["reviewBasis"] = state.release_event
+        if state.released >= 0:
+            # a launch of a helper loads this file too: only a pass after a clearance pays for these
+            from step_branch import judge
+            from step_vcs import Vcs
+            vcs = vcs_command()
+            doc["reviewBasis"] = {"release": state.release_event, **judge(
+                Vcs(vcs[2], vcs[0]), ledger, state, verdict["step"], verdict["sha"], "files" in verdict,
+                again=verdict.get("again"))}
 
 
 def prepare(kind, doc, events_log):

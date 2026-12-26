@@ -39,6 +39,7 @@
 # exit: 0 done · 1 refused or failed (a missing tag, a version mismatch, no release, a project refused) · 2 usage
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 KHOME="${ROTATION_KERNEL_HOME:-$HOME/.local/share/rotation-kernel}"
 REL="$KHOME/releases"

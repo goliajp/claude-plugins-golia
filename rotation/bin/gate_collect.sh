@@ -34,6 +34,7 @@
 #       (5 is retired.) Nothing is appended on any exit but 0 and 1, and a failed append (2).
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 unset ROTATION_GATE_RUN

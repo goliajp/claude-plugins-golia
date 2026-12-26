@@ -25,11 +25,12 @@
 # exit: 0 · 1 no such tag / revert commit, the tag was never delivered, or the merge failed · 2 usage · 3 merge conflict
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 usage() { echo "usage: lane_merge.sh <tag> | lane_merge.sh --returned <tag> <reason> [<revert commit>]" >&2; exit 2; }
 MODE=merge
 case "${1:-}" in
-  --returned) [ "$#" -eq 3 ] || [ "$#" -eq 4 ] || usage; MODE=returned; TAG=$2; REASON=$3; REVERT="${4:-}" ;;
+  --returned) [ "$#" -eq 3 ] || [ "$#" -eq 4 ] || usage; refuse_options "$2" "$3" "${4:-}"; MODE=returned; TAG=$2; REASON=$3; REVERT="${4:-}" ;;
   ''|-*) usage ;;
   *) [ "$#" -eq 1 ] || usage; TAG=$1 ;;
 esac

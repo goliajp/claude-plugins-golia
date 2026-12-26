@@ -14,6 +14,7 @@
 # exit: 0 written, or nothing to do · 2 usage, manager, or the mode is unset · 3 refused
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 VERB=${1:-}
 [ "$#" -eq 0 ] || shift
@@ -30,6 +31,7 @@ case "$VERB" in
   move) [ "$#" -eq 5 ] && [ "$2" = --to ] && [ -n "$3" ] && [ "$4" = --basis ] && [ -n "$5" ] || usage; TO=$3; BASIS=$5 ;;
   *) usage ;;
 esac
+refuse_options "$1"
 TAG=$1
 . "$SCRIPT_DIR/lib.sh"
 . "$SCRIPT_DIR/lane_lib.sh"

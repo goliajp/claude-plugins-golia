@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Record acceptance of a replacement lane tag after merge and manager verification.
+#
+# usage: lane_accept.sh <tag> --replaces <returned tag> --rid <merging round>
+# exit: 0 recorded · 2 usage, or refused
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 [ "$#" -eq 5 ] && [ "$2" = --replaces ] && [ "$4" = --rid ] || {
   echo 'usage: hardev lane accept TAG --replaces RETURNED_TAG --rid MERGING_ROUND' >&2
   exit 2
 }
+refuse_options "$1" "$3" "$5"
 export ROTATION_LANE_LABEL="${ROTATION_LANE:-${ROTATION_LANE_NAME:-main}}"
 export ROTATION_WINDOW_LOGS="$(autorun_window_logs)"
 export ROTATION_BUNDLE_VCS="$ROTATION_VCS_BIN"

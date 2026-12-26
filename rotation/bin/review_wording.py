@@ -155,12 +155,13 @@ def after_clearance(commits, state, ledger, shas):
     """why commits do not come after the design clearance the state rests on, None when they do or there is none"""
     if state.released < 0:
         return None
-    head = ledger.events[state.released].get("head")
+    from step_branch import reword_problem as placed  # only a step with a clearance needs it
+    from step_vcs import Vcs
     for sha in shas:
-        follows = head and subprocess.run([commits.vcs, "-C", commits.project, "merge-base", "--is-ancestor", head, sha],
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-        if not follows or sha.startswith(head) or sha in state.earlier_shas:
+        if sha in state.earlier_shas:
             return f"{sha[:9]} is no new commit after the recorded design clearance"
+    if why := placed(Vcs(commits.project, commits.vcs), ledger, state, state.wording["step"], *shas):
+        return f"no new commit after the recorded design clearance: {why}"
     return None
 
 

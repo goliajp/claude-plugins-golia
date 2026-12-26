@@ -62,6 +62,7 @@ denied() {
 }
 new_step() { step_cmd add "$1" --class general "work on $1" >/dev/null && step_cmd start "$1" >/dev/null || eq "$BACKEND: step $1" fail ok; }
 . "$HERE/fixtures/review_files_cases.sh"
+. "$HERE/fixtures/review_files_origin_cases.sh"
 
 ONLY=${1:-}
 if [ "$ONLY" != alt ]; then

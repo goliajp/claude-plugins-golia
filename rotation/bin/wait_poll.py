@@ -1,4 +1,5 @@
 """How a `hardev agent wait` waits: asking marspot after its helper, or following another wait for the same dispatch."""
+import hashlib
 import re
 import sys
 import time
@@ -83,24 +84,25 @@ def moves(row, idle, extending, answered, caller):
     return bool(extending and lacks(row))
 
 
-def poll(helper, interval, answered, ended, caller, beat):
+def poll(helper, interval, result, ended, caller, seat):
     """wait until the helper has finished or is gone: (state, its last row, screen), state being done | silent | gone |
     prompt | unreachable, or ended when its end is on record, or left when the caller is gone and the helper still at
     work, or undelivered when its budget stayed unknown too long for that. A closed row is laid over the last one before
-    it, which has what the helper ran on. `answered` tells whether its result is there, `beat` tells the waits that
-    follow this one that it goes on.
+    it, which has what the helper ran on. `result` gives the bytes of its result, None without one; `seat` tells the
+    waits that follow this one that it goes on, and keeps the state the helper was seen in, with the sha256 of the result
+    it had stopped with.
 
     An answer another wait got is up to an interval old, and the helper may have gone on since: it only ever lets this
     wait go on waiting. Whatever ends the wait or changes something is decided on an answer this wait asked for just
     now, and the result file and the screen are read after that answer"""
     row, idle, deaf, extending, remarked, shared, doubt = None, 0, 0, True, False, SharedList(), False
-    fresh = False
+    fresh, answered = False, lambda: result() is not None
     turn = SLOWEST / max(interval, SLOWEST)  # looks closer together than --interval use up no more patience
     while True:
         if ended():
             return "ended", row, None
         every = pace(interval, row)
-        beat(every)
+        seat.beat(every)
         try:
             present, closed = map(by_id, shared.look(every, fresh=fresh, doubt=doubt))
         except MarspotError as e:
@@ -114,6 +116,8 @@ def poll(helper, interval, answered, ended, caller, beat):
             continue
         doubt, question, seen = False, None, present.get(helper["id"])
         row = seen or row
+        if seen:
+            seat.saw(seen.get("state"), shared.at)
         if not shared.asked:
             if not (fresh := moves(seen, idle + turn, extending, answered, caller)):
                 stopped = row.get("state") == "stopped"
@@ -129,7 +133,9 @@ def poll(helper, interval, answered, ended, caller, beat):
             if question := prompt_on(screen):
                 if not caller.gone():
                     return "prompt", row, question
-            elif answered():
+            elif (content := result()) is not None:
+                if screen:  # one that cannot be read may have a question on it
+                    seat.saw("stopped", shared.at, hashlib.sha256(content).hexdigest())
                 return "done", row, None
             else:
                 idle += turn

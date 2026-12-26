@@ -22,7 +22,7 @@ step.sh done s3 <sha>
   needs `--plan`, and both commands require the file to lie under one of the bound bundles' directories. The
   worker-sonnet plan identity is lane / bundle / `r<n>`. The current round matches failures by step ID.
   An earlier round matches when any `add` or `replan` for that step used the same plan identity.
-- `-h` or `--help` in place of the id or the text prints the usage and records nothing; another unknown option there is
+- `-h` or `--help` anywhere before a `--` prints the usage and records nothing; another unknown option in place of the id or the text is
   refused (exit 2). Text that begins with an option goes after `--`.
 - `start` records the base commit, and the branch and worktree (given, or the working directory's when it is a linked
   worktree). The step's last checkpoint is its branch head: `step.sh list` prints it with how many commits the branch
@@ -149,7 +149,8 @@ Only the last review of wording has to be answered. When an earlier one was neve
 A refusal does not make the review count. Have the new commit reviewed again: a pass answers the review, and another
 review of wording needs its own `step.reword`. The same holds for a review that names `review.files`, whose earlier text
 the kernel does not have, and for a commit that contains other work landed since the review: record the changes on the
-reviewed branch. After a design clearance the reviewed commit and the new one must both come after the clearance; the
+reviewed branch. After a design clearance the reviewed commit and the new one must both come after the clearance, judged
+[like the commit of a pass](#after-a-design-clearance), by the step's branch when one is recorded; the
 new one then closes the step without a further pass, unless a later review fails it.
 
 ### After a design clearance
@@ -158,12 +159,147 @@ After a design clearance a pass must show something new: a commit after the clea
 on an old commit (the one at the clearance included), files whose content differs from every review before the clearance
 that recorded them. Files that only moved, were renamed or traded names are not a change, neither is one more file in
 the list, nor both together; a file edited, removed, copied over another one, or added under a directory named before
-is. On an old commit the pass is also refused when the last review before the clearance recorded no `review.files`.
+is. A commit whose code did not change, because only the design did, is
+[made anew](#a-commit-that-did-not-change-since-the-clearance).
 
-A pass after a clearance that names `review.files` answers for every path the step's reviews named, on a new commit too:
-it is refused when it leaves out a file that exists under one of them and is in no commit, and `step.sh done` is refused
-when a file it lists changed or another one appeared under those paths. A further pass on the same commit without
-`review.files` does not lift that check: name the files again.
+When the last review before the clearance recorded no content (it named no `review.files`, or a kernel before 2.10.3
+recorded it, which kept the names only), the kernel cannot compare and refuses the pass on an old commit. Do not edit
+the event log. Look at what changed in the files since that review; if they did change, record the same pass again,
+with the same reviewer and dispatch, and add the change in words:
+
+```sh
+event.sh review.result … review.verdict=pass review.files=list:<path>,<path> \
+  review.filesChanged="<what changed in the files since that review>"
+```
+
+The kernel keeps the text in the event as the recorder's statement; it does not check it. It still compares the files
+with the reviews before the design pass that did record content, and refuses the same content. The pass records the
+content, so `step.sh done` checks it as usual. The field is refused where the kernel can judge by itself: the last
+review before the clearance recorded content, the commit is a new one, or the step has no clearance. When the log
+holds no code review of the step before the clearance at all, the refusal says so, and the text states what was made or
+changed in the files.
+
+If the files did not change, the field has nothing to state. When they have to change for the corrected design, change
+them and have them reviewed. When only the design changed and the files are right as they are, put them into a commit of
+the step, have that commit reviewed after the clearance, and record the pass on it without `review.files`.
+
+For a commit judged by the step's branch (below), the reviews that failed after the clearance count as well, except
+those with only wording to change: the files are compared with the content they recorded. When the last of them recorded
+none, `review.filesChanged` does not help and is refused. The pass needs
+[`review.again`](#a-refused-change-that-passes-after-all) with the commit that review refused. A commit that was there
+before the clearance needs both: amend it once without a change (`commit --amend --no-edit`), have the new commit
+reviewed, and record its pass with `review.again`. The refusal says so.
+
+A step added with `--from` in place of a dropped one is compared with the reviews of the step of this round it
+replaces, also when its id was once that of a split child. A split child is compared with the reviews of the step that
+was split, in the round of the split, also when a later round has another step of the parent's name. When the log does
+not show which step it came from, the pass is refused, and a statement does not change that.
+
+A pass after a clearance that names `review.files` answers for every path the step's reviews named, on a new commit too,
+those included of which an older kernel kept the names only: it is refused when it leaves out a file that exists under
+one of them and is in no commit, and `step.sh done` is refused when a file it lists changed or another one appeared
+under those paths. A further pass on the same commit without `review.files` does not lift that check: name the files
+again.
+
+"After the clearance" is read from the round's own tree: the commit descends from the tree's head at the clearance.
+A step worked on another branch mostly does not, so its commits are compared with the branch recorded for the step:
+
+```
+step.sh start s3 --branch w/s3                    # before the work: the usual way
+step.sh branch s3 --branch w/s3 [--base <commit>] # at any time, also once the step was cleared
+```
+
+- With the clearance the kernel records a `step.branch` event of its own (`cause: clearance`): the branch, its base (where
+  the step's own commits begin) and its head at that moment. When no branch is recorded and the last reviewed commit
+  lies outside the round's tree, that commit takes the place of the branch. A step on the round's tree gets no event.
+- With a branch recorded, a pass is judged by the branch first, also when the branch left the tree's present head. The
+  commit has to be made on the branch: between the base and the branch's present head, or on top of the recorded head
+  when a commit is recorded or the branch is gone.
+- Refused, each with its reason:
+  - the head at the clearance, a commit reviewed before it, and everything in their history or in that of the tree's
+    head
+  - a commit that makes a refused change again. The kernel remembers the commits a review refused and none passed later
+    (a pass that does not count yet, or no longer, lifts none, and a review with [only wording to
+    change](#a-review-with-only-wording-to-change) refuses none) and up to 50 commits before each. A commit with the
+    very content that its last review passed makes none of them again. The kernel compares what a commit changes, not
+    its id, its branch or its base: the lines removed and added against a parent, or since the commit left `develop` and
+    the branches of the other steps. An amend that only rewords, a rebase or a cherry-pick onto any branch, a squash, or
+    a merge that adds nothing of its own is the refused change under a new id. It counts like the refused commit: only
+    through `review.files` whose content changed, or when [the review names that
+    commit](#a-refused-change-that-passes-after-all)
+  - an empty commit, whatever lies under it
+  - a commit others landed on `develop`, `main`, `master`, the default branch of `origin` or the round's own branch,
+    and one a merge brought in. When the branch was merged by fast-forward the step's own commit looks the same: record
+    it by its id, `step.sh branch <id> --branch <commit>`
+  - a commit on the branch recorded for another step of the round
+  - a commit made before the clearance, by its commit time, also when the step's branch was moved onto it afterwards.
+    When its code is right as it is, [make it anew](#a-commit-that-did-not-change-since-the-clearance)
+- A commit on the round's own branch after the clearance counts as before, for example the merge of the step's branch into
+  the tree, unless it is old or changes nothing by the rules above. The pass keeps the `step.branch` event it was judged
+  by in `review.line`.
+- `step.sh branch` takes a commit in place of a branch, for work on a detached head. Without `--base`, the base is the
+  point where the branch left the last commit the step's reviews named, or where it left the others' work when no review
+  named one; a `--base` before all of the reviewed points is refused. Run it again when a refusal says that the commit
+  does not descend from the recorded base: the branch was amended or rebased past it, or had commits before `step.sh start`.
+- A branch recorded for another step of the round that was not dropped is refused, and so is a commit on it. For two steps
+  one after the other on one branch, record the first one's last commit (`step.sh branch <first> --branch <commit>`).
+- **What the kernel cannot see**: a refused change passes when it is split into several commits, or only some of its
+  commits are squashed, on a branch that no step has recorded; when it is split and only its first part is submitted;
+  when an unrelated line is added to it; when others have landed one of its lines on the trunk by the time it is rebased
+  onto the trunk or merged with it, so that less of it is left; and when it lies more than 50 commits before the refused
+  one. The kernel also believes the caller that a branch no other step has is the step's. A wrong branch or commit named
+  there lets its commits pass, work made before the clearance on a branch nobody recorded and amended since included;
+  the `step.branch` event shows who relied on what, and the author time of the head. The same holds when the step's
+  branch is rebased onto a branch that is neither one of those above nor recorded for a step: the commits of others
+  under it count as the step's. A step on the round's own tree, with no branch recorded, is judged only by whether the
+  commit comes after the tree's head at the clearance: an empty commit, the refused change made again, and a commit made
+  elsewhere before the clearance and brought into the tree after it all count. On a step's branch, when a review that
+  failed after the clearance recorded `review.files` and the files are then put back to what they were at an earlier
+  failed review that recorded no content, the kernel has nothing to compare that content with, and the pass counts.
+- **A step cleared under an older kernel** (2.11.0 or earlier) has no `step.branch` event, and its pass was refused as
+  `stale-design`. After the upgrade run `step.sh branch <id> --branch <branch or commit>` once, submit the same
+  `review.result` again with the same reviewer and dispatch (a refused result does not use the dispatch up), then
+  `step.sh done <id> <commit>`. This works within the round that holds the review; the clearance itself is not repeated.
+  Name the commit when the branch was merged and deleted.
+
+#### A commit that did not change since the clearance
+
+When only the design was corrected and the code is right as it is, the commit from before the clearance is still refused.
+The refusal prints the commands that make it anew: an amend without a change (`git commit --amend --no-edit`, on alt
+`alt commit --amend --no-edit`), which gives the same content a new id, and `step.sh branch` where the kernel could not
+place the new commit otherwise. Run them where the step's commit is checked out, have the new commit reviewed, and record
+that pass; a review from before the clearance does not count. In a tree that other steps work on too, amend in a worktree
+of its own, since the amend replaces the head they stand on.
+
+Files in no commit count by themselves: when a review refused them, none passed them later and they did not change, a
+pass on the new commit is refused too, whether it names them in `review.files` or leaves them out. When the review that
+refused them recorded no content for them, the kernel has nothing to compare, and the pass counts.
+
+The commands are left out where the new commit would be refused as well: the last review of this content refused it, it
+makes a refused change again, it is empty, or it is on the branch recorded for another step.
+
+#### A refused change that passes after all
+
+Only the submitted commit is compared, because the kernel cannot tell whose commits lie under it. When the fix went into
+an earlier commit of the branch, as with `rebase --autosquash`, the last commit makes the change it made before and the
+pass is refused. The same happens when the fix was made on a branch from the trunk and merged into the step's branch,
+and the merge is submitted. The refusal prints the line to add to the same command:
+
+```
+event.sh review.result review.step=s3 review.sha=<commit> review.verdict=pass … review.again=<refused commit>
+```
+
+For example, a step has two commits, the fix of a collector and `docs: note the two collector fixes`. A review after the
+clearance refuses the second one, `1a2b3c4`, for a comment in the first. The comment is corrected in the first commit and
+the second is put on top of it again, as `5d6e7f8`: it changes what `1a2b3c4` changed, so its pass needs the full id of
+`1a2b3c4` as `review.again`.
+
+The line belongs there only when the review itself names the refused commit (the `again:` line of the reviewer's
+result): the reviewer has seen that the last commit is unchanged and that what was asked for is in an earlier one or in
+the branch it merged, or takes its own refusal of that commit back. Otherwise have the commit reviewed again, or submit
+one with a new line. Another commit than one whose change is repeated does not help, a commit from before the clearance
+itself and an empty commit stay refused, and `review.again` with a fail is refused. The event keeps the line. The kernel
+cannot tell who wrote it.
 
 For Claude, copy the allowed Agent dispatch id and the actual agent id returned by the call. To submit before the
 completion hook, the dispatcher registers the identity first with `event.sh agent.start agent.name= agent.id=
@@ -213,7 +349,7 @@ Two effective implementation review failures, those with [only wording to change
 left out, return a step to design and record the result ids in `step.redesign`.
 While the redesign is open, the kernel refuses implementation passes and completion, including submissions from the
 executor. A qualifying design pass clears the current batch. Completion after clearance needs a fresh trusted code
-review pass for the exact new commit descended from the clearance head. A late review confirmation can reopen a
+review pass for the exact new commit: descended from the clearance head, or on the step's own branch. A late review confirmation can reopen a
 previously completed step.
 
 A second redesign for the same step and round waits for a manager ruling. Only `step.sh rule <id> split --into <a,b>

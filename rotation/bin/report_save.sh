@@ -19,10 +19,12 @@
 # exit: 0 saved · 1 <rid>.md already exists · 2 usage
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
 [ "$#" -eq 2 ] || { echo "usage: report_save.sh <rid> <report-file>" >&2; exit 2; }
+refuse_options "$@"
 RID=$1
 SRC=$2
 case "$RID" in ''|*/*|.*) echo "report_save: '$RID' is not a rotation id" >&2; exit 2 ;; esac

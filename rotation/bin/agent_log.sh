@@ -54,6 +54,7 @@
 # subagent where the worker implementation is helper · 2 usage (including an executor's start without ROTATION_AGENT_ID, or any start whose id is its name)
 
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 session_id=$(PYTHONPATH="$SCRIPT_DIR" python3 -B -c 'from manager_auth import caller_session; print(caller_session() or "")')
@@ -82,6 +83,8 @@ print(role + "\t" + model)' "$EVENTS_LOG" "$2")
   set -- end "$2" "$f_role" "$f_model"
 fi
 [ "$#" -ge 4 ] || { echo "usage: agent_log.sh start <name> <role> <model> [task] [report] | end <name> [<role> <model> [task] [report]]" >&2; exit 2; }
+[ "$#" -le 6 ] || { echo "agent_log.sh: unexpected argument '$7' (a task of several words is one quoted argument)" >&2; exit 2; }
+refuse_options "$@"
 PHASE=$1; NAME=$2; ROLE=$3; MODEL=$4; TASK="${5:-}"; REPORT="${6:-}"
 case "$PHASE" in
   start|end) ;;

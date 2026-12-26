@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Resolve the role document and launch settings for the calling session.
+#
+# usage: agent_brief.sh <type>       (a type of roles.tsv; the family is the session's, or ROTATION_AGENT_FAMILY)
+# exit: 0 · 2 usage, no family, or a table error
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 KDIR="$(dirname "$SCRIPT_DIR")"
 

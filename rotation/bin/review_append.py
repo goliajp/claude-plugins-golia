@@ -9,7 +9,7 @@ from pathlib import Path
 from dispatch_audit import CHECK_KINDS, read_events
 from dispatch_step import tries
 from review_accounting import Reviews
-from review_files import ReviewedFiles, content_problem
+from review_files import UNUSED, ReviewedFiles, content_problem, unnamed_problem
 from review_identity import KINDS, eligible_reviewers, fields, helper_verdict_problem
 from review_lifecycle import originating_round
 from review_request import wording_note
@@ -63,23 +63,30 @@ def ancillary(record, kind, key, value, reuse_id=False):
 def stale_problem(ledger, state, verdict, row, release_proof):
     """why a pass may belong to the design before the clearance: its commit, or the content of review.files when the
     commit is an old one, must be new, and so must its dispatch"""
-    if not state.release_event or release_proof != state.release_event:
-        return ("review.sha must identify a commit after the recorded design clearance "
-                "(for files that are in no commit, name them in review.files)")
+    if not release_proof or release_proof["release"] != state.release_event:
+        return "the design clearance was recorded meanwhile; record the review again"
+    if not release_proof["ok"]:
+        return release_proof["why"]
     release = ledger.events[state.released]
-    old_commit = verdict["sha"] in state.earlier_shas or verdict["sha"].startswith(release["head"])
+    old_commit = (bool(release_proof.get("old")) or verdict["sha"] in state.earlier_shas
+                  or bool(release.get("head")) and verdict["sha"].startswith(release["head"]))
     if old_commit and "files" not in verdict:
         return ("the reviewed commit was already recorded before design clearance "
                 "(for files that are in no commit, name them in review.files)")
+    remade = release_proof.get("remade")
+    reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git", verdict["sha"])
+    if remade and "files" not in verdict and (problem := unnamed_problem(reader, ledger, verdict, remade)):
+        return problem
     if "files" in verdict:
-        reader = ReviewedFiles(os.environ["AUTORUN_EVENT_PROJECT"], os.environ.get("ROTATION_VCS_BIN") or "git",
-                               verdict["sha"])
-        if problem := content_problem(reader, ledger, release, verdict, old_commit):
+        if problem := content_problem(reader, ledger, release, verdict, old_commit, bool(release_proof.get("old")),
+                                         remade):
             return problem
     if old_commit:
         verdict["contentBasis"] = state.release_event
     if not any(event.get("id") == row["evidence"] for event in ledger.events[state.released + 1:]):
         return "dispatch predates the latest design clearance"
+    if "line" in release_proof:
+        verdict["line"] = release_proof["line"]
     return None
 
 
@@ -118,6 +125,8 @@ def check_submission(kind, doc, ledger, release_proof):
         elif state.released >= 0:
             stale = stale_problem(ledger, state, verdict, row, release_proof)
             problem = ("stale-design", stale) if stale else None
+        elif "filesChanged" in verdict:
+            problem = "conflict", f"{UNUSED}: the step has no design clearance"
     if problem is None:
         return None, None
     label, reason = problem
@@ -130,6 +139,18 @@ def check_submission(kind, doc, ledger, release_proof):
         if source := ledger.dispatches.get(link):
             rejection["dispatchEvent"] = source["evidence"]
     return rejection, reason
+
+
+def with_branch(records, record, events, rid, step):
+    """the records, and where the step's own branch stands when `record` is the design clearance"""
+    # every launch of a helper loads this file, and no bytecode is kept: only a clearance pays for these
+    from step_branch import at_clearance
+    from step_vcs import Vcs
+    ledger = Reviews(events + [record], rid)
+    if calculate(ledger, step).release_event == record["id"]:
+        if line := at_clearance(Vcs(), ledger, step, record):
+            records.append(ancillary(record, "step.branch", "step", line))
+    return records
 
 
 def review_transition(record, events, rid, step, dispatch, before):
@@ -173,8 +194,9 @@ def checked_hook(record, path, origin):
     check = fields(record.get("check"))
     if active == origin and not round_end(events, origin):
         if record["kind"] in CHECK_KINDS and check.get("step") and check.get("agentId"):
-            return review_transition(record, events, origin, check["step"], check.get("dispatch"),
-                                     Reviews(events, origin).effective)
+            records, rc, receipt = review_transition(record, events, origin, check["step"], check.get("dispatch"),
+                                                     Reviews(events, origin).effective)
+            return with_branch(records, record, events, origin, check["step"]), rc, receipt
         return [record], 0, None
     rejected = {"class": "late-end", "requestedKind": record["kind"], "observedRound": observed,
                 "dispatch": check.get("dispatch") or fields(record.get("dispatch")).get("id"),
@@ -233,7 +255,11 @@ def checked_records(record, path, rid):
         if note := wording_note(review):
             print(note, file=sys.stderr)
         return review_transition(record, events, rid, review["step"], review["dispatch"], ledger.effective)
-    if record["kind"] == "design.review" and design_review_limit():
+    if record["kind"] == "design.review":
         design = record["design"]
-        return review_transition(record, events, rid, design["step"], design.get("dispatch"), ledger.effective)
+        records, rc, receipt = [record], 0, None
+        if design_review_limit():
+            records, rc, receipt = review_transition(record, events, rid, design["step"], design.get("dispatch"),
+                                                     ledger.effective)
+        return with_branch(records, record, events, rid, design["step"]), rc, receipt
     return [record], 0, None

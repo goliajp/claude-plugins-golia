@@ -7,6 +7,13 @@ warns about one, and refuses it in a project that sets ROTATION_EVENT_KINDS with
 usage: kinds_lib.py check <kind> <json object>   exit 0 known · 3 no row (a line on stderr) · 2 a required field missing
        kinds_lib.py records                      the kinds with activity=no, one per line (exact rows only)
 """
+if __name__ == '__main__':
+    # before the imports and the environment they read
+    import sys
+    sys.dont_write_bytecode = True
+    from cli_help import show_help
+    show_help(__doc__)
+
 import json
 import os
 import sys

@@ -4,6 +4,8 @@
 # The marker is written when a rotation executor is started and removed
 # when the manager goes idle on purpose.
 set -u
+. "$(dirname "$0")/help.sh" || exit 1
+(refuse_options "$@") || exit 1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # a project on a release runs the release's copy of this hook (exec, nothing below runs here)
 . "$SCRIPT_DIR/hook_release.sh"

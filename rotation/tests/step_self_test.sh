@@ -120,6 +120,11 @@ printf '{"rotationId":"r-four","at":"x","ts":%s,"project":"repo","trigger":"self
 out=$(step list --all); expect_has "46 list --all: an open step of an earlier round" "$out" "r-three [ ] c2 (mech)"
 expect_not() { case "$2" in *"$3"*) bad "$1" "[$3] in [$2]" ;; *) ok "$1" ;; esac; }
 expect_not "47 … not the closed ones" "$out" "r-three [!] c1"
+pick() { python3 -c 'import json, sys; print(" ".join("%s/%s/%s" % (s["rid"], s["id"], s["state"]) for s in json.load(sys.stdin)))'; }
+step add z1 --class mech "of this round" >/dev/null
+expect_eq "46a list --all --json: the earlier round's open steps, then this round's" "$(step list --all --json | pick)" "r-three/cz/planned r-three/c2/planned r-three/c3/planned r-four/z1/planned"
+expect_eq "46b either order" "$(step list --json --all)" "$(step list --all --json)"
+expect_eq "46c --json alone keeps to this round" "$(step list --json | pick)" "r-four/z1/planned"
 out=$(step list); expect_not "48 plain list keeps to this round" "$out" "r-three"
 
 # a step with no branch of its own: its base..sha is a range of the tree, never judged against its class
@@ -197,7 +202,10 @@ out=$(step done h1 --evidence abc 2>&1); rc=$?
 expect_eq "74 an unknown option where the text begins is refused, nothing recorded" "$rc $(wc -l < "$EV")" "2 $before"
 expect_has "75 …named" "$out" "unknown option '--evidence'"
 step add -x text >/dev/null 2>&1; expect_eq "76 an id that begins with - is refused" "$?" 2
-step note h1 added --help to the tool >/dev/null 2>&1; expect_eq "77 --help inside the text is text" "$?" 0
+before=$(wc -l < "$EV")
+out=$(step note h1 added --help to the tool 2>&1); rc=$?
+expect_eq "77 --help inside the text prints the usage, nothing recorded" "$rc $(wc -l < "$EV") $(printf '%s\n' "$out" | grep -c 'step.sh done <id> <evidence')" "0 $before 1"
+step note h1 -- added --help to the tool >/dev/null 2>&1; expect_eq "77b after -- it is text" "$?" 0
 expect_has "78 …whole" "$(tail -1 "$EV")" "added --help to the tool"
 step note h1 -- --evidence is the new option >/dev/null 2>&1; expect_eq "79 text after -- may begin with one" "$?" 0
 expect_has "80 …whole" "$(tail -1 "$EV")" '"--evidence is the new option"'

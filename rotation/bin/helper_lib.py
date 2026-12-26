@@ -20,6 +20,7 @@ STOP = {"event": "HelperStop"}
 OUTSIDE = ""  # the round of an event that belongs to none: its rotationId is null, not the round in progress
 VERDICT = re.compile(r"REVIEW (pass|changes) n=(\d+)\s*")
 CAUSES = re.compile(r"causes:(.*)")
+NO_FILE = "no result file"
 TIMEOUT = 60  # seconds one marspot-peer call may take
 WRITER = ('SCRIPT_DIR=$0; . "$SCRIPT_DIR/lib.sh"; . "$SCRIPT_DIR/review_effects.sh"; '
           'autorun_record_with_review_receipt "$@" || exit "$?"; autorun_arbitrate_review')
@@ -91,16 +92,23 @@ def labelled(rows, ident):
     return max((r for r in rows if r.get("label") == ident), key=lambda r: r.get("stopped_ms") or 0, default=None)
 
 
+def read_file(path):
+    """(the bytes of a result, None), or (None, why there are none)"""
+    try:
+        with open(path or "", "rb") as f:
+            return f.read(), None
+    except FileNotFoundError:
+        return None, NO_FILE
+    except OSError as e:
+        return None, f"its result cannot be read ({e.strerror}): {path}"
+
+
 def kept_result(row):
     """(the bytes of the result marspot kept of a closed helper, None), or (None, why there is none to take)"""
-    path = row.get("result_path") or ""
-    if not os.path.isfile(path):
-        return None, "no result file"
-    with open(path, "rb") as f:
-        content = f.read()
-    if hashlib.sha256(content).hexdigest() != row.get("result_sha"):
-        return None, "the result marspot kept differs from its result_sha"
-    return content, None
+    content, why = read_file(row.get("result_path"))
+    if content is not None and hashlib.sha256(content).hexdigest() != row.get("result_sha"):
+        return None, f"the result marspot kept differs from its result_sha: {row['result_path']}"
+    return content, why
 
 
 def record(kind, round_id=None, **body):
@@ -180,11 +188,8 @@ def vouched_copy(events, ident, saved):
         elif e.get("kind") == "review.rejected" and rejection.get("class") == "late-end" and rejection.get("dispatch") == ident:
             shas.add(rejection.get("resultSha"))
     shas.discard(None)
-    if not shas or not os.path.isfile(saved):
-        return None
-    with open(saved, "rb") as f:
-        content = f.read()
-    return content if hashlib.sha256(content).hexdigest() in shas else None
+    content = read_file(saved)[0] if shas else None
+    return content if content is not None and hashlib.sha256(content).hexdigest() in shas else None
 
 
 def result_of(events, helper, saved, ident, closed=None):
@@ -193,12 +198,7 @@ def result_of(events, helper, saved, ident, closed=None):
     content = vouched_copy(events, ident, saved)
     if content is not None:
         return content, None
-    if closed:
-        return kept_result(closed)
-    if not os.path.isfile(helper["resultPath"] or ""):
-        return None, "no result file"
-    with open(helper["resultPath"], "rb") as f:
-        return f.read(), None
+    return kept_result(closed) if closed else read_file(helper["resultPath"])
 
 
 def verdict_in(content):

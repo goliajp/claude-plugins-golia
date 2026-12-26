@@ -34,7 +34,7 @@ event	add	event.sh	-	no	env	conf	event.sh	KIND [key=value]...	append one event t
 agent	brief	agent_brief.sh	-	no	env	conf	-	TYPE	resolve the role prompt and model for the caller's family (JSON)
 agent	codex-model	codex_model.sh	-	no	env	cwd	-	best|main|lean	Codex spawn_agent model and effort of a tier (JSON; fable = best, opus = main)
 agent	launch	agent_helper.sh	launch	no	env	conf	-	TYPE --task-file FILE [--step ID --try N | --plan FILE] [--work W] [--rev N] [--bundle B] [--family claude|codex] [--worktree DIR]	start designer, reviewer-plan or debug as a marspot helper, once per work (where this machine's worker implementation is helper)
-agent	wait	agent_helper.sh	wait	no	env	conf	-	DISPATCH_ID [--interval SECONDS]	wait for a launched helper, collect its result and record its end
+agent	wait	agent_helper.sh	wait	no	env	conf	-	DISPATCH_ID [--interval SECONDS] [--accept]	wait for a launched helper, collect its result and record its end; --accept collects the draft of a closed one
 agent	cancel	agent_helper.sh	cancel	no	env	conf	-	WORK	stop the helpers of a work's open dispatches and end them as cancelled
 agent	type	agent_type.sh	-	no	env	conf	agent_type.sh	TYPE | --list	the subagent_type to dispatch for a rotation agent type, or every type with its tier, model and effort
 agent	start	agent_log.sh	start	no	env	conf	agent_log.sh	NAME ROLE MODEL [TASK] [REPORT]	record an agent's start
@@ -107,6 +107,7 @@ account	switch	bundle.sh	account switch	no	env	conf	-	TEXT...	account.switch: an
 step	add	step.sh	add	no	env	conf	-	ID [--class C] [--plan FILE[#SEC]] [--claim GLOB]... [--by WHO] [--from ID] TEXT...	plan a step of the round (step.add)
 step	start	step.sh	start	no	env	conf	-	ID [--branch B --worktree W] [--tier T]	try 1 of a step: its base, branch and worktree (step.start)
 step	retry	step.sh	retry	no	env	conf	-	ID --as ACTION [--branch B --worktree W] [--tier T]	the next try, as a ladder action (step.try)
+step	branch	step.sh	branch	no	env	conf	-	ID --branch BRANCH|COMMIT [--base COMMIT]	the step is worked on another branch than the round's tree (step.branch)
 step	note	step.sh	note	no	env	conf	-	ID TEXT...	a checkpoint inside a step (step.note)
 step	reword	step.sh	reword	no	env	conf	-	ID COMMIT --changes FILE	the wording changes a code review asked for, finding by finding (step.reword)
 step	done	step.sh	done	no	env	conf	-	ID EVIDENCE...	close a step; on a commit, its features (step.done, step.features)
