@@ -1,6 +1,6 @@
 """What the event log records of the branch a step is worked on, and of the commits its reviews named."""
 
-from review_files import reviews_of
+from review_files import counted, reviews_of
 from review_identity import fields
 from review_wording import wording_only
 from step_content import repeated
@@ -80,7 +80,7 @@ def heads_before(vcs, ledger, step, release):
 def refusals(vcs, ledger, step):
     """the commits a review refused and none passed later, those with only wording to change left out"""
     found = set()
-    for _, review in reviews_of(ledger, step) or ():
+    for review in counted(ledger, step):
         commit = vcs.commit(review.get("sha"))
         if commit and review.get("verdict") == "pass":
             found.discard(commit)
@@ -92,9 +92,14 @@ def refusals(vcs, ledger, step):
 def repeats(vcs, ledger, step, sha):
     """the refused commits, and those that led to them, whose change `sha` makes again; none when the last review of
     this very content passed it"""
-    last = next((review for _, review in reversed(reviews_of(ledger, step) or [])
+    last = next((review for review in reversed(counted(ledger, step))
                  if (commit := vcs.commit(review.get("sha"))) and vcs.tree(commit) == vcs.tree(sha)), {})
     if last.get("verdict") == "pass":
         return []
-    return repeated(vcs, refusals(vcs, ledger, step), {line["base"] for _, line in lines(ledger.events, step)},
+    return makes_again(vcs, ledger, step, refusals(vcs, ledger, step), sha)
+
+
+def makes_again(vcs, ledger, step, commits, sha):
+    """those of `commits`, and of the ones that led to them, whose change `sha` makes again"""
+    return repeated(vcs, commits, {line["base"] for _, line in lines(ledger.events, step)},
                     {head for _, line in elsewhere(vcs, ledger, step) for head in (tip_of(vcs, line), line["head"])}, sha)

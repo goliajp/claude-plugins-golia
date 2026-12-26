@@ -108,6 +108,7 @@ own_work() {
   round_tree
   refusals
   claude_reviewers
+  uncounted_pass
   wording
 }
 
@@ -262,12 +263,12 @@ claude_stop() { # <call> <agent> <type>
     "$2" "$3" "$transcript" | run bash "$BIN/subagent_stop_hook.sh"
 }
 claude_verdict() { # <review|design> <type> <who> <pass|fail> [review.sha=]
-  local kind=review.result
+  local kind=review.result step=${HOOKED:-hooked}
   [ "$1" = review ] || kind=design.review
-  claude_dispatch "call-$3" "$2" hooked
+  claude_dispatch "call-$3" "$2" "$step"
   run bash "$BIN/event.sh" agent.start "agent.name=$3" "agent.id=$3" agent.role=reviewer "agent.review.dispatch=call-$3" \
-    agent.review.family=claude "agent.review.type=$2" agent.review.step=hooked agent.review.attempt=int:1 >/dev/null || return 9
-  run bash "$BIN/event.sh" "$kind" "$1.step=hooked" "$1.try=int:1" "$1.reviewer=$3" "$1.dispatch=call-$3" "$1.verdict=$4" "$1.points=int:0" "${@:5}" || return
+    agent.review.family=claude "agent.review.type=$2" "agent.review.step=$step" agent.review.attempt=int:1 >/dev/null || return 9
+  run bash "$BIN/event.sh" "$kind" "$1.step=$step" "$1.try=int:1" "$1.reviewer=$3" "$1.dispatch=call-$3" "$1.verdict=$4" "$1.points=int:0" "${@:5}" || return
   claude_stop "call-$3" "$3" "$2"
 }
 # the verdict of a Claude reviewer counts from its stop on: the clearance is the hook's event

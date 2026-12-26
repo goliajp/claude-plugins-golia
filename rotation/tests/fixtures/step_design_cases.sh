@@ -44,6 +44,10 @@ unchanged_design() {
   refused_anew
   not_its_own
   loose_files
+  refused_files
+  merged_before
+  moved_after
+  bound_round
 }
 
 made_anew() {
@@ -179,4 +183,130 @@ loose_files() {
   head=$(id HEAD); on round
   recorded "put in a commit and reviewed without review.files they get their pass" code loose loose-pass pass "$head"
   recorded "loose: the pass closes the step" step_cmd done loose "$head"
+}
+
+# files in no commit that a review refused stay refused beside a commit made anew
+refused_files() {
+  local head list=review.files=list:.claude/loose/r both=review.files=list:.claude/loose/r,.claude/loose/s
+  local same="same content as in a review that refused them"
+  echo one > "$REPO/.claude/loose/r"; echo one more > "$REPO/.claude/loose/s"
+  begun rf1; commit rf1 >/dev/null; on round
+  recorded "rf1: first failed review" code rf1 rf1-f1 fail "$(id w/rf1)" "$list"
+  recorded "rf1: second failed review" code rf1 rf1-f2 fail "$(id w/rf1)" "$list"
+  on w/rf1; head=$(commit rf1); on round
+  recorded "rf1: design clearance" verdict design rf1 rf1-d pass
+  made_again rf1
+  denied "refused files with an unreviewed head made anew" "$same" code rf1 rf1-1 pass "$(id w/rf1)" "$list"
+  denied "it does not close the step" 'fresh code review pass' step_cmd done rf1 "$(id w/rf1)"
+  denied "a commit that is not repeated is named" "$same" code rf1 rf1-2 pass "$(id w/rf1)" "$list" "review.again=$SEED"
+  recorded "the review names the commit it repeats" code rf1 rf1-3 pass "$(id w/rf1)" "$list" "review.again=$head"
+  begun rf2; head=$(commit rf2); on round
+  recorded "rf2: a pass without the files" code rf2 rf2-p pass "$head"
+  on w/rf2; commit rf2 >/dev/null; on round
+  recorded "rf2: first failed review" code rf2 rf2-f1 fail "$(id w/rf2)" "$list"
+  recorded "rf2: second failed review" code rf2 rf2-f2 fail "$(id w/rf2)"
+  recorded "rf2: design clearance" verdict design rf2 rf2-d pass
+  on w/rf2; vcs reset --hard "$head"; on round; made_again rf2
+  denied "refused files with a commit that had passed, made anew" "$same" code rf2 rf2-1 pass "$(id w/rf2)" "$list"
+  echo two > "$REPO/.claude/loose/r"
+  passes "with changed files" rf2 "$(id w/rf2)" "$list"
+  new_step rf3; head=$(commit rf3)
+  recorded "rf3: first failed review" code rf3 rf3-f1 fail "$head" "$list"
+  recorded "rf3: second failed review" code rf3 rf3-f2 fail "$head" "$list"
+  commit rf3 >/dev/null
+  recorded "rf3: design clearance" verdict design rf3 rf3-d pass
+  vcs commit --amend --no-edit; head=$(id HEAD)
+  recorded "rf3: the new commit is recorded" step_cmd branch rf3 --branch "$head" --base "$head^1"
+  denied "refused files with the unreviewed head of the round's tree made anew" "$same" code rf3 rf3-1 pass "$head" "$list"
+  # passed later, with one more file
+  begun rf4; head=$(commit rf4); on round
+  recorded "rf4: first failed review" code rf4 rf4-f1 fail "$head" "$list"
+  on w/rf4; commit rf4 >/dev/null; on round
+  recorded "rf4: a pass before the clearance" code rf4 rf4-p pass "$(id w/rf4)" "$both"
+  recorded "rf4: second failed review" code rf4 rf4-f2 fail "$head"
+  recorded "rf4: design clearance" verdict design rf4 rf4-d pass
+  made_again rf4
+  passes "files that passed after they were refused" rf4 "$(id w/rf4)" "$both"
+}
+made_again() { on "w/$1"; vcs commit --amend --no-edit; on round; } # <step>
+
+# a pass that no stop hook confirmed, and one of an older rev, lift no refusal
+uncounted_pass() {
+  local first next last kind HOOKED=lapsed list=review.files=list:.claude/loose/r
+  mkdir -p "$REPO/.claude/loose"; echo one > "$REPO/.claude/loose/r"
+  begun lapsed; first=$(commit lapsed); on round
+  recorded "lapsed: first failed review" claude_verdict review reviewer un1 fail "review.sha=$first" "$list"
+  claude_dispatch call-un2 reviewer lapsed
+  run bash "$BIN/event.sh" agent.start agent.name=un2 agent.id=un2 agent.role=reviewer agent.review.dispatch=call-un2 \
+    agent.review.family=claude agent.review.type=reviewer agent.review.step=lapsed agent.review.attempt=int:1 >/dev/null
+  recorded "lapsed: a pass without its stop" run bash "$BIN/event.sh" review.result review.step=lapsed review.try=int:1 \
+    review.reviewer=un2 review.dispatch=call-un2 review.verdict=pass review.points=int:0 "review.sha=$first" "$list"
+  on w/lapsed; next=$(commit lapsed); on round
+  recorded "lapsed: second failed review" claude_verdict review reviewer un3 fail "review.sha=$next"
+  on w/lapsed; last=$(commit lapsed); on round
+  recorded "lapsed: design clearance" claude_verdict design reviewer-plan un-d pass
+  on -B w/lapsed "$first"; vcs commit --amend --no-edit; on round
+  recorded "lapsed: the branch is recorded again" step_cmd branch lapsed --branch w/lapsed
+  for kind in unconfirmed superseded; do
+    denied "a refused commit made anew, after a pass that is $kind" "$old" claude_verdict review reviewer "un-$kind" pass "review.sha=$(id w/lapsed)"
+    [ "$kind" = superseded ] || { claude_stop call-un2 un2 reviewer; older_rev call-un2; }
+  done
+  denied "it does not close the step" 'fresh code review pass' step_cmd done lapsed "$(id w/lapsed)"
+  on -B w/lapsed "$last"; vcs commit --amend --no-edit; on round
+  denied "nor does such a pass lift the refusal of files" "same content as in a review that refused them" \
+    claude_verdict review reviewer un4 pass "review.sha=$(id w/lapsed)" "$list"
+}
+older_rev() { # <dispatch>: the log as if the work had been dispatched again under a higher rev
+  python3 - "$STATE/events.jsonl" "$1" <<'PY'
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+row = next(e for e in rows if e["kind"] == "agent.dispatch" and e["dispatch"].get("id") == sys.argv[2])
+row["dispatch"].update(work="w-un2", rev=1)
+rows.append({**row, "id": "x-rev2", "dispatch": {**row["dispatch"], "id": "call-rev2", "rev": 2}})
+open(sys.argv[1], "w").writelines(json.dumps(e, separators=(",", ":")) + "\n" for e in rows)
+PY
+}
+
+# the commit to be made anew is a merge: the reviewed commits lie on its other side
+merged_before() {
+  local first
+  begun me1; first=$(commit me1); on round
+  recorded "me1: first failed review" code me1 me1-f1 fail "$first"
+  recorded "me1: second failed review" code me1 me1-f2 fail "$first"
+  on w/me1; commit me1 >/dev/null; on round; commit me1.other >/dev/null; vcs merge --no-ff -m 'merge: me1' w/me1
+  recorded "me1: design clearance" verdict design me1 me1-d pass
+  anew "a mended step merged into the round's tree" me1 round "$(id HEAD)"
+  new_step me2; on -b w/me2 "$TRUNK"; first=$(commit me2); on round
+  recorded "me2: first failed review" code me2 me2-f1 fail "$first"
+  on w/me2; commit me2 >/dev/null; on round; commit me2.other >/dev/null; vcs merge --no-ff -m 'merge: me2' w/me2
+  recorded "me2: the merge passes before the clearance" code me2 me2-p pass "$(id HEAD)"
+  recorded "me2: second failed review" code me2 me2-f2 fail "$first"
+  recorded "me2: design clearance" verdict design me2 me2-d pass
+  anew "a merge that had passed, no branch recorded" me2 round "$(id HEAD)"
+}
+
+# the step's branch was put on another commit from before the clearance, outside its recorded base
+moved_after() {
+  local early
+  on -b w/mo "$TRUNK"; commit mo >/dev/null; on round; new_step mo --branch w/mo
+  on w/mo; commit mo >/dev/null; on round; returned mo
+  on -b mo.next "$TRUNK"; early=$(GIT_COMMITTER_DATE='2020-01-01T00:00:00Z' commit mo.n)
+  on w/mo; vcs reset --hard "$early"; on round
+  anew "an old commit on a branch that was moved" mo w/mo "$early"
+}
+
+# nobody planned the step, and the round takes steps with a plan only
+bound_round() {
+  local first second dir=.claude/bundles/main/parser
+  mkdir -p "$REPO/$dir"; printf '## step bo\nx\n' > "$REPO/$dir/r1.plan.md"
+  on -b w/bo "$TRUNK"; first=$(commit bo); second=$(commit bo); on round
+  returned_at bo "$first"
+  python3 - "$STATE/events.jsonl" "$dir" <<'PY'
+import json, sys
+row = json.loads(open(sys.argv[1]).readlines()[-1])
+row = {key: row[key] for key in ("at", "ts", "rotationId", "head") if key in row}
+row.update(id="x-bound", kind="rplan.start", rplan={"bundle": "parser", "n": 1, "file": sys.argv[2] + "/r1.plan.01234567.md"})
+open(sys.argv[1], "a").write(json.dumps(row, separators=(",", ":")) + "\n")
+PY
+  UNDONE="is not planned" anew "a step nobody planned in a round bound to a plan" bo w/bo "$second"
 }
